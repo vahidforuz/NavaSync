@@ -66,3 +66,13 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# NavaSync: locally bootstrapped dependencies (tools/bootstrap_deps.sh)
+/third_party/downloads/
+/third_party/src/
+/third_party/build/
+/third_party/install/
+/third_party/toolchain/
+
+# NavaSync: generated debug artefacts
+/out/

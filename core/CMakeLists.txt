@@ -1,0 +1,26 @@
+add_library(navasync_core
+  src/common/logging.cpp
+  src/common/result.cpp
+  src/document/document.cpp
+  src/document/format_detection.cpp
+  src/document/image_source.cpp
+  src/document/pdf_source.cpp
+  src/document/raster_header.cpp
+  src/document/raster_normalize.cpp
+)
+add_library(NavaSync::core ALIAS navasync_core)
+
+target_include_directories(navasync_core
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(navasync_core PUBLIC cxx_std_20)
+target_link_libraries(navasync_core
+  PUBLIC opencv_core opencv_imgproc
+  PRIVATE opencv_imgcodecs navasync_warnings)
+
+if(NAVASYNC_WITH_PDFIUM)
+  target_link_libraries(navasync_core PRIVATE pdfium)
+  target_compile_definitions(navasync_core PRIVATE NAVASYNC_HAVE_PDFIUM=1)
+else()
+  target_compile_definitions(navasync_core PRIVATE NAVASYNC_HAVE_PDFIUM=0)
+endif()
