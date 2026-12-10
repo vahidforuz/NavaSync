@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <map>
 
 #include "navasync/io/json_writer.hpp"
@@ -160,6 +161,33 @@ std::string recognitionReportToJson(const SymbolRecognitionResult& r, int indent
     w.field("elapsed_ms", n.elapsed_ms, 1);
   }
   w.endObject();
+
+  if (std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kStems) != r.stages_run.end()) {
+    const auto& s = r.stems;
+    std::map<std::string, std::size_t> reasons, directions;
+    for (const auto& c : s.candidates) {
+      if (!c.accepted) ++reasons[c.rejection];
+    }
+    for (const auto& st : s.stems) ++directions[std::string(toString(st.direction))];
+    std::size_t ambiguous = 0;
+    for (const auto& a : s.associations) ambiguous += a.ambiguous ? 1 : 0;
+    w.key("stems").beginObject();
+    w.field("detected", static_cast<std::uint64_t>(s.stems.size()));
+    w.key("directions").beginObject();
+    for (const auto& [k, v] : directions) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("associations", static_cast<std::uint64_t>(s.associations.size()));
+    w.field("ambiguous_associations", static_cast<std::uint64_t>(ambiguous));
+    w.field("stemmed_noteheads", static_cast<std::uint64_t>(s.stemmed_noteheads));
+    w.field("stemless_noteheads", static_cast<std::uint64_t>(s.stemless_noteheads));
+    w.field("noteheads_retyped", static_cast<std::uint64_t>(r.noteheads_retyped));
+    w.field("median_width_px", s.median_width, 2);
+    w.key("rejected_candidates").beginObject();
+    for (const auto& [k, v] : reasons) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("elapsed_ms", s.elapsed_ms, 1);
+    w.endObject();
+  }
 
   writeWarnings(w, r.warnings);
   w.endObject();

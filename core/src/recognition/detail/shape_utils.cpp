@@ -36,21 +36,32 @@ cv::Mat ellipseKernel(int width, int height) {
   return cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(std::max(1, width), std::max(1, height)));
 }
 
-std::pair<int, int> verticalRunThrough(const cv::Mat& binary, int x, int y0, int y1, int reach) {
+std::pair<int, int> verticalRunThrough(const cv::Mat& binary, int x, int y0, int y1, int reach, int max_gap) {
   if (x < 0 || x >= binary.cols) return {1, 0};
   y0 = std::max(0, y0);
   y1 = std::min(binary.rows - 1, y1);
+  const int minTop = std::max(0, y0 - reach), maxBottom = std::min(binary.rows - 1, y1 + reach);
+  auto ink = [&](int y) { return binary.at<unsigned char>(y, x) != 0; };
+  // Next ink row from `from` in direction `dir` within max_gap + 1 rows (and
+  // within [minTop, maxBottom]), or -1.
+  auto resume = [&](int from, int dir) {
+    for (int k = 1; k <= max_gap + 1; ++k) {
+      const int y = from + dir * k;
+      if (y < minTop || y > maxBottom) return -1;
+      if (ink(y)) return y;
+    }
+    return -1;
+  };
   std::pair<int, int> best{1, 0};
   int y = y0;
   while (y <= y1) {
-    if (binary.at<unsigned char>(y, x) == 0) {
+    if (!ink(y)) {
       ++y;
       continue;
     }
     int top = y, bottom = y;
-    const int minTop = std::max(0, y0 - reach), maxBottom = std::min(binary.rows - 1, y1 + reach);
-    while (top - 1 >= minTop && binary.at<unsigned char>(top - 1, x) != 0) --top;
-    while (bottom + 1 <= maxBottom && binary.at<unsigned char>(bottom + 1, x) != 0) ++bottom;
+    for (int next = resume(top, -1); next >= 0; next = resume(top, -1)) top = next;
+    for (int next = resume(bottom, +1); next >= 0; next = resume(bottom, +1)) bottom = next;
     if (bottom - top > best.second - best.first) best = {top, bottom};
     y = bottom + 1;
   }

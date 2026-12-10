@@ -66,9 +66,10 @@ ShapeStats measureShape(const cv::Mat& mask);
 cv::Mat ellipseKernel(int width, int height);
 
 /// Longest vertical ink run in column x that overlaps rows [y0, y1]
-/// (searching at most `reach` rows beyond them). Returns {top, bottom} rows,
-/// or {1, 0} (empty) when the column has no ink in [y0, y1].
-std::pair<int, int> verticalRunThrough(const cv::Mat& binary, int x, int y0, int y1, int reach);
+/// (searching at most `reach` rows beyond them), bridging interruptions of
+/// up to `max_gap` blank rows. Returns {top, bottom} rows, or {1, 0} (empty)
+/// when the column has no ink in [y0, y1].
+std::pair<int, int> verticalRunThrough(const cv::Mat& binary, int x, int y0, int y1, int reach, int max_gap = 0);
 
 /// Bounding box of non-zero pixels of `mask` inside `roi` (mask coordinates);
 /// empty rect if none.

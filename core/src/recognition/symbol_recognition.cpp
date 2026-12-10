@@ -12,6 +12,7 @@ namespace navasync {
 std::string_view toString(RecognitionStage stage) noexcept {
   switch (stage) {
     case RecognitionStage::kNoteheads: return "noteheads";
+    case RecognitionStage::kStems: return "stems";
   }
   return "unknown";
 }
@@ -26,12 +27,15 @@ bool parseRecognitionStage(std::string_view name, RecognitionStage& stage) {
   return false;
 }
 
-std::vector<RecognitionStage> allRecognitionStages() { return {RecognitionStage::kNoteheads}; }
+std::vector<RecognitionStage> allRecognitionStages() {
+  return {RecognitionStage::kNoteheads, RecognitionStage::kStems};
+}
 
 // --- configuration --------------------------------------------------------------
 
 Status RecognitionConfig::validate() const {
   if (auto st = notehead.validate(); !st) return st;
+  if (auto st = stem.validate(); !st) return st;
   return okStatus();
 }
 
@@ -39,15 +43,17 @@ bool RecognitionConfig::stageEnabled(RecognitionStage stage) const {
   if (!enabled) return false;
   switch (stage) {
     case RecognitionStage::kNoteheads: return noteheads;
+    case RecognitionStage::kStems: return stems && noteheads;
   }
   return false;
 }
 
 void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) {
-  noteheads = false;
+  noteheads = stems = false;
   for (RecognitionStage s : stages) {
     switch (s) {
       case RecognitionStage::kNoteheads: noteheads = true; break;
+      case RecognitionStage::kStems: stems = noteheads = true; break;
     }
   }
 }
@@ -100,6 +106,19 @@ const std::vector<Parameter>& parameters() {
       NAVASYNC_FLAG("notehead.keep_rejected", notehead.keep_rejected),
       NAVASYNC_FLAG("notehead.trim_line_contacts", notehead.trim_line_contacts),
       NAVASYNC_FLAG("notehead.require_stem_for_filled", notehead.require_stem_for_filled),
+      NAVASYNC_NUM("stem.max_width", stem.max_width),
+      NAVASYNC_NUM("stem.min_segment", stem.min_segment),
+      NAVASYNC_NUM("stem.min_length", stem.min_length),
+      NAVASYNC_NUM("stem.max_length", stem.max_length),
+      NAVASYNC_NUM("stem.max_gap", stem.max_gap),
+      NAVASYNC_NUM("stem.max_slant", stem.max_slant),
+      NAVASYNC_NUM("stem.head_contact", stem.head_contact),
+      NAVASYNC_NUM("stem.head_end_distance", stem.head_end_distance),
+      NAVASYNC_NUM("stem.barline_tolerance", stem.barline_tolerance),
+      NAVASYNC_NUM("stem.width_tolerance", stem.width_tolerance),
+      NAVASYNC_NUM("stem.min_confidence", stem.min_confidence),
+      NAVASYNC_FLAG("stem.retype_stemmed_hollow_heads", stem.retype_stemmed_hollow_heads),
+      NAVASYNC_FLAG("stem.keep_rejected", stem.keep_rejected),
   };
   return table;
 }
@@ -156,9 +175,36 @@ MusicalSymbol toSymbol(const Notehead& h) {
   return s;
 }
 
+MusicalSymbol toSymbol(const Stem& st) {
+  MusicalSymbol s;
+  s.id = st.id;
+  s.type = SymbolType::kStem;
+  s.subtype = std::string(toString(st.direction));
+  s.page_index = st.page_index;
+  s.staff_index = st.staff_index;
+  s.bounds = st.bounds;
+  s.center = st.center;
+  s.confidence = st.confidence;
+  s.status = st.status;
+  s.attributes = {{"length_interlines", st.length},
+                  {"width_px", st.width},
+                  {"slant", st.slant},
+                  {"head_end_x", st.head_end.x},
+                  {"head_end_y", st.head_end.y},
+                  {"free_end_x", st.free_end.x},
+                  {"free_end_y", st.free_end.y},
+                  {"gaps", static_cast<double>(st.gaps)},
+                  {"noteheads", static_cast<double>(st.noteheads.size())}};
+  return s;
+}
+
 void buildGraph(SymbolRecognitionResult& r, const RecognitionInput& input) {
   r.graph = SymbolGraph();
   for (const auto& h : r.noteheads.noteheads) r.graph.add(toSymbol(h));
+  for (const auto& st : r.stems.stems) r.graph.add(toSymbol(st));
+  for (const auto& a : r.stems.associations) {
+    r.graph.relate({a.notehead, a.stem, RelationshipKind::kNoteheadStem, a.confidence, a.ambiguous});
+  }
   r.graph.mapToOriginal(input.transform);
 }
 
@@ -199,6 +245,14 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     if (!nh) return prefix(RecognitionStage::kNoteheads, nh.error());
     r.noteheads = std::move(nh).value();
     collectWarnings(r, RecognitionStage::kNoteheads, r.noteheads.warnings);
+  }
+
+  if (config_.stageEnabled(RecognitionStage::kStems)) {
+    auto st = timed(r, RecognitionStage::kStems, [&] { return StemDetector(config_.stem).detect(input, r.noteheads); });
+    if (!st) return prefix(RecognitionStage::kStems, st.error());
+    r.stems = std::move(st).value();
+    if (config_.stem.retype_stemmed_hollow_heads) r.noteheads_retyped = applyStemEvidence(r.noteheads, r.stems);
+    collectWarnings(r, RecognitionStage::kStems, r.stems.warnings);
   }
 
   buildGraph(r, input);

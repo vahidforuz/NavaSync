@@ -28,6 +28,7 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_json_writer.cpp
   unit/test_symbol_model.cpp
   unit/test_notehead_detection.cpp
+  unit/test_stem_detection.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests

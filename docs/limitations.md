@@ -120,3 +120,18 @@
   a grand staff are assigned to the nearer one.
 * All quality numbers come from procedurally drawn synthetic pages; real
   engraved and scanned scores have not been evaluated yet.
+
+## Stem detection (step 7)
+
+* Stems are only found for detected noteheads; a missed head means a missed
+  stem (and vice versa a false head can gain a stem, e.g. flag lumps at
+  ≤ 12 px per interline).
+* Stems inclined by more than ≈ 7° (`stem.max_slant`), curved stems and
+  interruptions longer than ≈ 0.35 interline are not recognised.
+* A barline is only told apart from a stem by the absence of a notehead at
+  one of its ends; a head touching a barline can make the barline a stem.
+* The head end is the centre of the end head; the free end is where the
+  stem's ink column ends, so a stem touching another symbol vertically
+  (lyrics, a dynamic, an adjacent staff) can be traced too far.
+* Cross-staff stems (heads on two staves) are reported with the staff of
+  their end head.

@@ -29,7 +29,7 @@ void printUsage(std::ostream& os) {
   os << R"(Usage: navasync-cli <input.(pdf|png|jpg|tif)> [options]
 
 Runs: import -> preprocessing -> deskew/orientation -> staff detection -> staff removal
-      -> symbol recognition (noteheads)
+      -> symbol recognition (noteheads, stems)
 
 Output:
   -o, --output DIR          output directory (default: navasync-out)
@@ -61,7 +61,8 @@ Staff lines:
 
 Symbol recognition:
       --no-recognition      stop after staff removal
-      --stages LIST         stages to run, comma separated: noteheads | all
+      --stages LIST         stages to run, comma separated: noteheads, stems | all
+                            (a stage also runs the stages it depends on)
                             (stages a selected stage depends on are added; default all)
       --min-confidence X    minimum confidence of every recognition stage
       --param NAME=VALUE    set a recognition parameter (repeatable), e.g.
@@ -111,7 +112,10 @@ struct Options {
 };
 
 /// Applies the minimum confidence to every recognition stage.
-void setMinConfidence(RecognitionConfig& r, double value) { r.notehead.min_confidence = value; }
+void setMinConfidence(RecognitionConfig& r, double value) {
+  r.notehead.min_confidence = value;
+  r.stem.min_confidence = value;
+}
 
 /// Returns an exit code when the program should stop (help, version, error).
 std::optional<int> parseArgs(int argc, char** argv, Options& opt) {
@@ -327,6 +331,9 @@ int main(int argc, char** argv) {
         switch (stage) {
           case RecognitionStage::kNoteheads:
             std::cout << ", noteheads " << r.recognition.noteheads.noteheads.size();
+            break;
+          case RecognitionStage::kStems:
+            std::cout << ", stems " << r.recognition.stems.stems.size();
             break;
         }
       }

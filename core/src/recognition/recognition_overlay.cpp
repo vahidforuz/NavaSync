@@ -93,6 +93,45 @@ Result<cv::Mat> drawNoteheadOverlay(const OverlayBackground& background, const S
   return out;
 }
 
+Result<cv::Mat> drawStemOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result,
+                                bool show_rejected) {
+  auto canvas = detail::overlayCanvas(background);
+  if (!canvas) return canvas;
+  cv::Mat out = std::move(canvas).value();
+  const double d = result.interline > 0 ? result.interline : 20.0;
+  if (show_rejected) {
+    for (const auto& c : result.stems.candidates) {
+      if (c.accepted) continue;
+      cv::line(out, cv::Point2d(c.x_at_top, c.top), cv::Point2d(c.x_at_bottom, c.bottom), cv::Scalar(160, 160, 160), 1,
+               cv::LINE_AA);
+    }
+  }
+  // Heads (thin outline) and associations.
+  for (const auto* s : result.graph.ofType(SymbolType::kNotehead)) {
+    cv::rectangle(out, s->bounds, detail::symbolColor(*s), 1);
+  }
+  for (const auto& a : result.stems.associations) {
+    const MusicalSymbol* h = result.graph.find(a.notehead);
+    const MusicalSymbol* st = result.graph.find(a.stem);
+    if (!h || !st) continue;
+    const double x = st->attribute("head_end_x", st->center.x);
+    const cv::Scalar color = a.ambiguous ? cv::Scalar(0, 140, 255) : cv::Scalar(0, 160, 0);
+    cv::line(out, cv::Point2d(h->center), cv::Point2d(x, h->center.y), color, 1, cv::LINE_AA);
+  }
+  for (const auto& st : result.stems.stems) {
+    const cv::Scalar color = st.status != RecognitionStatus::kRecognized ? cv::Scalar(0, 140, 255)
+                             : st.direction == StemDirection::kUp   ? cv::Scalar(0, 170, 0)
+                                                                    : cv::Scalar(220, 80, 0);
+    cv::line(out, cv::Point2d(st.head_end), cv::Point2d(st.free_end), color, 2, cv::LINE_AA);
+    cv::circle(out, cv::Point2d(st.free_end), 2, color, cv::FILLED, cv::LINE_AA);
+    const cv::Point label(static_cast<int>(st.free_end.x) + 3,
+                          static_cast<int>(st.free_end.y) + (st.direction == StemDirection::kDown ? 12 : -3));
+    detail::drawLabel(out, st.id.str() + " " + detail::confidenceText(st.confidence), label, color,
+                      detail::labelScale(d));
+  }
+  return out;
+}
+
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
   auto canvas = detail::overlayCanvas(background);
   if (!canvas) return canvas;

@@ -62,7 +62,11 @@ struct Evaluated {
 class Detector {
  public:
   Detector(const NoteheadDetectionConfig& cfg, const RecognitionInput& in, const cv::Mat& healed)
-      : cfg_(cfg), in_(in), healed_(healed), holes_(cv::Mat::zeros(healed.size(), CV_8UC1)) {}
+      : cfg_(cfg), in_(in), healed_(healed), holes_(cv::Mat::zeros(healed.size(), CV_8UC1)) {
+    // Stem evidence follows ink through a 3-pixel-wide band so that inclined
+    // stems (whose single columns are short) still count.
+    cv::dilate(healed_, wide_, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 1)));
+  }
 
   void processStaff(int staffIndex) {
     const Staff& staff = in_.staves.staves[static_cast<std::size_t>(staffIndex)];
@@ -279,16 +283,20 @@ class Detector {
     // strokes at both edges (sharps, naturals) are not notehead stems.
     const int band = std::max(1, static_cast<int>(std::lround(0.25 * d)));
     const int reach = static_cast<int>(std::lround(4 * d));
-    auto edgeStroke = [&](int xFrom, int xTo) {
+    // Small interruptions of a stem (scan gaps) are bridged.
+    const int stemGap = static_cast<int>(std::lround(0.3 * d));
+    auto edgeStroke = [&](int xFrom, int xTo, int gap = 0) {
+      const cv::Mat& img = gap > 0 ? wide_ : healed_;
       for (int x = xFrom; x <= xTo; ++x) {
-        const auto [top, bottom] = detail::verticalRunThrough(healed_, x, page.y, page.br().y - 1, reach);
+        const auto [top, bottom] = detail::verticalRunThrough(img, x, page.y, page.br().y - 1, reach, gap);
         if (bottom < top) continue;
         const double ext = std::max(page.y - top, bottom - (page.br().y - 1));
         if (ext >= cfg_.stem_evidence_length * d) return true;
       }
       return false;
     };
-    c.stem_evidence = edgeStroke(page.x - 1, page.x + band) || edgeStroke(page.br().x - 1 - band, page.br().x);
+    c.stem_evidence =
+        edgeStroke(page.x - 1, page.x + band, stemGap) || edgeStroke(page.br().x - 1 - band, page.br().x, stemGap);
     // Accidentals whose closed centre looks like a hollow head: long strokes
     // cross the box near both edges.
     const int wide = std::max(band + 1, static_cast<int>(std::lround(0.45 * d)));
@@ -425,6 +433,7 @@ class Detector {
   const NoteheadDetectionConfig& cfg_;
   const RecognitionInput& in_;
   const cv::Mat& healed_;
+  cv::Mat wide_;   // healed_ dilated horizontally by one pixel
   cv::Mat holes_;  // paper pixels inside filled holes (page coordinates)
   std::vector<Evaluated> out_;
   std::size_t clusters_split_ = 0;

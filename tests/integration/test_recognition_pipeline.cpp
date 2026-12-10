@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 #include <opencv2/imgcodecs.hpp>
@@ -67,6 +68,40 @@ TEST(RecognitionPipeline, NoteheadsOnACompletePage) {
   EXPECT_FALSE(r.recognition.timings.empty());
 }
 
+TEST(RecognitionPipeline, StemsAndAssociationsOnACompletePage) {
+  const auto s = composeRandomPage(randomPage(206));
+  const PageResult r = runFull(s.image);
+  const auto& g = r.recognition.graph;
+  ASSERT_TRUE(g.consistent());
+  const double d = s.staves[0].spacing;
+  const auto heads = matchObjects(truthOf(s, GtKind::kNotehead), detectedOf(g, SymbolType::kNotehead), 0.4 * d);
+  const auto stems = matchObjects(truthOf(s, GtKind::kStem), detectedOf(g, SymbolType::kStem), 0.6 * d, 0.3);
+  EXPECT_GE(stems.recall(), 0.97) << describe(stems);
+  EXPECT_GE(stems.precision(), 0.98) << describe(stems);
+  EXPECT_GE(stems.accuracy(), 0.98) << describe(stems);  // direction
+  // Association accuracy: ground-truth notehead → stem links found.
+  std::map<int, SymbolId> headId;
+  for (auto [t, di] : heads.matches) headId[t] = g.symbols()[static_cast<std::size_t>(di)].id;
+  int links = 0, found = 0;
+  for (auto [t, di] : stems.matches) {
+    const SymbolId stem = g.symbols()[static_cast<std::size_t>(di)].id;
+    for (int h : s.at(t).links) {
+      ++links;
+      auto it = headId.find(h);
+      if (it == headId.end()) continue;
+      for (const auto& rel : g.relationshipsOf(stem)) found += rel.from == it->second ? 1 : 0;
+    }
+  }
+  EXPECT_GE(found, 0.97 * links) << found << "/" << links;
+  // Every relationship joins a notehead and a stem of the graph.
+  for (const auto& rel : g.relationships()) {
+    ASSERT_NE(g.find(rel.from), nullptr);
+    ASSERT_NE(g.find(rel.to), nullptr);
+    EXPECT_EQ(g.find(rel.from)->type, SymbolType::kNotehead);
+    EXPECT_EQ(g.find(rel.to)->type, SymbolType::kStem);
+  }
+}
+
 TEST(RecognitionPipeline, SkewedScanSymbolsMapBackToTheOriginalPage) {
   const auto s = composeRandomPage(randomPage(202, 20, 1, 4));
   const double angle = 1.4;
@@ -107,7 +142,7 @@ TEST(RecognitionPipeline, ArtifactsAndJson) {
   ASSERT_TRUE(written.ok()) << written.error().describe();
   const fs::path rec = dir.path() / "recognition";
   for (const char* name : {"recognized_symbols.json", "symbol_relationships.json", "recognition_report.json",
-                           "06_noteheads.png", "all_detected_symbols.png"}) {
+                           "06_noteheads.png", "07_stems.png", "all_detected_symbols.png"}) {
     ASSERT_TRUE(fs::exists(rec / name)) << name;
     EXPECT_GT(fs::file_size(rec / name), 0u) << name;
   }
@@ -123,7 +158,12 @@ TEST(RecognitionPipeline, ArtifactsAndJson) {
   const std::string report = readFile(rec / "recognition_report.json");
   EXPECT_NE(report.find("navasync.recognition_report/1"), std::string::npos);
   EXPECT_NE(report.find("\"rejected_candidates\""), std::string::npos);
-  EXPECT_NE(readFile(rec / "symbol_relationships.json").find("navasync.relationships/1"), std::string::npos);
+  const std::string relationships = readFile(rec / "symbol_relationships.json");
+  EXPECT_NE(relationships.find("navasync.relationships/1"), std::string::npos);
+  EXPECT_NE(relationships.find("\"kind\": \"notehead_stem\""), std::string::npos);
+  EXPECT_NE(symbols.find("\"type\": \"stem\""), std::string::npos);
+  EXPECT_NE(symbols.find("\"length_interlines\""), std::string::npos);
+  EXPECT_NE(report.find("\"stems\": {"), std::string::npos);
 
   const std::string summary = documentSummaryToJson(DocumentMetadata{}, {r});
   EXPECT_NE(summary.find("\"recognition_performed\": true"), std::string::npos);
@@ -157,7 +197,15 @@ TEST(RecognitionCli, StagesParametersAndOverlays) {
   EXPECT_NE(readFile(log).find("noteheads"), std::string::npos);
   EXPECT_TRUE(fs::exists(out / "page-001" / "recognition" / "06_noteheads.png"));
   EXPECT_TRUE(fs::exists(out / "page-001" / "recognition" / "recognized_symbols.json"));
+  EXPECT_FALSE(fs::exists(out / "page-001" / "recognition" / "07_stems.png"));  // stage not selected
   EXPECT_FALSE(fs::exists(out / "page-001" / "01_original.png"));  // overlays only, no debug images
+
+  const auto out3 = dir.path() / "out3";
+  ASSERT_EQ(runCli("\"" + png.string() + "\" -o \"" + out3.string() + "\" --stages stems --overlays", log), 0)
+      << readFile(log);
+  EXPECT_NE(readFile(log).find("stems "), std::string::npos);
+  EXPECT_TRUE(fs::exists(out3 / "page-001" / "recognition" / "06_noteheads.png"));  // dependency ran
+  EXPECT_TRUE(fs::exists(out3 / "page-001" / "recognition" / "07_stems.png"));
 
   EXPECT_EQ(runCli("--list-params", log), 0);
   EXPECT_NE(readFile(log).find("notehead.opening_size"), std::string::npos);

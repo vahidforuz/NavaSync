@@ -11,15 +11,17 @@
 #include "navasync/models/symbol.hpp"
 #include "navasync/recognition/notehead/notehead_detection.hpp"
 #include "navasync/recognition/recognition_input.hpp"
+#include "navasync/recognition/stem/stem_detection.hpp"
 
 namespace navasync {
 
 /// Recognition stages in pipeline order.
 enum class RecognitionStage : int {
   kNoteheads = 0,
+  kStems = 1,  // requires noteheads
 };
 std::string_view toString(RecognitionStage stage) noexcept;
-/// Parse "noteheads", ...; false if unknown.
+/// Parse "noteheads", "stems", ...; false if unknown.
 bool parseRecognitionStage(std::string_view name, RecognitionStage& stage);
 /// All stages in pipeline order.
 std::vector<RecognitionStage> allRecognitionStages();
@@ -30,8 +32,10 @@ struct RecognitionConfig {
   bool enabled = true;
   /// Per-stage switches.
   bool noteheads = true;
+  bool stems = true;
 
   NoteheadDetectionConfig notehead;
+  StemDetectionConfig stem;
 
   [[nodiscard]] Status validate() const;
   [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
@@ -59,7 +63,12 @@ struct SymbolRecognitionResult {
   /// Page interline used for scale (global staff interline; 0 if no staff).
   double interline = 0.0;
 
+  /// Noteheads after refinement by later stages (a hollow head with a stem
+  /// is a half note).
   NoteheadDetectionResult noteheads;
+  StemDetectionResult stems;
+  /// Noteheads re-classified from stem evidence.
+  std::size_t noteheads_retyped = 0;
 
   /// Common representation of every recognised symbol and relationship
   /// (deskewed coordinates plus original-page coordinates).
@@ -106,6 +115,11 @@ struct OverlayBackground {
 
 /// Noteheads: ellipse-fitting boxes coloured by type with "<id> <type> <conf>".
 Result<cv::Mat> drawNoteheadOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
+/// Stems as centre lines (green up, blue down, orange ambiguous) with ids
+/// and confidence, linked to their noteheads; rejected candidates in grey
+/// when `show_rejected`.
+Result<cv::Mat> drawStemOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result,
+                                bool show_rejected = true);
 /// Every symbol of the graph, coloured by type, with its relationships.
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
 

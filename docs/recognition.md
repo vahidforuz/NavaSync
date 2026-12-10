@@ -11,6 +11,8 @@ PageResult (phase 1)
       staff-removed image, staff-line mask, staves, deskew transform
 SymbolRecognizer::recognize(input)
    1. noteheads       NoteheadDetector
+   2. stems           StemDetector (needs noteheads); hollow heads with a
+                      stem become half notes
    → SymbolGraph: MusicalSymbol list + SymbolRelationship list
      (deskewed and original-page coordinates)
 ```
@@ -103,6 +105,60 @@ only; pitch is computed in a later phase), type, confidence, status,
 alternatives, hole fraction, stem evidence and whether it came from a
 cluster.
 
+## Stem detection (step 7)
+
+```text
+StemDetector::detect(input, noteheads)
+  working image: staff-removed page with healed line gaps
+  1. two views of thin vertical strokes, each reduced to horizontal runs
+     ≤ 0.3 d and closed vertically over gaps ≤ 0.35 d:
+       a) the page opened with a vertical line of 1.0 d — keeps the stem
+          column through flags, beams and heads (their columns are short)
+       b) the page itself — keeps inclined stems (their columns are short)
+  2. components ≥ 1.0 d tall with mean width ≤ 0.3 d → least-squares centre
+     line x = a + b·y (slant b, residual)
+  3. tracing: each stroke is followed along its centre line (±1 px) through
+     beams, heads, flags and interruptions ≤ 0.35 d, up to 12 d; strokes on the
+     same line are merged (counting bridged gaps)
+  4. association: a notehead is attached when the line passes along its left
+     or right edge (≤ 0.15 d outside the box, not through its middle) at its
+     centre row, within the traced extent; contact score from the gap
+  5. direction: heads at the bottom end → up, at the top end → down; heads at
+     both ends → the end whose head has the stem on the conventional side
+     (up stems right of their heads, down stems left); otherwise unknown
+  6. rejections: no notehead (and "barline" when the stroke spans a staff
+     from top to bottom line), heads only along the stroke, no free end,
+     too short (< 1.8 d head centre → free end) or too long, inclined
+     (|slant| > 0.12), curved, only confident whole notes attached
+  7. page checks: stems much wider than the page's median stem (flag
+     outlines) are rejected; competing stems on one column or terminated by
+     the same head keep the one on the conventional side, then the more
+     confident
+```
+
+A stem runs from the centre of its end head (`head_end`) to its free end
+(`free_end`: under the outer beam or at the flag tip). Its confidence is the
+geometric mean of head contact (× head confidence), straightness,
+verticality, thinness, length, direction certainty and side convention.
+Chords share one stem: every head along it is associated, the end head first.
+Two voices sharing one stroke (an up-stem note and a down-stem note with heads
+at the two ends) give a stem of unknown direction with status `ambiguous`; its
+associations, and associations of heads attached to two stems, are marked
+`ambiguous` (competing associations split the contact confidence).
+
+After the stage, `applyStemEvidence()` turns hollow heads (`hollow`, `whole`)
+with a stem into half notes (`stem.retype_stemmed_hollow_heads`); the old
+label is kept as an alternative. The notehead stage's own stem evidence (a
+long vertical run at the head edge) tolerates gaps of 0.3 d and slight
+inclination.
+
+Graph: stems are `MusicalSymbol`s of type `stem` (subtype up/down/unknown,
+attributes `length_interlines`, `width_px`, `slant`, `head_end_x/y`,
+`free_end_x/y`, `gaps`, `noteheads`); associations are `notehead_stem`
+relationships (notehead → stem). Overlay `07_stems.png`: stems as centre
+lines (green up, blue down, orange ambiguous) with id and confidence, links
+to their heads, rejected candidates in grey.
+
 ## Pipeline, artifacts and CLI
 
 `PipelineConfig::recognition` (`RecognitionConfig`) enables the stages; every
@@ -118,6 +174,7 @@ Per page, `recognition/` receives:
 | `symbol_relationships.json` | `navasync.relationships/1` |
 | `recognition_report.json` | `navasync.recognition_report/1`: stage timings, counts per type/subtype/status, confidence statistics, rejected-candidate reasons, warnings |
 | `06_noteheads.png` | noteheads (red filled, magenta half, blue whole, orange ambiguous; cross = not fully recognised) with id and confidence (`--debug` / `--overlays`) |
+| `07_stems.png` | stems and notehead links (`--debug` / `--overlays`) |
 | `all_detected_symbols.png` | every symbol and relationship (`--debug` / `--overlays`) |
 
 CLI: `--no-recognition`, `--stages LIST`, `--min-confidence X`,
