@@ -29,7 +29,7 @@ void printUsage(std::ostream& os) {
   os << R"(Usage: navasync-cli <input.(pdf|png|jpg|tif)> [options]
 
 Runs: import -> preprocessing -> deskew/orientation -> staff detection -> staff removal
-      -> symbol recognition (noteheads, stems)
+      -> symbol recognition (noteheads, stems, beams and flags)
 
 Output:
   -o, --output DIR          output directory (default: navasync-out)
@@ -61,7 +61,8 @@ Staff lines:
 
 Symbol recognition:
       --no-recognition      stop after staff removal
-      --stages LIST         stages to run, comma separated: noteheads, stems | all
+      --stages LIST         stages to run, comma separated: noteheads, stems,
+                            beams_flags | all
                             (a stage also runs the stages it depends on)
                             (stages a selected stage depends on are added; default all)
       --min-confidence X    minimum confidence of every recognition stage
@@ -115,6 +116,7 @@ struct Options {
 void setMinConfidence(RecognitionConfig& r, double value) {
   r.notehead.min_confidence = value;
   r.stem.min_confidence = value;
+  r.beam.min_confidence = value;
 }
 
 /// Returns an exit code when the program should stop (help, version, error).
@@ -334,6 +336,10 @@ int main(int argc, char** argv) {
             break;
           case RecognitionStage::kStems:
             std::cout << ", stems " << r.recognition.stems.stems.size();
+            break;
+          case RecognitionStage::kBeamsFlags:
+            std::cout << ", beams " << r.recognition.beams_flags.beams.size() << ", flags "
+                      << r.recognition.beams_flags.flags.size();
             break;
         }
       }

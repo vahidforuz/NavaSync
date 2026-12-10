@@ -132,6 +132,52 @@ Result<cv::Mat> drawStemOverlay(const OverlayBackground& background, const Symbo
   return out;
 }
 
+Result<cv::Mat> drawBeamFlagOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
+  auto canvas = detail::overlayCanvas(background);
+  if (!canvas) return canvas;
+  cv::Mat out = std::move(canvas).value();
+  const double d = result.interline > 0 ? result.interline : 20.0;
+  const auto& bf = result.beams_flags;
+  for (const auto& c : bf.beam_candidates) {
+    if (!c.accepted) cv::rectangle(out, c.bounds, cv::Scalar(170, 170, 170), 1);
+  }
+  for (const auto& st : result.stems.stems) {
+    cv::line(out, cv::Point2d(st.head_end), cv::Point2d(st.free_end), cv::Scalar(120, 120, 120), 1, cv::LINE_AA);
+  }
+  static const cv::Scalar levelColor[] = {{200, 90, 0}, {0, 140, 230}, {160, 0, 160}, {0, 150, 0}};
+  for (const auto& b : bf.beams) {
+    const cv::Scalar color = b.status != RecognitionStatus::kRecognized ? cv::Scalar(0, 120, 255)
+                                                                         : levelColor[(std::max(1, b.level) - 1) % 4];
+    const int t = std::max(2, static_cast<int>(std::lround(b.thickness / 2)));
+    if (b.partial) {
+      // Dashed centre line for partial beams.
+      const int n = 6;
+      for (int i = 0; i < n; i += 2) {
+        cv::line(out, cv::Point2d(b.left + (b.right - b.left) * (i / double(n))),
+                 cv::Point2d(b.left + (b.right - b.left) * ((i + 1) / double(n))), color, t, cv::LINE_AA);
+      }
+    } else {
+      cv::line(out, cv::Point2d(b.left), cv::Point2d(b.right), color, t, cv::LINE_AA);
+    }
+    // Level 1 labelled at the left end, deeper levels at the right end so
+    // that stacked labels do not overlap.
+    const cv::Point at = b.level <= 1 ? cv::Point(b.bounds.x, b.bounds.y - 3)
+                                      : cv::Point(b.bounds.br().x + 3, static_cast<int>(b.right.y) + 4);
+    detail::drawLabel(out, b.id.str() + " L" + std::to_string(b.level) + " " + detail::confidenceText(b.confidence), at,
+                      color, detail::labelScale(d));
+  }
+  for (const auto& f : bf.flags) {
+    const cv::Scalar color = f.status != RecognitionStatus::kRecognized ? cv::Scalar(0, 120, 255) : cv::Scalar(0, 130, 130);
+    cv::rectangle(out, f.bounds, color, 2);
+    detail::drawLabel(out, f.id.str() + " x" + std::to_string(f.count) + " " + detail::confidenceText(f.confidence),
+                      cv::Point(f.bounds.br().x + 2, f.bounds.y + 10), color, detail::labelScale(d));
+  }
+  for (const auto& g : bf.groups) {
+    cv::rectangle(out, g.bounds + cv::Size(8, 8) - cv::Point(4, 4), cv::Scalar(200, 160, 0), 1);
+  }
+  return out;
+}
+
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
   auto canvas = detail::overlayCanvas(background);
   if (!canvas) return canvas;

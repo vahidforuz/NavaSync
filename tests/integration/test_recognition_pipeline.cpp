@@ -93,12 +93,24 @@ TEST(RecognitionPipeline, StemsAndAssociationsOnACompletePage) {
     }
   }
   EXPECT_GE(found, 0.97 * links) << found << "/" << links;
-  // Every relationship joins a notehead and a stem of the graph.
+  // Every relationship joins two symbols of the graph, ending at a stem.
   for (const auto& rel : g.relationships()) {
     ASSERT_NE(g.find(rel.from), nullptr);
     ASSERT_NE(g.find(rel.to), nullptr);
-    EXPECT_EQ(g.find(rel.from)->type, SymbolType::kNotehead);
     EXPECT_EQ(g.find(rel.to)->type, SymbolType::kStem);
+    const SymbolType from = g.find(rel.from)->type;
+    EXPECT_EQ(from, rel.kind == RelationshipKind::kNoteheadStem ? SymbolType::kNotehead
+                    : rel.kind == RelationshipKind::kBeamStem   ? SymbolType::kBeam
+                                                                : SymbolType::kFlag);
+  }
+  // A stem never carries both a beam and a flag.
+  for (const auto* st : g.ofType(SymbolType::kStem)) {
+    bool beam = false, flag = false;
+    for (const auto& rel : g.relationshipsOf(st->id)) {
+      beam = beam || rel.kind == RelationshipKind::kBeamStem;
+      flag = flag || rel.kind == RelationshipKind::kFlagStem;
+    }
+    EXPECT_FALSE(beam && flag) << st->id.str();
   }
 }
 
@@ -142,7 +154,8 @@ TEST(RecognitionPipeline, ArtifactsAndJson) {
   ASSERT_TRUE(written.ok()) << written.error().describe();
   const fs::path rec = dir.path() / "recognition";
   for (const char* name : {"recognized_symbols.json", "symbol_relationships.json", "recognition_report.json",
-                           "06_noteheads.png", "07_stems.png", "all_detected_symbols.png"}) {
+                           "06_noteheads.png", "07_stems.png", "08_beams_flags.png",
+                           "all_detected_symbols.png"}) {
     ASSERT_TRUE(fs::exists(rec / name)) << name;
     EXPECT_GT(fs::file_size(rec / name), 0u) << name;
   }
@@ -164,6 +177,11 @@ TEST(RecognitionPipeline, ArtifactsAndJson) {
   EXPECT_NE(symbols.find("\"type\": \"stem\""), std::string::npos);
   EXPECT_NE(symbols.find("\"length_interlines\""), std::string::npos);
   EXPECT_NE(report.find("\"stems\": {"), std::string::npos);
+  EXPECT_NE(report.find("\"beams_flags\": {"), std::string::npos);
+  EXPECT_NE(relationships.find("\"kind\": \"beam_stem\""), std::string::npos);
+  EXPECT_NE(relationships.find("\"kind\": \"flag_stem\""), std::string::npos);
+  EXPECT_NE(symbols.find("\"type\": \"beam\""), std::string::npos);
+  EXPECT_NE(symbols.find("\"type\": \"flag\""), std::string::npos);
 
   const std::string summary = documentSummaryToJson(DocumentMetadata{}, {r});
   EXPECT_NE(summary.find("\"recognition_performed\": true"), std::string::npos);
@@ -206,6 +224,12 @@ TEST(RecognitionCli, StagesParametersAndOverlays) {
   EXPECT_NE(readFile(log).find("stems "), std::string::npos);
   EXPECT_TRUE(fs::exists(out3 / "page-001" / "recognition" / "06_noteheads.png"));  // dependency ran
   EXPECT_TRUE(fs::exists(out3 / "page-001" / "recognition" / "07_stems.png"));
+
+  const auto out4 = dir.path() / "out4";
+  ASSERT_EQ(runCli("\"" + png.string() + "\" -o \"" + out4.string() + "\" --stages beams_flags --overlays", log), 0)
+      << readFile(log);
+  EXPECT_NE(readFile(log).find("flags "), std::string::npos);
+  EXPECT_TRUE(fs::exists(out4 / "page-001" / "recognition" / "08_beams_flags.png"));
 
   EXPECT_EQ(runCli("--list-params", log), 0);
   EXPECT_NE(readFile(log).find("notehead.opening_size"), std::string::npos);

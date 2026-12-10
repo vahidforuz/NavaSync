@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 
 #include "navasync/common/logging.hpp"
 
@@ -13,6 +14,7 @@ std::string_view toString(RecognitionStage stage) noexcept {
   switch (stage) {
     case RecognitionStage::kNoteheads: return "noteheads";
     case RecognitionStage::kStems: return "stems";
+    case RecognitionStage::kBeamsFlags: return "beams_flags";
   }
   return "unknown";
 }
@@ -28,7 +30,7 @@ bool parseRecognitionStage(std::string_view name, RecognitionStage& stage) {
 }
 
 std::vector<RecognitionStage> allRecognitionStages() {
-  return {RecognitionStage::kNoteheads, RecognitionStage::kStems};
+  return {RecognitionStage::kNoteheads, RecognitionStage::kStems, RecognitionStage::kBeamsFlags};
 }
 
 // --- configuration --------------------------------------------------------------
@@ -36,6 +38,7 @@ std::vector<RecognitionStage> allRecognitionStages() {
 Status RecognitionConfig::validate() const {
   if (auto st = notehead.validate(); !st) return st;
   if (auto st = stem.validate(); !st) return st;
+  if (auto st = beam.validate(); !st) return st;
   return okStatus();
 }
 
@@ -44,16 +47,18 @@ bool RecognitionConfig::stageEnabled(RecognitionStage stage) const {
   switch (stage) {
     case RecognitionStage::kNoteheads: return noteheads;
     case RecognitionStage::kStems: return stems && noteheads;
+    case RecognitionStage::kBeamsFlags: return beams_flags && stems && noteheads;
   }
   return false;
 }
 
 void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) {
-  noteheads = stems = false;
+  noteheads = stems = beams_flags = false;
   for (RecognitionStage s : stages) {
     switch (s) {
       case RecognitionStage::kNoteheads: noteheads = true; break;
       case RecognitionStage::kStems: stems = noteheads = true; break;
+      case RecognitionStage::kBeamsFlags: beams_flags = stems = noteheads = true; break;
     }
   }
 }
@@ -119,6 +124,21 @@ const std::vector<Parameter>& parameters() {
       NAVASYNC_NUM("stem.min_confidence", stem.min_confidence),
       NAVASYNC_FLAG("stem.retype_stemmed_hollow_heads", stem.retype_stemmed_hollow_heads),
       NAVASYNC_FLAG("stem.keep_rejected", stem.keep_rejected),
+      NAVASYNC_NUM("beam.min_beam_thickness", beam.min_beam_thickness),
+      NAVASYNC_NUM("beam.max_beam_thickness", beam.max_beam_thickness),
+      NAVASYNC_NUM("beam.min_beam_length", beam.min_beam_length),
+      NAVASYNC_NUM("beam.max_hook_length", beam.max_hook_length),
+      NAVASYNC_NUM("beam.max_beam_slope", beam.max_beam_slope),
+      NAVASYNC_NUM("beam.max_thickness_variation", beam.max_thickness_variation),
+      NAVASYNC_NUM("beam.stem_tolerance", beam.stem_tolerance),
+      NAVASYNC_NUM("beam.max_beam_depth", beam.max_beam_depth),
+      NAVASYNC_NUM("beam.max_beam_gap", beam.max_beam_gap),
+      NAVASYNC_NUM("beam.flag_reach", beam.flag_reach),
+      NAVASYNC_NUM("beam.max_flag_extent", beam.max_flag_extent),
+      NAVASYNC_NUM("beam.flag_start", beam.flag_start),
+      NAVASYNC_NUM("beam.min_flag_width", beam.min_flag_width),
+      NAVASYNC_NUM("beam.min_confidence", beam.min_confidence),
+      NAVASYNC_FLAG("beam.keep_rejected", beam.keep_rejected),
   };
   return table;
 }
@@ -198,12 +218,72 @@ MusicalSymbol toSymbol(const Stem& st) {
   return s;
 }
 
+std::string flagSubtype(int count) {
+  switch (count) {
+    case 1: return "single";
+    case 2: return "double";
+    case 3: return "triple";
+    case 4: return "quadruple";
+    default: return "unknown";
+  }
+}
+
+MusicalSymbol toSymbol(const Beam& b) {
+  MusicalSymbol s;
+  s.id = b.id;
+  s.type = SymbolType::kBeam;
+  s.subtype = b.partial ? "partial" : "full";
+  s.page_index = b.page_index;
+  s.staff_index = b.staff_index;
+  s.bounds = b.bounds;
+  s.center = b.center;
+  s.confidence = b.confidence;
+  s.status = b.status;
+  s.attributes = {{"level", static_cast<double>(b.level)},
+                  {"group", static_cast<double>(b.group)},
+                  {"slope", b.slope},
+                  {"thickness_px", b.thickness},
+                  {"left_x", b.left.x},
+                  {"left_y", b.left.y},
+                  {"right_x", b.right.x},
+                  {"right_y", b.right.y},
+                  {"stems", static_cast<double>(b.stems.size())}};
+  return s;
+}
+
+MusicalSymbol toSymbol(const Flag& f) {
+  MusicalSymbol s;
+  s.id = f.id;
+  s.type = SymbolType::kFlag;
+  s.subtype = flagSubtype(f.count);
+  s.page_index = f.page_index;
+  s.staff_index = f.staff_index;
+  s.bounds = f.bounds;
+  s.center = f.center;
+  s.confidence = f.confidence;
+  s.status = f.status;
+  for (const auto& a : f.alternatives) {
+    s.alternatives.push_back({flagSubtype(std::atoi(a.label.c_str())), a.confidence});
+  }
+  s.attributes = {{"count", static_cast<double>(f.count)},
+                  {"stem_up", f.direction == StemDirection::kUp ? 1.0 : 0.0}};
+  return s;
+}
+
 void buildGraph(SymbolRecognitionResult& r, const RecognitionInput& input) {
   r.graph = SymbolGraph();
   for (const auto& h : r.noteheads.noteheads) r.graph.add(toSymbol(h));
   for (const auto& st : r.stems.stems) r.graph.add(toSymbol(st));
   for (const auto& a : r.stems.associations) {
     r.graph.relate({a.notehead, a.stem, RelationshipKind::kNoteheadStem, a.confidence, a.ambiguous});
+  }
+  for (const auto& b : r.beams_flags.beams) r.graph.add(toSymbol(b));
+  for (const auto& f : r.beams_flags.flags) r.graph.add(toSymbol(f));
+  for (const auto& a : r.beams_flags.beam_stems) {
+    r.graph.relate({a.beam, a.stem, RelationshipKind::kBeamStem, a.confidence, a.ambiguous});
+  }
+  for (const auto& a : r.beams_flags.flag_stems) {
+    r.graph.relate({a.flag, a.stem, RelationshipKind::kFlagStem, a.confidence, false});
   }
   r.graph.mapToOriginal(input.transform);
 }
@@ -253,6 +333,14 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     r.stems = std::move(st).value();
     if (config_.stem.retype_stemmed_hollow_heads) r.noteheads_retyped = applyStemEvidence(r.noteheads, r.stems);
     collectWarnings(r, RecognitionStage::kStems, r.stems.warnings);
+  }
+
+  if (config_.stageEnabled(RecognitionStage::kBeamsFlags)) {
+    auto bf = timed(r, RecognitionStage::kBeamsFlags,
+                    [&] { return BeamFlagDetector(config_.beam).detect(input, r.noteheads, r.stems); });
+    if (!bf) return prefix(RecognitionStage::kBeamsFlags, bf.error());
+    r.beams_flags = std::move(bf).value();
+    collectWarnings(r, RecognitionStage::kBeamsFlags, r.beams_flags.warnings);
   }
 
   buildGraph(r, input);

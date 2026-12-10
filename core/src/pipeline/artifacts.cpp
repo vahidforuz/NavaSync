@@ -65,6 +65,9 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
     switch (stage) {
       case RecognitionStage::kNoteheads: images.emplace_back("06_noteheads.png", drawNoteheadOverlay(bg, r)); break;
       case RecognitionStage::kStems: images.emplace_back("07_stems.png", drawStemOverlay(bg, r)); break;
+      case RecognitionStage::kBeamsFlags:
+        images.emplace_back("08_beams_flags.png", drawBeamFlagOverlay(bg, r));
+        break;
     }
   }
   images.emplace_back("all_detected_symbols.png", drawSymbolOverlay(bg, r));

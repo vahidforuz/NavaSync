@@ -135,3 +135,19 @@
   (lyrics, a dynamic, an adjacent staff) can be traced too far.
 * Cross-staff stems (heads on two staves) are reported with the staff of
   their end head.
+
+## Beam and flag detection (step 8)
+
+* Beams and flags are only searched at detected stems: a beam over a missed
+  stem loses that link, a beam without any detected stem is rejected.
+* Beams thinner than 0.3 interline (some fonts, light scans) are removed by
+  the opening; two beam levels merged into one thick band (gap filled by
+  the scan) are rejected as "thicker than the page's beams" instead of
+  being split.
+* Curved (feathered) beams, beams crossing between staves and beams
+  interrupted by more than 0.6 interline are not handled.
+* Flags are expected on the right of the stem (standard engraving); flags
+  on stems without a known direction are not searched.
+* At ≤ 11 px per interline flag recall/precision drop to ≈ 0.6–0.9 on the
+  synthetic pages: flag strokes merge, and thick flag parts can be taken as
+  partial beams.

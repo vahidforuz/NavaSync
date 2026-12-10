@@ -189,6 +189,60 @@ std::string recognitionReportToJson(const SymbolRecognitionResult& r, int indent
     w.endObject();
   }
 
+  if (std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kBeamsFlags) != r.stages_run.end()) {
+    const auto& b = r.beams_flags;
+    std::map<std::string, std::size_t> beamReasons, flagReasons, levels, counts;
+    for (const auto& c : b.beam_candidates) {
+      if (!c.accepted) ++beamReasons[c.rejection];
+    }
+    for (const auto& c : b.flag_candidates) {
+      if (!c.accepted) ++flagReasons[c.rejection];
+    }
+    std::size_t partial = 0;
+    for (const auto& beam : b.beams) {
+      ++levels[std::to_string(beam.level)];
+      partial += beam.partial ? 1 : 0;
+    }
+    for (const auto& f : b.flags) ++counts[std::to_string(f.count)];
+    w.key("beams_flags").beginObject();
+    w.field("beams", static_cast<std::uint64_t>(b.beams.size()));
+    w.field("partial_beams", static_cast<std::uint64_t>(partial));
+    w.key("beam_levels").beginObject();
+    for (const auto& [k, v] : levels) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("beam_thickness_px", b.beam_thickness, 2);
+    w.key("groups").beginArray();
+    for (const auto& g : b.groups) {
+      w.beginObject();
+      w.field("index", g.index);
+      w.key("stems").beginArray();
+      for (const auto& id : g.stems) w.value(id.str());
+      w.endArray();
+      w.key("levels").beginArray();
+      for (const auto& l : g.levels) {
+        w.beginObject().field("level", l.level).key("beams").beginArray();
+        for (const auto& id : l.beams) w.value(id.str());
+        w.endArray().endObject();
+      }
+      w.endArray();
+      writeRect(w, "bounds", g.bounds);
+      w.endObject();
+    }
+    w.endArray();
+    w.field("flags", static_cast<std::uint64_t>(b.flags.size()));
+    w.key("flag_counts").beginObject();
+    for (const auto& [k, v] : counts) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.key("rejected_beam_candidates").beginObject();
+    for (const auto& [k, v] : beamReasons) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.key("rejected_flag_candidates").beginObject();
+    for (const auto& [k, v] : flagReasons) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("elapsed_ms", b.elapsed_ms, 1);
+    w.endObject();
+  }
+
   writeWarnings(w, r.warnings);
   w.endObject();
   return w.str();

@@ -13,6 +13,7 @@ SymbolRecognizer::recognize(input)
    1. noteheads       NoteheadDetector
    2. stems           StemDetector (needs noteheads); hollow heads with a
                       stem become half notes
+   3. beams_flags     BeamFlagDetector (needs stems)
    → SymbolGraph: MusicalSymbol list + SymbolRelationship list
      (deskewed and original-page coordinates)
 ```
@@ -159,6 +160,52 @@ relationships (notehead → stem). Overlay `07_stems.png`: stems as centre
 lines (green up, blue down, orange ambiguous) with id and confidence, links
 to their heads, rejected candidates in grey.
 
+## Beam and flag detection (step 8)
+
+```text
+BeamFlagDetector::detect(input, noteheads, stems)
+  beams
+  1. opening of the healed staff-free page with a disk of 0.3 d: removes
+     stems, staff/ledger line remnants, slurs, thin flags and text; beams
+     (≈ 0.5 d) survive; components mostly inside detected noteheads skipped
+  2. each component is split into bands: column runs linked to the
+     overlapping run of the previous column; where two beam levels touch
+     (white gap closed at small sizes) the run is split between the tracks
+  3. collinear bands with gaps ≤ 0.6 d are joined (interrupted beams); each
+     band is fitted with a centre line (slope, thickness, thickness
+     variation, residual)
+  4. stems attach where the beam crosses them near their free end (depth ≤
+     3.5 d, nearer the free end than the heads, ±0.35 d beyond the ends)
+  5. accepted: thickness 0.3–0.85 d, length ≥ 0.7 d, |slope| ≤ 0.6, straight
+     band with parallel edges, ≥ 2 stems (full beam) or 1 stem at one end and
+     ≤ 1.8 d long (partial beam / hook, stricter thickness regularity);
+     page check: segments thicker than 1.6× the median beam are rejected
+  6. level per stem: beams ordered by depth from the free end (1 = outer);
+     the beam's level is the majority over its stems (disagreement or two
+     beams at the same depth → ambiguous); groups = stems joined by beams
+     (union-find), with their beams per level
+  flags (stems without beams, known direction)
+  7. residual = page without stems (± 1 px) and notehead boxes; components
+     touching the 2-pixel strip right of the stem between its free end and
+     0.6 d before the heads (≤ 5 d), within 1.6 d to the right
+  8. must start ≤ 0.6 d from the free end and be ≥ 0.5 d wide; the count is
+     the median number of strokes crossing vertical scan lines 0.2/0.3/0.4 d
+     right of the stem (close to the stem every flag crosses once), checked
+     against the count implied by the flag group's extent along the stem
+     (disagreement → ambiguous, the other count as alternative)
+```
+
+Confidence: beams from thickness (bell around 0.5 d), straightness,
+regularity, support (full/partial) and overhang beyond the outer stems;
+flags from tip contact, width, count agreement and the end head being
+filled. Graph: beams (`full`/`partial`, attributes `level`, `group`,
+`slope`, `thickness_px`, end points), flags (`single`, `double`, `triple`,
+`quadruple`; attributes `count`, `stem_up`), relationships `beam_stem`
+(with level) and `flag_stem`. The report lists groups with their stems and
+beams per level. Overlay `08_beams_flags.png`: beams coloured by level
+(dashed = partial), flags with count, groups boxed, rejected beam
+candidates grey.
+
 ## Pipeline, artifacts and CLI
 
 `PipelineConfig::recognition` (`RecognitionConfig`) enables the stages; every
@@ -175,6 +222,7 @@ Per page, `recognition/` receives:
 | `recognition_report.json` | `navasync.recognition_report/1`: stage timings, counts per type/subtype/status, confidence statistics, rejected-candidate reasons, warnings |
 | `06_noteheads.png` | noteheads (red filled, magenta half, blue whole, orange ambiguous; cross = not fully recognised) with id and confidence (`--debug` / `--overlays`) |
 | `07_stems.png` | stems and notehead links (`--debug` / `--overlays`) |
+| `08_beams_flags.png` | beams by level, flags with count, beam groups (`--debug` / `--overlays`) |
 | `all_detected_symbols.png` | every symbol and relationship (`--debug` / `--overlays`) |
 
 CLI: `--no-recognition`, `--stages LIST`, `--min-confidence X`,
