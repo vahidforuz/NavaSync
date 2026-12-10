@@ -12,6 +12,9 @@ add_library(navasync_core
   src/deskewing/binary_ops.cpp
   src/deskewing/deskew.cpp
   src/models/geometry.cpp
+  src/models/staff.cpp
+  src/staff/staff_detection.cpp
+  src/staff/staff_overlay.cpp
 )
 add_library(NavaSync::core ALIAS navasync_core)
 

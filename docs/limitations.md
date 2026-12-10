@@ -45,3 +45,20 @@
   deskewed according to those lines.
 * Interpolated rotation slightly rounds stroke edges; thin lines are kept
   continuous by the gap bridge, but ink area can change by a few percent.
+
+## Staff detection (step 4)
+
+* Only five-line staves are detected. Percussion (1-line), tablature
+  (6-line) and early-music (4-line) staves are ignored.
+* Five long, equally spaced lines that are not a staff (ruled tables, form
+  fields) are indistinguishable from a staff and will be detected.
+* Staves shorter than 5 interlines (tiny ossia fragments, incipits) are
+  ignored by default (`min_staff_length_interlines`).
+* Heavily curved lines (photographs, book gutters) are followed only within
+  ±0.3 interline per half-interline step; strong warping needs dewarping
+  first.
+* Staff sizes are taken from run-length peaks; a staff size present only
+  once on a crowded page may be missed (set `min_interline`/`max_interline`
+  to override the peaks).
+* System grouping only recognises staves joined by a continuous system
+  barline at their start; braces/brackets alone are not used.

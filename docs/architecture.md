@@ -26,6 +26,8 @@ core/include/navasync/
   preprocessing/  grey conversion, contrast, denoising, binarisation
   deskewing/  skew + quarter-turn orientation detection and correction
   models/geometry.hpp  CoordinateTransform (forward/inverse affine maps)
+  models/staff.hpp     StaffLine, Staff, StaffGeometry, StaffDetectionResult
+  staff/      staff detection, overlay
 ```
 
 ### Document import (step 1)
@@ -121,6 +123,46 @@ Deskewer::run(binary [, gray, color])
   a white border.
 * `CoordinateTransform` keeps forward and inverse matrices and composes with
   `then()`, so later stages can map detections back to the original scan.
+
+### Staff line detection (step 4)
+
+```text
+StaffDetector::detect(deskewed binary)
+  1. run-length statistics: mode of vertical ink runs = line thickness t;
+     mode of (ink run + following paper run) = interline d; secondary peaks
+     (≥ 25 % of the main one, ≥ 25 % apart) = other staff sizes
+  2. line evidence: horizontal opening, kernel 3·d_min (drops noteheads,
+     stems, barlines, text and ~2·d ledger lines; keeps staff lines, beams)
+  3. vertical slices of 3·d_min: rows filled ≥ 50 % form line candidates;
+     candidates thicker than 2.5·t (and > d/2) are rejected (beams)
+  4. groups of five equally spaced candidates (±20 %), spacing matching one
+     of the interline peaks → fragments; one interior line may be missing
+  5. fragments linked across ≤ 3 empty slices (same top line ±d/2, same
+     spacing ±25 %); pieces merged across interruptions ≤ 20·d
+  6. extents: walk outwards while ≥ 3 of 5 predicted line positions carry
+     line evidence (gaps ≤ d tolerated)
+  7. per-line sampling every d/2: nearest vertical run of line evidence;
+     runs thicker than ~1.5·t are symbols merged with the line and are
+     interpolated instead (`observed = 0`)
+  8. confidence = 0.5·coverage(mean & weakest line) + 0.3·spacing
+     regularity + 0.2·thickness consistency; conflicting (line-sharing)
+     candidates resolved by confidence; staves < 0.35 dropped with a warning
+  9. systems: consecutive staves joined by a continuous vertical ink line
+     near their left end (system barline) share `system_index`
+```
+
+Model design for later stages:
+
+* `StaffLine` stores centre samples plus an `observed` flag, so curved
+  lines, gaps and positions hidden by symbols are explicit; `yAt(x)`
+  interpolates.
+* `Staff::yForStep(step, x)` / `stepAt(y, x)` address vertical positions in
+  half-interline steps (0 = top line, 8 = bottom line, negative/above-8 =
+  ledger positions): the basis of pitch calculation and ledger-line search.
+* `StaffDetectionResult` keeps the page-level scale (interline, thickness,
+  size candidates) needed to normalise symbol templates.
+* `drawStaffOverlay()` renders lines per staff colour (interpolated parts
+  grey), bounds and `S<i>/sys<j> c=<confidence>` labels.
 
 ## Testing strategy
 

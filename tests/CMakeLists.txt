@@ -22,10 +22,12 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_format_detection.cpp
   unit/test_preprocessing.cpp
   unit/test_deskew.cpp
+  unit/test_staff_detection.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests
   integration/test_document_import.cpp
   integration/test_preprocessing_pipeline.cpp
   integration/test_deskew_pipeline.cpp
+  integration/test_staff_pipeline.cpp
 )
