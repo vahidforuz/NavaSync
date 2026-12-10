@@ -5,9 +5,10 @@ scanned scores into structured musical data. The engine is written in C++20,
 has no server/cloud dependency, and is designed to be embedded in a Flutter
 application through a C ABI and Dart FFI.
 
-> Phase 1 (this branch series) implements the image-level foundation of the
-> engine. Symbol recognition, MusicXML export, editing and audio
-> synchronisation are out of scope for this phase.
+> Phase 1 (steps 1–5) implements the image-level foundation of the engine.
+> Phase 2 (steps 6–10) adds recognition of the core musical symbols.
+> Pitch/duration semantics, MusicXML export, editing and audio
+> synchronisation are out of scope so far.
 
 ## Status
 
@@ -18,8 +19,10 @@ application through a C ABI and Dart FFI.
 | 3 | Deskewing and orientation correction | `feature/03-image-deskewing` |
 | 4 | Staff line detection | `feature/04-staff-line-detection` |
 | 5 | Staff line removal, end-to-end pipeline, CLI | `feature/05-staff-line-removal` |
+| 6 | Notehead detection and classification | `feature/06-notehead-detection` |
 
-See [docs/architecture.md](docs/architecture.md) for the design and
+See [docs/architecture.md](docs/architecture.md) for the design,
+[docs/recognition.md](docs/recognition.md) for symbol recognition and
 [docs/dependencies.md](docs/dependencies.md) for the dependency strategy.
 
 ## Building
@@ -83,8 +86,8 @@ All fallible APIs return `navasync::Result<T>`; no exceptions cross the API.
 
 ## Command line tool
 
-`navasync-cli` runs the whole phase-1 pipeline (import → preprocessing →
-deskew → staff detection → staff removal):
+`navasync-cli` runs the whole pipeline (import → preprocessing → deskew →
+staff detection → staff removal → symbol recognition):
 
 ```bash
 # Synthetic demo inputs (a skewed noisy PNG scan and a 2-page PDF).
@@ -99,6 +102,11 @@ build/default/tools/navasync-cli score.pdf -o out --pages 1,3-4 \
     --binarization sauvola --window 41 --contrast clahe --denoise median \
     --no-deskew
 
+# Symbol recognition: selected stages, tuned parameters, overlays only.
+build/default/tools/navasync-cli score.png -o out --stages noteheads \
+    --overlays --min-confidence 0.5 --param notehead.opening_size=0.6
+build/default/tools/navasync-cli --list-params   # recognition parameters
+
 build/default/tools/navasync-cli --help   # all options
 ```
 
@@ -109,6 +117,10 @@ out/document.json                  document metadata + per-page summary
 out/page-001/processed.png         staff-removed page (black ink on white)
 out/page-001/staff_geometry.json   page metadata, deskew transform, staves, lines
 out/page-001/01_original.png … 10_removal_comparison.png   (--debug only)
+out/page-001/recognition/recognized_symbols.json     symbols (both coordinate systems)
+out/page-001/recognition/symbol_relationships.json   symbol relationships
+out/page-001/recognition/recognition_report.json     counts, confidences, timings
+out/page-001/recognition/06_noteheads.png, all_detected_symbols.png  (--debug/--overlays)
 ```
 
 Debug images: original, grayscale, normalized (contrast), binary, deskewed,

@@ -210,8 +210,12 @@ TEST(EndToEnd, ArtifactsAreWrittenForDebugAndNormalMode) {
   test::TempDir dir;
   auto normal = writePageArtifacts(*r, dir.path() / "normal", false);
   ASSERT_TRUE(normal.ok());
-  EXPECT_EQ(normal->size(), 2u);
+  // processed.png, staff_geometry.json and (symbol recognition is enabled by
+  // default) the three recognition JSON files; overlays only in debug mode.
+  EXPECT_EQ(normal->size(), 5u);
   EXPECT_TRUE(fs::exists(dir.path() / "normal" / "processed.png"));
+  EXPECT_TRUE(fs::exists(dir.path() / "normal" / "recognition" / "recognized_symbols.json"));
+  EXPECT_FALSE(fs::exists(dir.path() / "normal" / "recognition" / "all_detected_symbols.png"));
 
   auto debug = writePageArtifacts(*r, dir.path() / "debug", true);
   ASSERT_TRUE(debug.ok()) << debug.error().describe();

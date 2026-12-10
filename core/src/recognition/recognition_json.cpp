@@ -1,0 +1,169 @@
+#include <map>
+
+#include "navasync/io/json_writer.hpp"
+#include "navasync/recognition/symbol_recognition.hpp"
+
+namespace navasync {
+
+namespace {
+
+void writeRect(JsonWriter& w, std::string_view key, const cv::Rect& r) {
+  w.key(key).beginObject().field("x", r.x).field("y", r.y).field("width", r.width).field("height", r.height).endObject();
+}
+
+void writePoint(JsonWriter& w, std::string_view key, const cv::Point2d& p) {
+  w.key(key).beginArray().value(p.x, 2).value(p.y, 2).endArray();
+}
+
+void writeWarnings(JsonWriter& w, const std::vector<std::string>& warnings) {
+  w.key("warnings").beginArray();
+  for (const auto& s : warnings) w.value(s);
+  w.endArray();
+}
+
+void writeHeader(JsonWriter& w, std::string_view format, const SymbolRecognitionResult& r) {
+  w.field("format", format);
+  w.field("page_index", static_cast<std::uint64_t>(r.page_index));
+  w.field("coordinate_space", "deskewed");
+  w.field("original_coordinate_space", "imported_page");
+}
+
+void writeSymbol(JsonWriter& w, const MusicalSymbol& s) {
+  w.beginObject();
+  w.field("id", s.id.str());
+  w.field("type", std::string(toString(s.type)));
+  w.field("subtype", s.subtype);
+  w.field("status", std::string(toString(s.status)));
+  w.field("page_index", static_cast<std::uint64_t>(s.page_index));
+  if (s.staff_index >= 0) w.field("staff_index", s.staff_index);
+  else w.key("staff_index").null();
+  w.field("confidence", s.confidence, 3);
+  writeRect(w, "bounds", s.bounds);
+  writePoint(w, "center", s.center);
+  writeRect(w, "original_bounds", s.original_bounds);
+  writePoint(w, "original_center", s.original_center);
+  w.key("alternatives").beginArray();
+  for (const auto& a : s.alternatives) {
+    w.beginObject().field("label", a.label).field("confidence", a.confidence, 3).endObject();
+  }
+  w.endArray();
+  w.key("attributes").beginObject();
+  for (const auto& [k, v] : s.attributes) w.field(k, v, 4);
+  w.endObject();
+  w.field("user_edited", s.user_edited);
+  w.endObject();
+}
+
+}  // namespace
+
+std::string recognizedSymbolsToJson(const SymbolRecognitionResult& r, int indent) {
+  JsonWriter w(indent);
+  w.beginObject();
+  writeHeader(w, "navasync.symbols/1", r);
+  w.field("symbol_count", static_cast<std::uint64_t>(r.graph.symbols().size()));
+  w.key("symbols").beginArray();
+  for (const auto& s : r.graph.symbols()) writeSymbol(w, s);
+  w.endArray();
+  w.endObject();
+  return w.str();
+}
+
+std::string symbolRelationshipsToJson(const SymbolRecognitionResult& r, int indent) {
+  JsonWriter w(indent);
+  w.beginObject();
+  writeHeader(w, "navasync.relationships/1", r);
+  w.field("relationship_count", static_cast<std::uint64_t>(r.graph.relationships().size()));
+  w.key("relationships").beginArray();
+  for (const auto& rel : r.graph.relationships()) {
+    w.beginObject();
+    w.field("from", rel.from.str()).field("to", rel.to.str());
+    w.field("kind", std::string(toString(rel.kind)));
+    w.field("confidence", rel.confidence, 3);
+    w.field("ambiguous", rel.ambiguous);
+    w.endObject();
+  }
+  w.endArray();
+  w.endObject();
+  return w.str();
+}
+
+std::string recognitionReportToJson(const SymbolRecognitionResult& r, int indent) {
+  JsonWriter w(indent);
+  w.beginObject();
+  writeHeader(w, "navasync.recognition_report/1", r);
+  w.field("performed", r.performed);
+  w.field("elapsed_ms", r.elapsed_ms, 1);
+  w.key("stages").beginArray();
+  for (const auto& t : r.timings) w.beginObject().field("stage", t.stage).field("elapsed_ms", t.elapsed_ms, 1).endObject();
+  w.endArray();
+
+  // Counts and confidence statistics per type.
+  struct Stats {
+    std::size_t count = 0;
+    double sum = 0, min = 1.0;
+    std::map<std::string, std::size_t> subtypes, statuses;
+  };
+  std::map<std::string, Stats> perType;
+  for (const auto& s : r.graph.symbols()) {
+    Stats& st = perType[std::string(toString(s.type))];
+    ++st.count;
+    st.sum += s.confidence;
+    st.min = std::min(st.min, s.confidence);
+    ++st.subtypes[s.subtype];
+    ++st.statuses[std::string(toString(s.status))];
+  }
+  w.key("symbols").beginObject();
+  w.field("total", static_cast<std::uint64_t>(r.graph.symbols().size()));
+  for (const auto& [type, st] : perType) {
+    w.key(type).beginObject();
+    w.field("count", static_cast<std::uint64_t>(st.count));
+    w.field("mean_confidence", st.count ? st.sum / static_cast<double>(st.count) : 0.0, 3);
+    w.field("min_confidence", st.count ? st.min : 0.0, 3);
+    w.key("subtypes").beginObject();
+    for (const auto& [k, v] : st.subtypes) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.key("statuses").beginObject();
+    for (const auto& [k, v] : st.statuses) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.endObject();
+  }
+  w.endObject();
+
+  std::map<std::string, std::size_t> relCounts;
+  std::size_t ambiguousRel = 0;
+  for (const auto& rel : r.graph.relationships()) {
+    ++relCounts[std::string(toString(rel.kind))];
+    if (rel.ambiguous) ++ambiguousRel;
+  }
+  w.key("relationships").beginObject();
+  w.field("total", static_cast<std::uint64_t>(r.graph.relationships().size()));
+  w.field("ambiguous", static_cast<std::uint64_t>(ambiguousRel));
+  for (const auto& [k, v] : relCounts) w.field(k, static_cast<std::uint64_t>(v));
+  w.endObject();
+
+  // Stage details.
+  w.key("noteheads").beginObject();
+  {
+    const auto& n = r.noteheads;
+    std::map<std::string, std::size_t> reasons;
+    for (const auto& c : n.candidates) {
+      if (!c.accepted) ++reasons[c.rejection];
+    }
+    w.field("detected", static_cast<std::uint64_t>(n.noteheads.size()));
+    w.field("clusters_split", static_cast<std::uint64_t>(n.clusters_split));
+    w.field("duplicates_removed", static_cast<std::uint64_t>(n.duplicates_removed));
+    w.field("reference_width_interlines", n.reference_width, 3);
+    w.field("reference_height_interlines", n.reference_height, 3);
+    w.key("rejected_candidates").beginObject();
+    for (const auto& [k, v] : reasons) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("elapsed_ms", n.elapsed_ms, 1);
+  }
+  w.endObject();
+
+  writeWarnings(w, r.warnings);
+  w.endObject();
+  return w.str();
+}
+
+}  // namespace navasync

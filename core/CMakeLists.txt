@@ -13,6 +13,13 @@ add_library(navasync_core
   src/deskewing/deskew.cpp
   src/models/geometry.cpp
   src/models/staff.cpp
+  src/models/symbol.cpp
+  src/recognition/recognition_input.cpp
+  src/recognition/detail/shape_utils.cpp
+  src/recognition/notehead/notehead_detection.cpp
+  src/recognition/symbol_recognition.cpp
+  src/recognition/recognition_json.cpp
+  src/recognition/recognition_overlay.cpp
   src/staff/staff_detection.cpp
   src/staff/staff_overlay.cpp
   src/staff/staff_removal.cpp

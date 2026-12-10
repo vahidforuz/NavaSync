@@ -29,7 +29,10 @@ core/include/navasync/
   models/staff.hpp     StaffLine, Staff, StaffGeometry, StaffDetectionResult
   staff/      staff detection, overlay, staff line removal
   io/         JsonWriter (dependency-free JSON output)
-  pipeline/   OmrPipeline (all phase-1 stages), page JSON, debug artifacts
+  models/symbol.hpp    MusicalSymbol, SymbolId, SymbolRelationship, SymbolGraph
+  recognition/  phase-2 symbol recognisers (notehead/, ...), SymbolRecognizer,
+              recognition JSON and overlays
+  pipeline/   OmrPipeline (all stages), page JSON, debug artifacts
 tools/navasync_cli/  navasync-cli command line front end
 ```
 
@@ -220,6 +223,15 @@ in debug mode `01_original` … `10_removal_comparison.png`.
 `navasync-cli` exposes the pipeline for development and support; it is a thin
 front end over the same public API the future C ABI will wrap.
 
+### Symbol recognition (phase 2)
+
+`SymbolRecognizer` runs after staff removal on a `RecognitionInput`
+(deskewed binary, staff-removed image, staff mask, staves, deskew
+transform). Each stage is an independent detector with its own config and
+typed result; the results are merged into a `SymbolGraph` of
+`MusicalSymbol`s and `SymbolRelationship`s with deskewed and original-page
+coordinates. See [recognition.md](recognition.md).
+
 ## Testing strategy
 
 Fixtures are generated at test time by `tests/support` (a minimal PDF writer,
@@ -234,6 +246,10 @@ braces, interrupted or wavy staff lines, several staff sizes) together with
 deterministic degradations (salt-and-pepper, Gaussian noise, low contrast,
 uneven illumination, rotation). Tests measure precision/recall/F1 against the
 ground truth (`tests/support/metrics.hpp`) instead of eyeballing outputs.
+
+Phase 2 uses `tests/support/labeled_score.*`, which labels every drawn symbol
+(class, exact box, staff, relationships), and `symbol_metrics.hpp` for
+one-to-one matching (TP/FP/FN, precision, recall, F1, accuracy, IoU).
 
 ## Reference material
 

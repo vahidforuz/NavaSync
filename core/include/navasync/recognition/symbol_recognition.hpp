@@ -1,0 +1,112 @@
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <opencv2/core/mat.hpp>
+
+#include "navasync/common/result.hpp"
+#include "navasync/models/symbol.hpp"
+#include "navasync/recognition/notehead/notehead_detection.hpp"
+#include "navasync/recognition/recognition_input.hpp"
+
+namespace navasync {
+
+/// Recognition stages in pipeline order.
+enum class RecognitionStage : int {
+  kNoteheads = 0,
+};
+std::string_view toString(RecognitionStage stage) noexcept;
+/// Parse "noteheads", ...; false if unknown.
+bool parseRecognitionStage(std::string_view name, RecognitionStage& stage);
+/// All stages in pipeline order.
+std::vector<RecognitionStage> allRecognitionStages();
+
+/// Configuration of the symbol recognition stages run after staff removal.
+struct RecognitionConfig {
+  /// Master switch (false: the pipeline stops after staff removal).
+  bool enabled = true;
+  /// Per-stage switches.
+  bool noteheads = true;
+
+  NoteheadDetectionConfig notehead;
+
+  [[nodiscard]] Status validate() const;
+  [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
+  /// Enable exactly the given stages (plus the stages they depend on).
+  void enableOnly(const std::vector<RecognitionStage>& stages);
+};
+
+/// Set a numeric recognition parameter by its dotted name, e.g.
+/// "notehead.opening_size" (booleans: 0/1). Used by the CLI and the future
+/// C ABI so that every parameter is configurable without recompiling.
+Status setRecognitionParameter(RecognitionConfig& config, std::string_view name, double value);
+/// Names of all parameters accepted by setRecognitionParameter().
+std::vector<std::string> recognitionParameterNames();
+
+struct StageTiming {
+  std::string stage;
+  double elapsed_ms = 0.0;
+};
+
+/// Everything recognised on one page.
+struct SymbolRecognitionResult {
+  std::size_t page_index = 0;
+  bool performed = false;
+  std::vector<RecognitionStage> stages_run;
+  /// Page interline used for scale (global staff interline; 0 if no staff).
+  double interline = 0.0;
+
+  NoteheadDetectionResult noteheads;
+
+  /// Common representation of every recognised symbol and relationship
+  /// (deskewed coordinates plus original-page coordinates).
+  SymbolGraph graph;
+  /// Warnings of every stage, prefixed with the stage name.
+  std::vector<std::string> warnings;
+  std::vector<StageTiming> timings;
+  double elapsed_ms = 0.0;
+};
+
+/// Runs the enabled recognition stages in order and assembles the symbol
+/// graph. Stages only read the input images.
+class SymbolRecognizer {
+ public:
+  explicit SymbolRecognizer(RecognitionConfig config = {});
+  [[nodiscard]] const RecognitionConfig& config() const noexcept { return config_; }
+  [[nodiscard]] Result<SymbolRecognitionResult> recognize(const RecognitionInput& input) const;
+
+ private:
+  RecognitionConfig config_;
+};
+
+// --- serialisation --------------------------------------------------------------
+
+/// `navasync.symbols/1`: every symbol of the graph (id, type, subtype,
+/// status, staff, bounds and centre in deskewed and original coordinates,
+/// confidence, alternatives, attributes).
+std::string recognizedSymbolsToJson(const SymbolRecognitionResult& result, int indent = 2);
+/// `navasync.relationships/1`: the relationships of the graph.
+std::string symbolRelationshipsToJson(const SymbolRecognitionResult& result, int indent = 2);
+/// `navasync.recognition_report/1`: stages, timings, counts per type,
+/// subtype and status, confidence statistics, rejected-candidate reasons and
+/// warnings.
+std::string recognitionReportToJson(const SymbolRecognitionResult& result, int indent = 2);
+
+// --- debug overlays ---------------------------------------------------------------
+
+/// Background for overlays: a grey or BGR image, or a binary image (ink =
+/// 255, shown as black on white) when `background_is_binary`.
+struct OverlayBackground {
+  cv::Mat image;
+  bool is_binary = false;
+};
+
+/// Noteheads: ellipse-fitting boxes coloured by type with "<id> <type> <conf>".
+Result<cv::Mat> drawNoteheadOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
+/// Every symbol of the graph, coloured by type, with its relationships.
+Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
+
+}  // namespace navasync

@@ -5,6 +5,7 @@ include(GoogleTest)
 add_library(navasync_test_support STATIC
   support/fixtures.cpp
   support/synthetic_score.cpp
+  support/labeled_score.cpp
 )
 target_include_directories(navasync_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(navasync_test_support PUBLIC NavaSync::core opencv_imgcodecs opencv_imgproc)
@@ -25,6 +26,8 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_staff_detection.cpp
   unit/test_staff_removal.cpp
   unit/test_json_writer.cpp
+  unit/test_symbol_model.cpp
+  unit/test_notehead_detection.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests
@@ -33,6 +36,7 @@ navasync_add_test_suite(navasync_integration_tests
   integration/test_deskew_pipeline.cpp
   integration/test_staff_pipeline.cpp
   integration/test_end_to_end.cpp
+  integration/test_recognition_pipeline.cpp
 )
 
 # The end-to-end tests also run the command line tool when it is built.

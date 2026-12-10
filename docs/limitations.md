@@ -96,3 +96,27 @@
   is no JSON reader in the engine.
 * The CLI keeps processing remaining pages when one page fails and exits
   with code 3; the summary then lists only successful pages.
+
+## Notehead detection (step 6)
+
+* Only common-notation oval heads are recognised; slash, cross, diamond,
+  shape-note and percussion heads are not.
+* Filled heads must have a stem (`notehead.require_stem_for_filled`); in
+  stemless notation (chant, some modern scores) disable this parameter.
+* Cue and grace notes are smaller than the page's reference head and are
+  rejected by the size-consistency check.
+* At ≤ 12 px per interline, recall and precision drop (≈ 0.92–0.97 on the
+  synthetic tuning pages at 11 px): heads merge with ledger lines and
+  beams, and stacked flags or "4/4" time-signature digits can form
+  head-like blobs at a stem.
+* Time-signature digits with a closed counter (4, 6, 8, 9, 0) and stems can
+  be confused with half notes; time signatures are recognised in a later
+  phase.
+* Hollow heads whose ring is broken by more than ≈ 0.2 interline (very
+  light scans) lose their hole and are reported as filled or rejected.
+* A hollow head without a visible stem is classified `whole` only if it is
+  wider than ≈ 1.3 × its height; narrower ones are `hollow` (ambiguous).
+* Staff step is reported for the nearest staff; heads between two staves of
+  a grand staff are assigned to the nearer one.
+* All quality numbers come from procedurally drawn synthetic pages; real
+  engraved and scanned scores have not been evaluated yet.

@@ -37,8 +37,48 @@ cv::Mat printable(const cv::Mat& binary) { return 255 - binary; }
 
 }  // namespace
 
+namespace {
+
+/// Recognition outputs into `dir` (JSON always, overlays on request).
+Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::path& dir, bool overlays,
+                                 std::vector<std::filesystem::path>& written) {
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
+  const SymbolRecognitionResult& r = p.recognition;
+  const std::vector<std::pair<std::string, std::string>> texts{
+      {"recognized_symbols.json", recognizedSymbolsToJson(r)},
+      {"symbol_relationships.json", symbolRelationshipsToJson(r)},
+      {"recognition_report.json", recognitionReportToJson(r)},
+  };
+  for (const auto& [name, text] : texts) {
+    if (auto st = writeText(dir / name, text); !st) return st;
+    written.push_back(dir / name);
+  }
+  if (!overlays) return okStatus();
+
+  OverlayBackground bg;
+  bg.image = p.deskew.gray.empty() ? p.deskew.binary : p.deskew.gray;
+  bg.is_binary = p.deskew.gray.empty();
+  std::vector<std::pair<std::string, Result<cv::Mat>>> images;
+  for (RecognitionStage stage : r.stages_run) {
+    switch (stage) {
+      case RecognitionStage::kNoteheads: images.emplace_back("06_noteheads.png", drawNoteheadOverlay(bg, r)); break;
+    }
+  }
+  images.emplace_back("all_detected_symbols.png", drawSymbolOverlay(bg, r));
+  for (auto& [name, img] : images) {
+    if (!img) return img.error();
+    if (auto st = writeImage(dir / name, *img); !st) return st;
+    written.push_back(dir / name);
+  }
+  return okStatus();
+}
+
+}  // namespace
+
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& p, const std::filesystem::path& dir,
-                                                              bool debug) {
+                                                              bool debug, bool overlays) {
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
@@ -57,6 +97,11 @@ Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& 
     const auto path = dir / "staff_geometry.json";
     if (auto st = writeText(path, pageResultToJson(p)); !st) return st.error();
     written.push_back(path);
+  }
+  if (p.recognition.performed) {
+    if (auto st = writeRecognitionArtifacts(p, dir / "recognition", debug || overlays, written); !st) {
+      return st.error();
+    }
   }
   if (!debug) return written;
 

@@ -1,6 +1,6 @@
-// navasync-cli: run the phase-1 OMR pipeline on a PDF or image from the
-// command line (no Flutter needed) and write the processed images, staff
-// geometry and, with --debug, every intermediate stage.
+// navasync-cli: run the OMR pipeline on a PDF or image from the command line
+// (no Flutter needed) and write the processed images, staff geometry,
+// recognised symbols and, with --debug, every intermediate stage.
 
 #include <cstdlib>
 #include <filesystem>
@@ -29,11 +29,13 @@ void printUsage(std::ostream& os) {
   os << R"(Usage: navasync-cli <input.(pdf|png|jpg|tif)> [options]
 
 Runs: import -> preprocessing -> deskew/orientation -> staff detection -> staff removal
+      -> symbol recognition (noteheads)
 
 Output:
   -o, --output DIR          output directory (default: navasync-out)
       --pages LIST          1-based pages, e.g. 1,3-5 (default: all)
-      --debug               write every intermediate image per page
+      --debug               write every intermediate image and recognition overlay
+      --overlays            write recognition overlays without the other debug images
 
 Import:
       --dpi N               PDF rendering resolution (36-1200, default 300)
@@ -56,6 +58,15 @@ Deskew:
 Staff lines:
       --no-staff-removal    detect staves but keep the lines in the image
       --trim-contacts       also remove line stubs under notes touching a line
+
+Symbol recognition:
+      --no-recognition      stop after staff removal
+      --stages LIST         stages to run, comma separated: noteheads | all
+                            (stages a selected stage depends on are added; default all)
+      --min-confidence X    minimum confidence of every recognition stage
+      --param NAME=VALUE    set a recognition parameter (repeatable), e.g.
+                            --param notehead.opening_size=0.6
+      --list-params         list all recognition parameter names and exit
 
 Other:
       --log-level L         trace | debug | info | warning | error | off (default warning)
@@ -95,8 +106,12 @@ struct Options {
   fs::path output = "navasync-out";
   std::vector<std::size_t> pages;
   bool debug = false;
+  bool overlays = false;
   PipelineConfig config;
 };
+
+/// Applies the minimum confidence to every recognition stage.
+void setMinConfidence(RecognitionConfig& r, double value) { r.notehead.min_confidence = value; }
 
 /// Returns an exit code when the program should stop (help, version, error).
 std::optional<int> parseArgs(int argc, char** argv, Options& opt) {
@@ -128,7 +143,7 @@ std::optional<int> parseArgs(int argc, char** argv, Options& opt) {
       printUsage(std::cout);
       return kExitOk;
     } else if (a == "--version") {
-      std::cout << "navasync-cli 0.1.0 (phase 1)\n";
+      std::cout << "navasync-cli 0.2.0 (phase 2)\n";
       return kExitOk;
     } else if (a == "-o" || a == "--output") {
       if (!next(v)) return fail("missing value for " + a);
@@ -192,6 +207,47 @@ std::optional<int> parseArgs(int argc, char** argv, Options& opt) {
       opt.config.staff_removal.enabled = false;
     } else if (a == "--trim-contacts") {
       opt.config.staff_removal.trim_one_sided_contacts = true;
+    } else if (a == "--overlays") {
+      opt.overlays = true;
+    } else if (a == "--no-recognition") {
+      opt.config.recognition.enabled = false;
+    } else if (a == "--stages") {
+      if (!next(v)) return fail("missing value for --stages");
+      if (v == "all") {
+        opt.config.recognition.enableOnly(allRecognitionStages());
+      } else {
+        std::vector<RecognitionStage> stages;
+        std::stringstream ss(v);
+        std::string name;
+        while (std::getline(ss, name, ',')) {
+          RecognitionStage stage{};
+          if (!parseRecognitionStage(name, stage)) return fail("unknown recognition stage '" + name + "'");
+          stages.push_back(stage);
+        }
+        if (stages.empty()) return fail("empty stage list");
+        opt.config.recognition.enableOnly(stages);
+      }
+    } else if (a == "--min-confidence") {
+      if (!number(num)) return fail("--min-confidence needs a number");
+      setMinConfidence(opt.config.recognition, num);
+    } else if (a == "--param") {
+      if (!next(v)) return fail("missing value for --param");
+      const auto eq = v.find('=');
+      if (eq == std::string::npos) return fail("--param needs NAME=VALUE");
+      double value = 0;
+      try {
+        std::size_t used = 0;
+        value = std::stod(v.substr(eq + 1), &used);
+        if (used != v.size() - eq - 1) return fail("invalid value in --param " + v);
+      } catch (const std::exception&) {
+        return fail("invalid value in --param " + v);
+      }
+      if (auto st = setRecognitionParameter(opt.config.recognition, v.substr(0, eq), value); !st) {
+        return fail(st.error().message);
+      }
+    } else if (a == "--list-params") {
+      for (const auto& n : recognitionParameterNames()) std::cout << n << '\n';
+      return kExitOk;
     } else if (a == "--log-level") {
       if (!next(v)) return fail("missing value for --log-level");
       if (v == "trace") setLogLevel(LogLevel::kTrace);
@@ -253,7 +309,7 @@ int main(int argc, char** argv) {
     }
     std::ostringstream dirName;
     dirName << "page-" << std::setw(3) << std::setfill('0') << index + 1;
-    auto written = writePageArtifacts(*result, opt.output / dirName.str(), opt.debug);
+    auto written = writePageArtifacts(*result, opt.output / dirName.str(), opt.debug, opt.overlays);
     if (!written) {
       std::cerr << "page " << index + 1 << ": " << written.error().describe() << '\n';
       return kExitProcessing;
@@ -265,6 +321,18 @@ int main(int argc, char** argv) {
               << (r.deskew.skew_corrected ? " (corrected)" : "") << ", orientation " << r.deskew.orientation_deg
               << " deg, staff confidence " << r.staves.confidence << ", " << written->size() << " file(s), "
               << std::setprecision(0) << r.elapsed_ms << " ms\n";
+    if (r.recognition.performed) {
+      std::cout << "  symbols: " << r.recognition.graph.symbols().size();
+      for (RecognitionStage stage : r.recognition.stages_run) {
+        switch (stage) {
+          case RecognitionStage::kNoteheads:
+            std::cout << ", noteheads " << r.recognition.noteheads.noteheads.size();
+            break;
+        }
+      }
+      std::cout << ", relationships " << r.recognition.graph.relationships().size() << std::setprecision(0) << ", "
+                << r.recognition.elapsed_ms << " ms\n";
+    }
     for (const auto& w : r.warnings) std::cout << "  warning: " << w << '\n';
     results.push_back(std::move(result).value());
   }

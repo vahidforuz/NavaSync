@@ -12,6 +12,7 @@ Status PipelineConfig::validate() const {
   if (auto st = deskew.validate(); !st) return st;
   if (auto st = staff_detection.validate(); !st) return st;
   if (auto st = staff_removal.validate(); !st) return st;
+  if (auto st = recognition.validate(); !st) return st;
   return okStatus();
 }
 
@@ -62,10 +63,29 @@ Result<PageResult> OmrPipeline::processPage(const Page& page) const {
   out.removal = std::move(removal).value();
   for (const auto& w : out.removal.warnings) out.warnings.push_back("staff removal: " + w);
 
+  if (config_.recognition.enabled) {
+    auto symbols = SymbolRecognizer(config_.recognition).recognize(recognitionInput(out));
+    if (!symbols) return prefix("recognition", symbols.error());
+    out.recognition = std::move(symbols).value();
+    for (const auto& w : out.recognition.warnings) out.warnings.push_back("recognition: " + w);
+  }
+  out.recognition.page_index = out.page_index;
+
   out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   NAVASYNC_LOG(kInfo, "pipeline", "page " << out.page_index << ": " << out.staves.staves.size() << " staves, "
                                           << out.warnings.size() << " warning(s), " << out.elapsed_ms << " ms");
   return out;
+}
+
+RecognitionInput recognitionInput(const PageResult& page) {
+  RecognitionInput in;
+  in.page_index = page.page_index;
+  in.binary = page.deskew.binary;
+  in.staff_removed = page.removal.staff_removed.empty() ? page.deskew.binary : page.removal.staff_removed;
+  in.staff_mask = page.removal.staff_mask;
+  in.staves = page.staves;
+  in.transform = page.deskew.transform;
+  return in;
 }
 
 Result<std::vector<PageResult>> OmrPipeline::processDocument(const Document& document,

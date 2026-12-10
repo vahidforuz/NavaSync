@@ -1,0 +1,116 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include <opencv2/imgproc.hpp>
+
+#include "navasync/recognition/symbol_recognition.hpp"
+#include "recognition/detail/overlay_utils.hpp"
+
+namespace navasync {
+
+namespace detail {
+
+Result<cv::Mat> overlayCanvas(const OverlayBackground& bg) {
+  const cv::Mat& m = bg.image;
+  if (m.empty() || m.depth() != CV_8U || (m.channels() != 1 && m.channels() != 3)) {
+    return makeError(ErrorCode::kInvalidArgument, "overlay: background must be a non-empty 8-bit grey or BGR image");
+  }
+  cv::Mat gray;
+  if (m.channels() == 3) cv::cvtColor(m, gray, cv::COLOR_BGR2GRAY);
+  else gray = bg.is_binary ? 255 - m : m;
+  // Lighten so that coloured marks stand out.
+  cv::Mat light;
+  gray.convertTo(light, CV_8U, 0.45, 140);
+  cv::Mat out;
+  cv::cvtColor(light, out, cv::COLOR_GRAY2BGR);
+  return out;
+}
+
+double labelScale(double interline) { return std::clamp(interline / 45.0, 0.3, 1.2); }
+
+void drawLabel(cv::Mat& img, const std::string& text, cv::Point at, const cv::Scalar& color, double scale) {
+  const int thickness = scale > 0.6 ? 2 : 1;
+  cv::putText(img, text, at, cv::FONT_HERSHEY_SIMPLEX, scale, cv::Scalar(255, 255, 255), thickness + 2, cv::LINE_AA);
+  cv::putText(img, text, at, cv::FONT_HERSHEY_SIMPLEX, scale, color, thickness, cv::LINE_AA);
+}
+
+std::string confidenceText(double c) {
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "%.2f", c);
+  return buf;
+}
+
+cv::Scalar symbolColor(const MusicalSymbol& s) {
+  switch (s.type) {
+    case SymbolType::kNotehead:
+      if (s.subtype == "filled") return {0, 0, 220};
+      if (s.subtype == "half") return {200, 0, 200};
+      if (s.subtype == "whole") return {220, 110, 0};
+      return {0, 150, 255};
+    case SymbolType::kStem: return {0, 150, 0};
+    case SymbolType::kBeam: return {180, 90, 0};
+    case SymbolType::kFlag: return {0, 130, 130};
+    case SymbolType::kClef: return {150, 0, 120};
+    case SymbolType::kRest: return {0, 90, 200};
+    default: return {90, 90, 90};
+  }
+}
+
+void drawSymbolBox(cv::Mat& img, const MusicalSymbol& s, double interline, bool label) {
+  const cv::Scalar color = symbolColor(s);
+  const int t = s.status == RecognitionStatus::kRecognized ? 2 : 1;
+  cv::rectangle(img, s.bounds, color, t, cv::LINE_8);
+  if (s.status != RecognitionStatus::kRecognized) {
+    // Dashed marker for ambiguous / unresolved symbols: a small cross.
+    const cv::Point c(static_cast<int>(s.center.x), static_cast<int>(s.center.y));
+    cv::drawMarker(img, c, color, cv::MARKER_TILTED_CROSS, std::max(4, static_cast<int>(interline / 3)), 1);
+  }
+  if (label) {
+    drawLabel(img, s.subtype + " " + confidenceText(s.confidence), cv::Point(s.bounds.x, s.bounds.y - 3), color,
+              labelScale(interline));
+  }
+}
+
+}  // namespace detail
+
+Result<cv::Mat> drawNoteheadOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
+  auto canvas = detail::overlayCanvas(background);
+  if (!canvas) return canvas;
+  cv::Mat out = std::move(canvas).value();
+  for (const auto* s : result.graph.ofType(SymbolType::kNotehead)) {
+    const double d = result.interline > 0 ? result.interline : std::max(8.0, s->bounds.height / 0.95);
+    const cv::Scalar color = detail::symbolColor(*s);
+    const cv::Point c(static_cast<int>(std::lround(s->center.x)), static_cast<int>(std::lround(s->center.y)));
+    cv::ellipse(out, c, cv::Size(s->bounds.width / 2 + 1, s->bounds.height / 2 + 1), 0, 0, 360, color,
+                s->status == RecognitionStatus::kRecognized ? 2 : 1, cv::LINE_AA);
+    if (s->status != RecognitionStatus::kRecognized) {
+      cv::drawMarker(out, c, color, cv::MARKER_TILTED_CROSS, std::max(4, static_cast<int>(d / 3)), 1);
+    }
+    detail::drawLabel(out, s->id.str() + " " + detail::confidenceText(s->confidence),
+                      cv::Point(s->bounds.x, s->bounds.y - 3), color, detail::labelScale(d));
+  }
+  return out;
+}
+
+Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
+  auto canvas = detail::overlayCanvas(background);
+  if (!canvas) return canvas;
+  cv::Mat out = std::move(canvas).value();
+  const SymbolGraph& g = result.graph;
+  // Relationships first (underneath the boxes).
+  for (const auto& rel : g.relationships()) {
+    const MusicalSymbol* a = g.find(rel.from);
+    const MusicalSymbol* b = g.find(rel.to);
+    if (!a || !b) continue;
+    const cv::Scalar color = rel.ambiguous ? cv::Scalar(0, 180, 255) : cv::Scalar(120, 120, 120);
+    cv::line(out, cv::Point2d(a->center), cv::Point2d(b->center), color, 1, cv::LINE_AA);
+  }
+  for (const auto& s : g.symbols()) {
+    const double d = result.interline > 0 ? result.interline : 20.0;
+    detail::drawSymbolBox(out, s, d, s.type != SymbolType::kStem);
+  }
+  return out;
+}
+
+}  // namespace navasync

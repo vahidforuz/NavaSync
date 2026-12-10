@@ -150,6 +150,9 @@ std::string documentSummaryToJson(const DocumentMetadata& m, const std::vector<P
     w.field("staff_confidence", p.staves.confidence);
     w.field("skew_angle_deg", p.deskew.skew_angle_deg).field("orientation_deg", p.deskew.orientation_deg);
     w.field("elapsed_ms", p.elapsed_ms, 1);
+    w.field("recognition_performed", p.recognition.performed);
+    w.field("symbols", static_cast<std::uint64_t>(p.recognition.graph.symbols().size()));
+    w.field("relationships", static_cast<std::uint64_t>(p.recognition.graph.relationships().size()));
     writeWarnings(w, p.warnings);
     w.endObject();
   }

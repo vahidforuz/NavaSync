@@ -12,13 +12,15 @@
 #include "navasync/document/document.hpp"
 #include "navasync/models/staff.hpp"
 #include "navasync/preprocessing/preprocessing.hpp"
+#include "navasync/recognition/symbol_recognition.hpp"
 #include "navasync/staff/staff_detection.hpp"
 #include "navasync/staff/staff_removal.hpp"
 
 namespace navasync {
 
-/// Configuration of the complete phase-1 pipeline:
-/// import → preprocess → deskew → detect staves → remove staff lines.
+/// Configuration of the complete pipeline:
+/// import → preprocess → deskew → detect staves → remove staff lines →
+/// symbol recognition (noteheads, ...).
 struct PipelineConfig {
   ImportOptions import;
   PreprocessingConfig preprocessing;
@@ -26,6 +28,7 @@ struct PipelineConfig {
   DeskewConfig deskew;
   StaffDetectionConfig staff_detection;
   StaffRemovalConfig staff_removal;
+  RecognitionConfig recognition;
 
   [[nodiscard]] Status validate() const;
 };
@@ -43,6 +46,9 @@ struct PageResult {
   /// Staff geometry in deskewed-image coordinates.
   StaffDetectionResult staves;
   StaffRemovalResult removal;
+  /// Recognised symbols (deskewed coordinates; original coordinates in each
+  /// symbol). `recognition.performed` is false when recognition is disabled.
+  SymbolRecognitionResult recognition;
   /// Warnings of every stage, prefixed with the stage name.
   std::vector<std::string> warnings;
   double elapsed_ms = 0.0;
@@ -84,8 +90,19 @@ std::string documentSummaryToJson(const DocumentMetadata& metadata, const std::v
 /// 04_binary.png, 05_deskewed.png, 06_deskewed_binary.png,
 /// 07_staff_overlay.png, 08_staff_mask.png, 09_staff_removed.png and
 /// 10_removal_comparison.png. Binary images are written as black ink on
-/// white. Returns the written paths.
+/// white.
+///
+/// When symbol recognition ran, `recognition/` additionally receives
+/// recognized_symbols.json, symbol_relationships.json and
+/// recognition_report.json, and (with `debug` or `overlays`) one overlay per
+/// stage (06_noteheads.png, ...) plus all_detected_symbols.png.
+/// Returns the written paths.
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& page,
-                                                              const std::filesystem::path& directory, bool debug);
+                                                              const std::filesystem::path& directory, bool debug,
+                                                              bool overlays = false);
+
+/// Builds the recognition input of a processed page (deskewed binary,
+/// staff-removed image, staff mask, staves and deskew transform).
+RecognitionInput recognitionInput(const PageResult& page);
 
 }  // namespace navasync
