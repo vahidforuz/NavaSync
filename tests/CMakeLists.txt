@@ -30,6 +30,7 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_notehead_detection.cpp
   unit/test_stem_detection.cpp
   unit/test_beam_flag_detection.cpp
+  unit/test_clef_recognition.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests

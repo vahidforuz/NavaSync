@@ -68,6 +68,7 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
       case RecognitionStage::kBeamsFlags:
         images.emplace_back("08_beams_flags.png", drawBeamFlagOverlay(bg, r));
         break;
+      case RecognitionStage::kClefs: images.emplace_back("09_clefs.png", drawClefOverlay(bg, r)); break;
     }
   }
   images.emplace_back("all_detected_symbols.png", drawSymbolOverlay(bg, r));

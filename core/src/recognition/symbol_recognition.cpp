@@ -15,6 +15,7 @@ std::string_view toString(RecognitionStage stage) noexcept {
     case RecognitionStage::kNoteheads: return "noteheads";
     case RecognitionStage::kStems: return "stems";
     case RecognitionStage::kBeamsFlags: return "beams_flags";
+    case RecognitionStage::kClefs: return "clefs";
   }
   return "unknown";
 }
@@ -30,7 +31,8 @@ bool parseRecognitionStage(std::string_view name, RecognitionStage& stage) {
 }
 
 std::vector<RecognitionStage> allRecognitionStages() {
-  return {RecognitionStage::kNoteheads, RecognitionStage::kStems, RecognitionStage::kBeamsFlags};
+  return {RecognitionStage::kNoteheads, RecognitionStage::kStems, RecognitionStage::kBeamsFlags,
+          RecognitionStage::kClefs};
 }
 
 // --- configuration --------------------------------------------------------------
@@ -39,6 +41,7 @@ Status RecognitionConfig::validate() const {
   if (auto st = notehead.validate(); !st) return st;
   if (auto st = stem.validate(); !st) return st;
   if (auto st = beam.validate(); !st) return st;
+  if (auto st = clef.validate(); !st) return st;
   return okStatus();
 }
 
@@ -48,17 +51,19 @@ bool RecognitionConfig::stageEnabled(RecognitionStage stage) const {
     case RecognitionStage::kNoteheads: return noteheads;
     case RecognitionStage::kStems: return stems && noteheads;
     case RecognitionStage::kBeamsFlags: return beams_flags && stems && noteheads;
+    case RecognitionStage::kClefs: return clefs;
   }
   return false;
 }
 
 void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) {
-  noteheads = stems = beams_flags = false;
+  noteheads = stems = beams_flags = clefs = false;
   for (RecognitionStage s : stages) {
     switch (s) {
       case RecognitionStage::kNoteheads: noteheads = true; break;
       case RecognitionStage::kStems: stems = noteheads = true; break;
       case RecognitionStage::kBeamsFlags: beams_flags = stems = noteheads = true; break;
+      case RecognitionStage::kClefs: clefs = true; break;
     }
   }
 }
@@ -139,6 +144,13 @@ const std::vector<Parameter>& parameters() {
       NAVASYNC_NUM("beam.min_flag_width", beam.min_flag_width),
       NAVASYNC_NUM("beam.min_confidence", beam.min_confidence),
       NAVASYNC_FLAG("beam.keep_rejected", beam.keep_rejected),
+      NAVASYNC_NUM("clef.min_part_height", clef.min_part_height),
+      NAVASYNC_NUM("clef.group_gap", clef.group_gap),
+      NAVASYNC_NUM("clef.dot_reach", clef.dot_reach),
+      NAVASYNC_NUM("clef.min_confidence", clef.min_confidence),
+      NAVASYNC_NUM("clef.ambiguity_margin", clef.ambiguity_margin),
+      NAVASYNC_NUM("clef.max_line_offset", clef.max_line_offset),
+      NAVASYNC_FLAG("clef.keep_rejected", clef.keep_rejected),
   };
   return table;
 }
@@ -270,6 +282,53 @@ MusicalSymbol toSymbol(const Flag& f) {
   return s;
 }
 
+MusicalSymbol toSymbol(const Clef& c) {
+  MusicalSymbol s;
+  s.id = c.id;
+  s.type = SymbolType::kClef;
+  s.subtype = std::string(toString(c.type));
+  s.page_index = c.page_index;
+  s.staff_index = c.staff_index;
+  s.bounds = c.bounds;
+  s.center = c.center;
+  s.confidence = c.confidence;
+  s.status = c.status;
+  s.alternatives = c.alternatives;
+  s.attributes = {{"shape", static_cast<double>(static_cast<int>(c.shape))},
+                  {"reference_step", static_cast<double>(c.reference_step)},
+                  {"reference_line", static_cast<double>(c.reference_line)},
+                  {"measured_step", c.measured_step},
+                  {"small", c.small ? 1.0 : 0.0},
+                  {"change", c.change ? 1.0 : 0.0}};
+  return s;
+}
+
+/// Removes noteheads (clef parts taken for heads) and everything that only
+/// depended on them.
+std::size_t removeNoteheads(SymbolRecognitionResult& r, const std::vector<SymbolId>& ids) {
+  if (ids.empty()) return 0;
+  auto listed = [](const std::vector<SymbolId>& v, const SymbolId& id) {
+    return std::find(v.begin(), v.end(), id) != v.end();
+  };
+  const std::size_t before = r.noteheads.noteheads.size();
+  std::erase_if(r.noteheads.noteheads, [&](const Notehead& h) { return listed(ids, h.id); });
+  auto& st = r.stems;
+  std::erase_if(st.associations, [&](const NoteheadStemAssociation& a) { return listed(ids, a.notehead); });
+  std::vector<SymbolId> deadStems;
+  for (auto& s : st.stems) {
+    std::erase_if(s.noteheads, [&](const SymbolId& id) { return listed(ids, id); });
+    if (s.noteheads.empty()) deadStems.push_back(s.id);
+  }
+  std::erase_if(st.stems, [&](const Stem& s) { return listed(deadStems, s.id); });
+  auto& bf = r.beams_flags;
+  std::erase_if(bf.beam_stems, [&](const BeamStemAssociation& a) { return listed(deadStems, a.stem); });
+  std::erase_if(bf.flags, [&](const Flag& f) { return listed(deadStems, f.stem); });
+  std::erase_if(bf.flag_stems, [&](const FlagStemAssociation& a) { return listed(deadStems, a.stem); });
+  for (auto& b : bf.beams) std::erase_if(b.stems, [&](const SymbolId& id) { return listed(deadStems, id); });
+  std::erase_if(bf.beams, [](const Beam& b) { return b.stems.empty(); });
+  return before - r.noteheads.noteheads.size();
+}
+
 void buildGraph(SymbolRecognitionResult& r, const RecognitionInput& input) {
   r.graph = SymbolGraph();
   for (const auto& h : r.noteheads.noteheads) r.graph.add(toSymbol(h));
@@ -285,6 +344,7 @@ void buildGraph(SymbolRecognitionResult& r, const RecognitionInput& input) {
   for (const auto& a : r.beams_flags.flag_stems) {
     r.graph.relate({a.flag, a.stem, RelationshipKind::kFlagStem, a.confidence, false});
   }
+  for (const auto& c : r.clefs.clefs) r.graph.add(toSymbol(c));
   r.graph.mapToOriginal(input.transform);
 }
 
@@ -341,6 +401,14 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     if (!bf) return prefix(RecognitionStage::kBeamsFlags, bf.error());
     r.beams_flags = std::move(bf).value();
     collectWarnings(r, RecognitionStage::kBeamsFlags, r.beams_flags.warnings);
+  }
+
+  if (config_.stageEnabled(RecognitionStage::kClefs)) {
+    auto cl = timed(r, RecognitionStage::kClefs, [&] { return ClefRecognizer(config_.clef).recognize(input, r.noteheads, r.stems); });
+    if (!cl) return prefix(RecognitionStage::kClefs, cl.error());
+    r.clefs = std::move(cl).value();
+    r.noteheads_removed = removeNoteheads(r, r.clefs.noteheads_inside);
+    collectWarnings(r, RecognitionStage::kClefs, r.clefs.warnings);
   }
 
   buildGraph(r, input);

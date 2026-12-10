@@ -10,6 +10,7 @@
 #include "navasync/common/result.hpp"
 #include "navasync/models/symbol.hpp"
 #include "navasync/recognition/beam/beam_flag_detection.hpp"
+#include "navasync/recognition/clef/clef_recognition.hpp"
 #include "navasync/recognition/notehead/notehead_detection.hpp"
 #include "navasync/recognition/recognition_input.hpp"
 #include "navasync/recognition/stem/stem_detection.hpp"
@@ -21,9 +22,10 @@ enum class RecognitionStage : int {
   kNoteheads = 0,
   kStems = 1,       // requires noteheads
   kBeamsFlags = 2,  // requires stems
+  kClefs = 3,
 };
 std::string_view toString(RecognitionStage stage) noexcept;
-/// Parse "noteheads", "stems", "beams_flags", ...; false if unknown.
+/// Parse "noteheads", "stems", "beams_flags", "clefs", ...; false if unknown.
 bool parseRecognitionStage(std::string_view name, RecognitionStage& stage);
 /// All stages in pipeline order.
 std::vector<RecognitionStage> allRecognitionStages();
@@ -36,10 +38,12 @@ struct RecognitionConfig {
   bool noteheads = true;
   bool stems = true;
   bool beams_flags = true;
+  bool clefs = true;
 
   NoteheadDetectionConfig notehead;
   StemDetectionConfig stem;
   BeamFlagDetectionConfig beam;
+  ClefRecognitionConfig clef;
 
   [[nodiscard]] Status validate() const;
   [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
@@ -72,8 +76,13 @@ struct SymbolRecognitionResult {
   NoteheadDetectionResult noteheads;
   StemDetectionResult stems;
   BeamFlagDetectionResult beams_flags;
+  ClefRecognitionResult clefs;
   /// Noteheads re-classified from stem evidence.
   std::size_t noteheads_retyped = 0;
+  /// Noteheads removed because they lie inside a recognised clef (with the
+  /// stems, beams and flags that only depended on them). Ids are not
+  /// reused, so removed ids leave gaps.
+  std::size_t noteheads_removed = 0;
 
   /// Common representation of every recognised symbol and relationship
   /// (deskewed coordinates plus original-page coordinates).
@@ -128,6 +137,9 @@ Result<cv::Mat> drawStemOverlay(const OverlayBackground& background, const Symbo
 /// Beams (centre band coloured by level, partial beams dashed) and flags
 /// (box with count) with their stem links and ids.
 Result<cv::Mat> drawBeamFlagOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
+/// Clefs: box, type and reference line (a horizontal mark across the staff),
+/// unsupported clefs dashed with their alternative name.
+Result<cv::Mat> drawClefOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
 /// Every symbol of the graph, coloured by type, with its relationships.
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
 

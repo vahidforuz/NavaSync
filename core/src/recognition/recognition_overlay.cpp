@@ -178,6 +178,33 @@ Result<cv::Mat> drawBeamFlagOverlay(const OverlayBackground& background, const S
   return out;
 }
 
+Result<cv::Mat> drawClefOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
+  auto canvas = detail::overlayCanvas(background);
+  if (!canvas) return canvas;
+  cv::Mat out = std::move(canvas).value();
+  const double d = result.interline > 0 ? result.interline : 20.0;
+  for (const auto& c : result.clefs.candidates) {
+    if (!c.accepted) cv::rectangle(out, c.bounds, cv::Scalar(170, 170, 170), 1);
+  }
+  for (const auto& c : result.clefs.clefs) {
+    const bool known = c.type != ClefType::kUnknown;
+    const cv::Scalar color = !known ? cv::Scalar(0, 120, 255)
+                             : c.status != RecognitionStatus::kRecognized ? cv::Scalar(0, 180, 255)
+                                                                          : cv::Scalar(150, 0, 120);
+    cv::rectangle(out, c.bounds, color, known ? 2 : 1);
+    // Reference line: a horizontal mark through the clef.
+    const int yRef = static_cast<int>(std::lround(c.reference_y));
+    const int reach = static_cast<int>(std::lround(0.4 * d));
+    cv::line(out, {c.bounds.x - reach, yRef}, {c.bounds.br().x + reach, yRef}, color, 2, cv::LINE_AA);
+    std::string label = c.id.str() + " " + std::string(toString(c.type));
+    if (!known && !c.alternatives.empty()) label += " (" + c.alternatives.front().label + ")";
+    label += " L" + std::to_string(c.reference_line) + " " + detail::confidenceText(c.confidence);
+    if (c.change) label += " change";
+    detail::drawLabel(out, label, cv::Point(c.bounds.x, c.bounds.y - 3), color, detail::labelScale(d));
+  }
+  return out;
+}
+
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
   auto canvas = detail::overlayCanvas(background);
   if (!canvas) return canvas;

@@ -14,6 +14,8 @@ SymbolRecognizer::recognize(input)
    2. stems           StemDetector (needs noteheads); hollow heads with a
                       stem become half notes
    3. beams_flags     BeamFlagDetector (needs stems)
+   4. clefs           ClefRecognizer (uses noteheads/stems when available);
+                      noteheads inside recognised clefs are removed
    → SymbolGraph: MusicalSymbol list + SymbolRelationship list
      (deskewed and original-page coordinates)
 ```
@@ -206,6 +208,58 @@ beams per level. Overlay `08_beams_flags.png`: beams coloured by level
 (dashed = partial), flags with count, groups boxed, rejected beam
 candidates grey.
 
+## Clef recognition (step 9)
+
+```text
+ClefRecognizer::recognize(input, noteheads, stems)
+  1. components of the healed staff-free page; seeds: parts ≥ 2.2 d tall
+     (clef changes are ≈ 0.75 size), ≤ 10 d tall and ≤ 4 d wide, within 3 d
+     of a staff; largest first
+  2. grouping: tall neighbours ≤ 0.45 d apart overlapping vertically (the
+     two bars and the arcs of a C clef), then small pieces inside or ≤ 0.9 d
+     right of the group (the dots of an F clef)
+  3. a group containing a recognised stem is a note, not a clef
+  4. scale-free features: height and width (interlines), holes, a thick bar
+     along the left edge (rows whose leftmost run is ≥ 0.28 d), top/bottom
+     mirror symmetry, a pair of dots one interline apart on the right, and
+     the extent above/below the staff
+  5. shape scores (geometric mean of supporting features × the gate of the
+     defining feature): G = height 5–8.5 d (holes, no bar, extends beyond
+     the staff); F = two dots (height 2.4–4.4 d, no bar, asymmetric);
+     C = thick bar × symmetry (height 2.9–4.6 d); best < 0.45 → rejected
+  6. reference point: G at 61 % of the glyph height (refined by a spiral hole
+     within 0.5 d), F midway between the dots, C at the axis of symmetry;
+     converted to a staff step and snapped to the nearest line (rejected if
+     > 0.75 step off a line)
+  7. type = shape + line: G on step 6 treble, F on step 2 bass, C on step 4
+     alto, C on step 2 tenor. Other combinations (French violin, baritone,
+     sub-bass, soprano, mezzo-soprano clefs) are kept with type `unknown`,
+     status `unresolved` and their name as alternative
+  8. per staff in x order: the first clef is the initial clef, later ones are
+     clef changes; `small` when < 88 % of the full glyph height
+```
+
+Confidence = shape score × line-snapping quality × reference-point quality;
+`ambiguous` when the second shape scores within 0.15. Alternatives list the
+other shapes on the same reference line. Staff association: the staff
+nearest to the glyph; the reference line is reported as a step (6 = second
+line from the bottom) and as `reference_line` 1–5 counted from the bottom.
+Noteheads lying inside a recognised clef (clef parts taken for heads) are
+removed with the stems, beams and flags that only depended on them; the
+report counts them. Each staff without a clef gets a warning.
+
+Graph: clefs (`treble`, `bass`, `alto`, `tenor`, `unknown`; attributes
+`shape` 0 G / 1 F / 2 C, `reference_step`, `reference_line`,
+`measured_step`, `small`, `change`). Overlay `09_clefs.png`: clef boxes with
+type, reference line mark, confidence and change flag; unsupported clefs
+orange with their alternative name.
+
+**Glyphs and licences.** No font, glyph image or template is used: clefs
+are recognised from geometric features computed on the page, and the test
+glyphs are drawn procedurally by `tests/support/labeled_score.cpp`
+(project code). No SMuFL/Bravura, Audiveris or other third-party glyph data
+is included.
+
 ## Pipeline, artifacts and CLI
 
 `PipelineConfig::recognition` (`RecognitionConfig`) enables the stages; every
@@ -223,6 +277,7 @@ Per page, `recognition/` receives:
 | `06_noteheads.png` | noteheads (red filled, magenta half, blue whole, orange ambiguous; cross = not fully recognised) with id and confidence (`--debug` / `--overlays`) |
 | `07_stems.png` | stems and notehead links (`--debug` / `--overlays`) |
 | `08_beams_flags.png` | beams by level, flags with count, beam groups (`--debug` / `--overlays`) |
+| `09_clefs.png` | clefs with type, reference line and change flag (`--debug` / `--overlays`) |
 | `all_detected_symbols.png` | every symbol and relationship (`--debug` / `--overlays`) |
 
 CLI: `--no-recognition`, `--stages LIST`, `--min-confidence X`,

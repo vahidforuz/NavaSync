@@ -243,6 +243,36 @@ std::string recognitionReportToJson(const SymbolRecognitionResult& r, int indent
     w.endObject();
   }
 
+  if (std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kClefs) != r.stages_run.end()) {
+    const auto& c = r.clefs;
+    std::map<std::string, std::size_t> reasons, types;
+    for (const auto& cand : c.candidates) {
+      if (!cand.accepted) ++reasons[cand.rejection];
+    }
+    for (const auto& clef : c.clefs) ++types[std::string(toString(clef.type))];
+    w.key("clefs").beginObject();
+    w.field("detected", static_cast<std::uint64_t>(c.clefs.size()));
+    w.key("types").beginObject();
+    for (const auto& [k, v] : types) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.key("per_staff").beginArray();
+    for (const auto& clef : c.clefs) {
+      w.beginObject();
+      w.field("id", clef.id.str()).field("staff_index", clef.staff_index);
+      w.field("type", std::string(toString(clef.type))).field("shape", std::string(toString(clef.shape)));
+      w.field("reference_step", clef.reference_step).field("reference_line", clef.reference_line);
+      w.field("change", clef.change).field("small", clef.small);
+      w.endObject();
+    }
+    w.endArray();
+    w.field("noteheads_removed_inside_clefs", static_cast<std::uint64_t>(r.noteheads_removed));
+    w.key("rejected_candidates").beginObject();
+    for (const auto& [k, v] : reasons) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("elapsed_ms", c.elapsed_ms, 1);
+    w.endObject();
+  }
+
   writeWarnings(w, r.warnings);
   w.endObject();
   return w.str();

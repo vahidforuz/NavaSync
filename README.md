@@ -22,6 +22,7 @@ application through a C ABI and Dart FFI.
 | 6 | Notehead detection and classification | `feature/06-notehead-detection` |
 | 7 | Stem detection and notehead association | `feature/07-stem-detection` |
 | 8 | Beam and flag detection with stem associations | `feature/08-beam-flag-detection` |
+| 9 | Clef recognition and staff association | `feature/09-clef-recognition` |
 
 See [docs/architecture.md](docs/architecture.md) for the design,
 [docs/recognition.md](docs/recognition.md) for symbol recognition and
@@ -105,7 +106,7 @@ build/default/tools/navasync-cli score.pdf -o out --pages 1,3-4 \
     --no-deskew
 
 # Symbol recognition: selected stages, tuned parameters, overlays only.
-build/default/tools/navasync-cli score.png -o out --stages noteheads,stems,beams_flags \
+build/default/tools/navasync-cli score.png -o out --stages noteheads,stems,beams_flags,clefs \
     --overlays --min-confidence 0.5 --param notehead.opening_size=0.6 \
     --param stem.max_gap=0.4
 build/default/tools/navasync-cli --list-params   # recognition parameters
@@ -123,7 +124,7 @@ out/page-001/01_original.png … 10_removal_comparison.png   (--debug only)
 out/page-001/recognition/recognized_symbols.json     symbols (both coordinate systems)
 out/page-001/recognition/symbol_relationships.json   symbol relationships
 out/page-001/recognition/recognition_report.json     counts, confidences, timings
-out/page-001/recognition/06_noteheads.png … 08_beams_flags.png, all_detected_symbols.png  (--debug/--overlays)
+out/page-001/recognition/06_noteheads.png … 09_clefs.png, all_detected_symbols.png  (--debug/--overlays)
 ```
 
 Debug images: original, grayscale, normalized (contrast), binary, deskewed,

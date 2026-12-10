@@ -151,3 +151,19 @@
 * At ≤ 11 px per interline flag recall/precision drop to ≈ 0.6–0.9 on the
   synthetic pages: flag strokes merge, and thick flag parts can be taken as
   partial beams.
+
+## Clef recognition (step 9)
+
+* Only the classical G, F and C glyph families are recognised. Percussion
+  and tablature clefs, octave-transposing clefs (the small 8 above/below is
+  not examined: an "8va bassa" treble clef is reported as treble) and
+  modern/handwritten clef designs are not.
+* The features were designed on procedurally drawn glyphs; the reference
+  height ratio of the G clef (61 %) and the dot test of the F clef must be
+  validated on real engraving fonts and scans.
+* A clef touching other symbols (a barline, a key signature, a brace) forms
+  one component with them and is usually rejected.
+* At ≤ 11 px per interline clef recall drops (≈ 0.77 on one synthetic
+  style).
+* Noteheads inside a recognised clef are removed; a real notehead written
+  inside a clef's bounding box (rare) would be lost.
