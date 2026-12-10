@@ -114,6 +114,53 @@ TEST(RecognitionPipeline, StemsAndAssociationsOnACompletePage) {
   }
 }
 
+TEST(RecognitionPipeline, CompletePhase2Page) {
+  // Every symbol class of phase 2 on held-out pages (tuning used seeds 1-4),
+  // grand staffs, C clefs and clef changes included.
+  for (int style : {0, 1, 2}) {
+    auto o = randomPage(300 + style, 18, style, 4);
+    o.c_clefs = style != 1;
+    o.page.grand_staff = style == 1;
+    const auto s = composeRandomPage(o);
+    const PageResult r = runFull(s.image);
+    ASSERT_TRUE(r.recognition.performed);
+    const auto& g = r.recognition.graph;
+    ASSERT_TRUE(g.consistent());
+    const double d = s.staves[0].spacing;
+    const auto heads = matchObjects(truthOf(s, GtKind::kNotehead), detectedOf(g, SymbolType::kNotehead), 0.4 * d);
+    const auto stems = matchObjects(truthOf(s, GtKind::kStem), detectedOf(g, SymbolType::kStem), 0.6 * d, 0.3);
+    const auto beams = matchObjects(truthOf(s, GtKind::kBeam), detectedOf(g, SymbolType::kBeam), 0.8 * d, 0.3);
+    const auto flags = matchObjects(truthOf(s, GtKind::kFlag), detectedOf(g, SymbolType::kFlag), 0.8 * d, 0.3);
+    const auto rests = matchObjects(truthOf(s, GtKind::kRest), detectedOf(g, SymbolType::kRest), 0.6 * d, 0.4);
+    std::vector<LabeledBox> clefTruth;
+    for (const auto* c : s.of(GtKind::kClef)) clefTruth.push_back({c->box, c->center, c->subtype, c->id});
+    const auto clefs = matchObjects(clefTruth, detectedOf(g, SymbolType::kClef), d, 0.4);
+    const std::string where = "style " + std::to_string(style) + " ";
+    const std::pair<const char*, const DetectionScore*> strict[] = {
+        {"noteheads", &heads}, {"stems", &stems}, {"rests", &rests}, {"clefs", &clefs}};
+    for (const auto& [name, sc] : strict) {
+      EXPECT_GE(sc->precision(), 0.95) << where << name << " " << describe(*sc);
+      EXPECT_GE(sc->recall(), 0.95) << where << name << " " << describe(*sc);
+      EXPECT_GE(sc->accuracy(), 0.95) << where << name << " " << describe(*sc);
+    }
+    const std::pair<const char*, const DetectionScore*> loose[] = {{"beams", &beams}, {"flags", &flags}};
+    for (const auto& [name, sc] : loose) {
+      EXPECT_GE(sc->precision(), 0.9) << where << name << " " << describe(*sc);
+      EXPECT_GE(sc->recall(), 0.9) << where << name << " " << describe(*sc);
+    }
+    // No symbol of one class overlaps a rest (rests ignore recognised ink).
+    for (const auto* rest : g.ofType(SymbolType::kRest)) {
+      for (const auto& other : g.symbols()) {
+        if (other.type == SymbolType::kRest || other.type == SymbolType::kStem) continue;
+        EXPECT_LT(boxIou(rest->bounds, other.bounds), 0.5) << rest->id.str() << " vs " << other.id.str();
+      }
+    }
+    // Every stage ran and was timed.
+    EXPECT_EQ(r.recognition.stages_run.size(), 5u);
+    EXPECT_EQ(r.recognition.timings.size(), 5u);
+  }
+}
+
 TEST(RecognitionPipeline, SkewedScanSymbolsMapBackToTheOriginalPage) {
   const auto s = composeRandomPage(randomPage(202, 20, 1, 4));
   const double angle = 1.4;
@@ -155,7 +202,7 @@ TEST(RecognitionPipeline, ArtifactsAndJson) {
   const fs::path rec = dir.path() / "recognition";
   for (const char* name : {"recognized_symbols.json", "symbol_relationships.json", "recognition_report.json",
                            "06_noteheads.png", "07_stems.png", "08_beams_flags.png",
-                           "09_clefs.png", "all_detected_symbols.png"}) {
+                           "09_clefs.png", "10_rests.png", "all_detected_symbols.png"}) {
     ASSERT_TRUE(fs::exists(rec / name)) << name;
     EXPECT_GT(fs::file_size(rec / name), 0u) << name;
   }
@@ -165,7 +212,7 @@ TEST(RecognitionPipeline, ArtifactsAndJson) {
 
   const std::string symbols = readFile(rec / "recognized_symbols.json");
   EXPECT_NE(symbols.find("\"format\": \"navasync.symbols/1\""), std::string::npos);
-  EXPECT_NE(symbols.find("\"id\": \"N1\""), std::string::npos);
+  EXPECT_NE(symbols.find("\"id\": \"N"), std::string::npos);
   EXPECT_NE(symbols.find("\"original_bounds\""), std::string::npos);
   EXPECT_NE(symbols.find("\"staff_step\""), std::string::npos);
   const std::string report = readFile(rec / "recognition_report.json");
@@ -185,6 +232,8 @@ TEST(RecognitionPipeline, ArtifactsAndJson) {
   EXPECT_NE(symbols.find("\"type\": \"clef\""), std::string::npos);
   EXPECT_NE(symbols.find("\"reference_step\""), std::string::npos);
   EXPECT_NE(report.find("\"clefs\": {"), std::string::npos);
+  EXPECT_NE(symbols.find("\"type\": \"rest\""), std::string::npos);
+  EXPECT_NE(report.find("\"rests\": {"), std::string::npos);
 
   const std::string summary = documentSummaryToJson(DocumentMetadata{}, {r});
   EXPECT_NE(summary.find("\"recognition_performed\": true"), std::string::npos);
@@ -240,6 +289,12 @@ TEST(RecognitionCli, StagesParametersAndOverlays) {
   EXPECT_NE(readFile(log).find("clefs "), std::string::npos);
   EXPECT_TRUE(fs::exists(out5 / "page-001" / "recognition" / "09_clefs.png"));
   EXPECT_FALSE(fs::exists(out5 / "page-001" / "recognition" / "06_noteheads.png"));  // clefs are independent
+
+  const auto out6 = dir.path() / "out6";
+  ASSERT_EQ(runCli("\"" + png.string() + "\" -o \"" + out6.string() + "\" --stages rests --overlays", log), 0)
+      << readFile(log);
+  EXPECT_NE(readFile(log).find("rests "), std::string::npos);
+  EXPECT_TRUE(fs::exists(out6 / "page-001" / "recognition" / "10_rests.png"));
 
   EXPECT_EQ(runCli("--list-params", log), 0);
   EXPECT_NE(readFile(log).find("notehead.opening_size"), std::string::npos);

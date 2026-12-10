@@ -11,6 +11,7 @@
 #include "navasync/models/symbol.hpp"
 #include "navasync/recognition/beam/beam_flag_detection.hpp"
 #include "navasync/recognition/clef/clef_recognition.hpp"
+#include "navasync/recognition/rest/rest_recognition.hpp"
 #include "navasync/recognition/notehead/notehead_detection.hpp"
 #include "navasync/recognition/recognition_input.hpp"
 #include "navasync/recognition/stem/stem_detection.hpp"
@@ -23,9 +24,10 @@ enum class RecognitionStage : int {
   kStems = 1,       // requires noteheads
   kBeamsFlags = 2,  // requires stems
   kClefs = 3,
+  kRests = 4,  // ignores ink recognised by the earlier stages
 };
 std::string_view toString(RecognitionStage stage) noexcept;
-/// Parse "noteheads", "stems", "beams_flags", "clefs", ...; false if unknown.
+/// Parse "noteheads", "stems", "beams_flags", "clefs", "rests"; false if unknown.
 bool parseRecognitionStage(std::string_view name, RecognitionStage& stage);
 /// All stages in pipeline order.
 std::vector<RecognitionStage> allRecognitionStages();
@@ -39,11 +41,13 @@ struct RecognitionConfig {
   bool stems = true;
   bool beams_flags = true;
   bool clefs = true;
+  bool rests = true;
 
   NoteheadDetectionConfig notehead;
   StemDetectionConfig stem;
   BeamFlagDetectionConfig beam;
   ClefRecognitionConfig clef;
+  RestRecognitionConfig rest;
 
   [[nodiscard]] Status validate() const;
   [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
@@ -77,12 +81,18 @@ struct SymbolRecognitionResult {
   StemDetectionResult stems;
   BeamFlagDetectionResult beams_flags;
   ClefRecognitionResult clefs;
+  RestRecognitionResult rests;
   /// Noteheads re-classified from stem evidence.
   std::size_t noteheads_retyped = 0;
   /// Noteheads removed because they lie inside a recognised clef (with the
   /// stems, beams and flags that only depended on them). Ids are not
   /// reused, so removed ids leave gaps.
   std::size_t noteheads_removed = 0;
+  /// Hollow noteheads removed after stem detection because a single stroke
+  /// runs through them on both sides with no other head along it (the
+  /// closed part of a digit such as "4"; a note's stem leaves its head in
+  /// one direction).
+  std::size_t noteheads_on_strokes = 0;
 
   /// Common representation of every recognised symbol and relationship
   /// (deskewed coordinates plus original-page coordinates).
@@ -140,6 +150,8 @@ Result<cv::Mat> drawBeamFlagOverlay(const OverlayBackground& background, const S
 /// Clefs: box, type and reference line (a horizontal mark across the staff),
 /// unsupported clefs dashed with their alternative name.
 Result<cv::Mat> drawClefOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
+/// Rests: box with type, confidence and (whole/half) the touching line.
+Result<cv::Mat> drawRestOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
 /// Every symbol of the graph, coloured by type, with its relationships.
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
 

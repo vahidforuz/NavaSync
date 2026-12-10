@@ -20,6 +20,7 @@ add_library(navasync_core
   src/recognition/stem/stem_detection.cpp
   src/recognition/beam/beam_flag_detection.cpp
   src/recognition/clef/clef_recognition.cpp
+  src/recognition/rest/rest_recognition.cpp
   src/recognition/symbol_recognition.cpp
   src/recognition/recognition_json.cpp
   src/recognition/recognition_overlay.cpp

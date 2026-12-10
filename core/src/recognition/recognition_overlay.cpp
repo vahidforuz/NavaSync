@@ -205,6 +205,27 @@ Result<cv::Mat> drawClefOverlay(const OverlayBackground& background, const Symbo
   return out;
 }
 
+Result<cv::Mat> drawRestOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
+  auto canvas = detail::overlayCanvas(background);
+  if (!canvas) return canvas;
+  cv::Mat out = std::move(canvas).value();
+  const double d = result.interline > 0 ? result.interline : 20.0;
+  for (const auto& c : result.rests.candidates) {
+    if (!c.accepted) cv::rectangle(out, c.bounds, cv::Scalar(170, 170, 170), 1);
+  }
+  for (const auto& r : result.rests.rests) {
+    const cv::Scalar color = r.type == RestType::kUnknown                 ? cv::Scalar(0, 120, 255)
+                             : r.status != RecognitionStatus::kRecognized ? cv::Scalar(0, 180, 255)
+                                                                          : cv::Scalar(0, 90, 200);
+    cv::rectangle(out, r.bounds, color, 2);
+    std::string label = r.id.str() + " " + std::string(toString(r.type));
+    if (r.type == RestType::kUnknown && !r.alternatives.empty()) label += " (" + r.alternatives.front().label + ")";
+    label += " " + detail::confidenceText(r.confidence);
+    detail::drawLabel(out, label, cv::Point(r.bounds.x, r.bounds.y - 3), color, detail::labelScale(d));
+  }
+  return out;
+}
+
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result) {
   auto canvas = detail::overlayCanvas(background);
   if (!canvas) return canvas;

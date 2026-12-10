@@ -181,6 +181,7 @@ std::string recognitionReportToJson(const SymbolRecognitionResult& r, int indent
     w.field("stemmed_noteheads", static_cast<std::uint64_t>(s.stemmed_noteheads));
     w.field("stemless_noteheads", static_cast<std::uint64_t>(s.stemless_noteheads));
     w.field("noteheads_retyped", static_cast<std::uint64_t>(r.noteheads_retyped));
+    w.field("noteheads_removed_on_strokes", static_cast<std::uint64_t>(r.noteheads_on_strokes));
     w.field("median_width_px", s.median_width, 2);
     w.key("rejected_candidates").beginObject();
     for (const auto& [k, v] : reasons) w.field(k, static_cast<std::uint64_t>(v));
@@ -270,6 +271,25 @@ std::string recognitionReportToJson(const SymbolRecognitionResult& r, int indent
     for (const auto& [k, v] : reasons) w.field(k, static_cast<std::uint64_t>(v));
     w.endObject();
     w.field("elapsed_ms", c.elapsed_ms, 1);
+    w.endObject();
+  }
+
+  if (std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kRests) != r.stages_run.end()) {
+    const auto& rs = r.rests;
+    std::map<std::string, std::size_t> reasons, types;
+    for (const auto& c : rs.candidates) {
+      if (!c.accepted) ++reasons[c.rejection];
+    }
+    for (const auto& rest : rs.rests) ++types[std::string(toString(rest.type))];
+    w.key("rests").beginObject();
+    w.field("detected", static_cast<std::uint64_t>(rs.rests.size()));
+    w.key("types").beginObject();
+    for (const auto& [k, v] : types) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.key("rejected_candidates").beginObject();
+    for (const auto& [k, v] : reasons) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("elapsed_ms", rs.elapsed_ms, 1);
     w.endObject();
   }
 

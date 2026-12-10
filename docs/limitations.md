@@ -165,5 +165,34 @@
   one component with them and is usually rejected.
 * At ≤ 11 px per interline clef recall drops (≈ 0.77 on one synthetic
   style).
+* The phase-1 sample generator (`navasync-make-sample`, used for the CLI
+  demo) draws a simplified clef stand-in (a circle crossed by a vertical
+  line), not a G-clef shape. It is not recognised: the demo reports
+  "no clef found" for every staff, and the circle is detected as a notehead.
+  The phase-2 generator (`tests/support/labeled_score.*`) draws proper
+  G/F/C clef shapes.
 * Noteheads inside a recognised clef are removed; a real notehead written
   inside a clef's bounding box (rare) would be lost.
+
+## Rest recognition (step 10)
+
+* Only the conventional glyphs are recognised: whole/half rectangles,
+  the zigzag quarter rest and flagged rests with a straight spine leaning
+  left. Older "reversed eighth" quarter rests, multi-measure rests (H-bars,
+  church rests) and rests drawn with heavy curves are not.
+* 64th and shorter rests are kept as `unknown`; the hook count of 32nd
+  rests at ≤ 12 px per interline relies partly on the glyph height.
+* A whole/half rest touching a note, a barline or another symbol is one
+  component with it and is missed; a whole or half rest on a ledger line far
+  from the staff (> 4 interlines) is not searched.
+* Rests are not yet related to voices or measures (no rhythm semantics).
+
+## Phase-2 evaluation
+
+* All measured numbers (docs/evaluation.md) come from synthetic pages drawn
+  by the project's own generator. They show the algorithms work on their
+  design domain; they are **not** an estimate of accuracy on real engraved
+  or scanned scores, which has not been measured (no licensed real-score
+  dataset is included).
+* One evaluated page in 72 was turned upside down by the phase-1
+  orientation check (confidence 0.63), which makes every symbol on it wrong.

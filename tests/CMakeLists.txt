@@ -31,6 +31,7 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_stem_detection.cpp
   unit/test_beam_flag_detection.cpp
   unit/test_clef_recognition.cpp
+  unit/test_rest_recognition.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests
@@ -51,3 +52,8 @@ endif()
 # Development tool: writes synthetic sample scores (PNG + PDF) for the CLI.
 add_executable(navasync-make-sample tools/make_sample.cpp)
 target_link_libraries(navasync-make-sample PRIVATE navasync_test_support navasync_warnings)
+
+# Evaluation tool: phase-2 recognition metrics on held-out labelled pages
+# (see docs/evaluation.md).
+add_executable(navasync-evaluate tools/evaluate.cpp)
+target_link_libraries(navasync-evaluate PRIVATE navasync_test_support navasync_warnings GTest::gtest)

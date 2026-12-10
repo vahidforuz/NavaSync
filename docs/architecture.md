@@ -30,7 +30,8 @@ core/include/navasync/
   staff/      staff detection, overlay, staff line removal
   io/         JsonWriter (dependency-free JSON output)
   models/symbol.hpp    MusicalSymbol, SymbolId, SymbolRelationship, SymbolGraph
-  recognition/  phase-2 symbol recognisers (notehead/, ...), SymbolRecognizer,
+  recognition/  phase-2 symbol recognisers (notehead/, stem/, beam/, clef/,
+              rest/), SymbolRecognizer,
               recognition JSON and overlays
   pipeline/   OmrPipeline (all stages), page JSON, debug artifacts
 tools/navasync_cli/  navasync-cli command line front end

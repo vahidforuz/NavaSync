@@ -16,6 +16,7 @@ SymbolRecognizer::recognize(input)
    3. beams_flags     BeamFlagDetector (needs stems)
    4. clefs           ClefRecognizer (uses noteheads/stems when available);
                       noteheads inside recognised clefs are removed
+   5. rests           RestRecognizer (ignores ink already recognised)
    → SymbolGraph: MusicalSymbol list + SymbolRelationship list
      (deskewed and original-page coordinates)
 ```
@@ -260,6 +261,56 @@ glyphs are drawn procedurally by `tests/support/labeled_score.cpp`
 (project code). No SMuFL/Bravura, Audiveris or other third-party glyph data
 is included.
 
+## Rest recognition (step 10)
+
+```text
+RestRecognizer::recognize(input, occupied boxes)
+  whole / half rests
+    1. healed staff-free page opened with a 1 × 0.2 d and a 0.5 d × 1
+       rectangle (drops ledger lines, stems, thin strokes)
+    2. blobs 0.7–1.8 d wide, 0.28–0.75 d tall, fill ≥ 0.85, that are (nearly)
+       their whole component (bars cut out of digits, naturals or letters
+       are not rests; a ledger line may extend the component sideways)
+    3. line contact: distance of the upper edge to the underside of every
+       staff/ledger line position, and of the lower edge to the top of it;
+       neither ≤ 0.2 d → "not touching a line"
+    4. upper edge hangs from a line → whole rest, lower edge sits on a line
+       → half rest; `line_step` = that line; ambiguous when both contacts
+       are within 0.15 d of each other (the other type is the alternative)
+  quarter and flagged rests (components 1.6–5.2 d tall, 0.4–1.7 d wide,
+  ≤ 1.5 d from a staff, not overlapping recognised symbols)
+    5. features: zigzag turns of the row-centre line (hysteresis 0.2 d),
+       enclosed holes, fraction of rows with two ink runs, straightness and
+       slope of the right edge (least-squares fit), hooks = runs of rows
+       with ink ≥ 0.35 d left of that edge, and the hook count implied by
+       the height (≈ height − 1.3 d)
+    6. quarter = zigzag (≥ 2 turns) × no hole × single stroke × size;
+       flagged = straight spine leaning ≈ 1/4 to the left × hooks ×
+       agreement of the two hook counts
+    7. flagged rests: 1, 2, 3 hooks → eighth, 16th, 32nd; 4+ hooks are kept
+       as `unknown` / unresolved (64th and shorter are not supported);
+       ambiguous when the hook counts disagree or the two shape scores are
+       within 0.15
+```
+
+Ink already recognised as noteheads, stems, beams, flags or clefs
+(boxes, ≥ 30 % overlap) is skipped, so the stage runs after the others.
+Graph: rests with subtype `whole`, `half`, `quarter`, `eighth`,
+`sixteenth`, `thirty_second` or `unknown`; attributes `staff_step`,
+`line_step` (whole/half) and `hooks` (flagged). Overlay `10_rests.png`.
+
+Notehead clean-up added in this step (after stem detection): hollow heads
+without a stem that sit on a rejected stroke extending only 0.4–1.5 d beyond
+the outermost of them on both sides (the closed part of a digit "4" in a
+time signature) are removed (`noteheads_removed_on_strokes` in the report).
+The clef recogniser additionally requires a G clef to rise above the top
+staff line (half-note chords with ledger lines were taken for G clefs).
+
+## Evaluation
+
+See [evaluation.md](evaluation.md) for the held-out evaluation tool and
+the measured numbers.
+
 ## Pipeline, artifacts and CLI
 
 `PipelineConfig::recognition` (`RecognitionConfig`) enables the stages; every
@@ -278,6 +329,7 @@ Per page, `recognition/` receives:
 | `07_stems.png` | stems and notehead links (`--debug` / `--overlays`) |
 | `08_beams_flags.png` | beams by level, flags with count, beam groups (`--debug` / `--overlays`) |
 | `09_clefs.png` | clefs with type, reference line and change flag (`--debug` / `--overlays`) |
+| `10_rests.png` | rests with type and confidence; rejected candidates grey (`--debug` / `--overlays`) |
 | `all_detected_symbols.png` | every symbol and relationship (`--debug` / `--overlays`) |
 
 CLI: `--no-recognition`, `--stages LIST`, `--min-confidence X`,

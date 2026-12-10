@@ -16,6 +16,7 @@ std::string_view toString(RecognitionStage stage) noexcept {
     case RecognitionStage::kStems: return "stems";
     case RecognitionStage::kBeamsFlags: return "beams_flags";
     case RecognitionStage::kClefs: return "clefs";
+    case RecognitionStage::kRests: return "rests";
   }
   return "unknown";
 }
@@ -32,7 +33,7 @@ bool parseRecognitionStage(std::string_view name, RecognitionStage& stage) {
 
 std::vector<RecognitionStage> allRecognitionStages() {
   return {RecognitionStage::kNoteheads, RecognitionStage::kStems, RecognitionStage::kBeamsFlags,
-          RecognitionStage::kClefs};
+          RecognitionStage::kClefs, RecognitionStage::kRests};
 }
 
 // --- configuration --------------------------------------------------------------
@@ -42,6 +43,7 @@ Status RecognitionConfig::validate() const {
   if (auto st = stem.validate(); !st) return st;
   if (auto st = beam.validate(); !st) return st;
   if (auto st = clef.validate(); !st) return st;
+  if (auto st = rest.validate(); !st) return st;
   return okStatus();
 }
 
@@ -52,18 +54,20 @@ bool RecognitionConfig::stageEnabled(RecognitionStage stage) const {
     case RecognitionStage::kStems: return stems && noteheads;
     case RecognitionStage::kBeamsFlags: return beams_flags && stems && noteheads;
     case RecognitionStage::kClefs: return clefs;
+    case RecognitionStage::kRests: return rests;
   }
   return false;
 }
 
 void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) {
-  noteheads = stems = beams_flags = clefs = false;
+  noteheads = stems = beams_flags = clefs = rests = false;
   for (RecognitionStage s : stages) {
     switch (s) {
       case RecognitionStage::kNoteheads: noteheads = true; break;
       case RecognitionStage::kStems: stems = noteheads = true; break;
       case RecognitionStage::kBeamsFlags: beams_flags = stems = noteheads = true; break;
       case RecognitionStage::kClefs: clefs = true; break;
+      case RecognitionStage::kRests: rests = true; break;
     }
   }
 }
@@ -151,6 +155,21 @@ const std::vector<Parameter>& parameters() {
       NAVASYNC_NUM("clef.ambiguity_margin", clef.ambiguity_margin),
       NAVASYNC_NUM("clef.max_line_offset", clef.max_line_offset),
       NAVASYNC_FLAG("clef.keep_rejected", clef.keep_rejected),
+      NAVASYNC_NUM("rest.rect_min_width", rest.rect_min_width),
+      NAVASYNC_NUM("rest.rect_max_width", rest.rect_max_width),
+      NAVASYNC_NUM("rest.rect_min_height", rest.rect_min_height),
+      NAVASYNC_NUM("rest.rect_max_height", rest.rect_max_height),
+      NAVASYNC_NUM("rest.rect_min_fill", rest.rect_min_fill),
+      NAVASYNC_NUM("rest.max_line_contact", rest.max_line_contact),
+      NAVASYNC_NUM("rest.min_height", rest.min_height),
+      NAVASYNC_NUM("rest.max_height", rest.max_height),
+      NAVASYNC_NUM("rest.min_width", rest.min_width),
+      NAVASYNC_NUM("rest.max_width", rest.max_width),
+      NAVASYNC_NUM("rest.zigzag_amplitude", rest.zigzag_amplitude),
+      NAVASYNC_NUM("rest.max_staff_distance", rest.max_staff_distance),
+      NAVASYNC_NUM("rest.min_confidence", rest.min_confidence),
+      NAVASYNC_NUM("rest.ambiguity_margin", rest.ambiguity_margin),
+      NAVASYNC_FLAG("rest.keep_rejected", rest.keep_rejected),
   };
   return table;
 }
@@ -303,6 +322,37 @@ MusicalSymbol toSymbol(const Clef& c) {
   return s;
 }
 
+MusicalSymbol toSymbol(const Rest& rest) {
+  MusicalSymbol s;
+  s.id = rest.id;
+  s.type = SymbolType::kRest;
+  s.subtype = std::string(toString(rest.type));
+  s.page_index = rest.page_index;
+  s.staff_index = rest.staff_index;
+  s.bounds = rest.bounds;
+  s.center = rest.center;
+  s.confidence = rest.confidence;
+  s.status = rest.status;
+  s.alternatives = rest.alternatives;
+  s.attributes = {{"staff_step", rest.staff_step}};
+  if (rest.type == RestType::kWhole || rest.type == RestType::kHalf) {
+    s.attributes.emplace_back("line_step", static_cast<double>(rest.line_step));
+  }
+  if (rest.hooks > 0) s.attributes.emplace_back("hooks", static_cast<double>(rest.hooks));
+  return s;
+}
+
+/// Boxes of everything recognised so far (rests ignore that ink).
+std::vector<BoundingBox> occupiedBoxes(const SymbolRecognitionResult& r) {
+  std::vector<BoundingBox> boxes;
+  for (const auto& h : r.noteheads.noteheads) boxes.push_back(h.bounds);
+  for (const auto& s : r.stems.stems) boxes.push_back(s.bounds);
+  for (const auto& b : r.beams_flags.beams) boxes.push_back(b.bounds);
+  for (const auto& f : r.beams_flags.flags) boxes.push_back(f.bounds);
+  for (const auto& c : r.clefs.clefs) boxes.push_back(c.bounds);
+  return boxes;
+}
+
 /// Removes noteheads (clef parts taken for heads) and everything that only
 /// depended on them.
 std::size_t removeNoteheads(SymbolRecognitionResult& r, const std::vector<SymbolId>& ids) {
@@ -329,6 +379,40 @@ std::size_t removeNoteheads(SymbolRecognitionResult& r, const std::vector<Symbol
   return before - r.noteheads.noteheads.size();
 }
 
+/// Hollow heads without a stem that sit on a rejected stroke which extends
+/// only a little (0.4–1.5 interline) beyond the outermost of them on both
+/// sides: the closed parts of a glyph such as the digit "4". A note's stem
+/// has a free end well beyond its heads.
+std::vector<SymbolId> headsOnStrokes(const SymbolRecognitionResult& r, double d) {
+  std::vector<SymbolId> ids;
+  for (const auto& c : r.stems.candidates) {
+    if (c.accepted || c.heads < 1) continue;
+    std::vector<const Notehead*> along;
+    for (const auto& h : r.noteheads.noteheads) {
+      const bool beside = c.bounds.x <= h.bounds.br().x + 2 && c.bounds.br().x >= h.bounds.x - 2;
+      if (!beside || h.center.y < c.top || h.center.y > c.bottom) continue;
+      bool stemmed = false;
+      for (const auto& a : r.stems.associations) stemmed = stemmed || a.notehead == h.id;
+      if (stemmed || h.type == NoteheadType::kFilled) {
+        along.clear();
+        break;
+      }
+      along.push_back(&h);
+    }
+    if (static_cast<int>(along.size()) != c.heads) continue;
+    double top = 1e9, bottom = -1e9;
+    for (const auto* h : along) {
+      top = std::min(top, static_cast<double>(h->bounds.y));
+      bottom = std::max(bottom, static_cast<double>(h->bounds.br().y));
+    }
+    const double above = (top - c.top) / d, below = (c.bottom - bottom) / d;
+    if (above >= 0.4 && above <= 1.5 && below >= 0.4 && below <= 1.5) {
+      for (const auto* h : along) ids.push_back(h->id);
+    }
+  }
+  return ids;
+}
+
 void buildGraph(SymbolRecognitionResult& r, const RecognitionInput& input) {
   r.graph = SymbolGraph();
   for (const auto& h : r.noteheads.noteheads) r.graph.add(toSymbol(h));
@@ -345,6 +429,7 @@ void buildGraph(SymbolRecognitionResult& r, const RecognitionInput& input) {
     r.graph.relate({a.flag, a.stem, RelationshipKind::kFlagStem, a.confidence, false});
   }
   for (const auto& c : r.clefs.clefs) r.graph.add(toSymbol(c));
+  for (const auto& rest : r.rests.rests) r.graph.add(toSymbol(rest));
   r.graph.mapToOriginal(input.transform);
 }
 
@@ -391,6 +476,7 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     auto st = timed(r, RecognitionStage::kStems, [&] { return StemDetector(config_.stem).detect(input, r.noteheads); });
     if (!st) return prefix(RecognitionStage::kStems, st.error());
     r.stems = std::move(st).value();
+    r.noteheads_on_strokes = removeNoteheads(r, headsOnStrokes(r, input.staves.global_interline));
     if (config_.stem.retype_stemmed_hollow_heads) r.noteheads_retyped = applyStemEvidence(r.noteheads, r.stems);
     collectWarnings(r, RecognitionStage::kStems, r.stems.warnings);
   }
@@ -409,6 +495,14 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     r.clefs = std::move(cl).value();
     r.noteheads_removed = removeNoteheads(r, r.clefs.noteheads_inside);
     collectWarnings(r, RecognitionStage::kClefs, r.clefs.warnings);
+  }
+
+  if (config_.stageEnabled(RecognitionStage::kRests)) {
+    auto rs = timed(r, RecognitionStage::kRests,
+                    [&] { return RestRecognizer(config_.rest).recognize(input, occupiedBoxes(r)); });
+    if (!rs) return prefix(RecognitionStage::kRests, rs.error());
+    r.rests = std::move(rs).value();
+    collectWarnings(r, RecognitionStage::kRests, r.rests.warnings);
   }
 
   buildGraph(r, input);

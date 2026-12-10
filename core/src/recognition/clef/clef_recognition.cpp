@@ -279,11 +279,14 @@ class Recognizer {
     const double above = (top - box.y) / d, below = (box.br().y - bottom) / d;
     const double h = c.height, w = c.width;
     // Each shape: the geometric mean of supporting features, multiplied by
-    // the gate of its defining feature (G: height, F: the two dots, C: the
+    // the gate of its defining feature (G: height and top, F: the two dots, C: the
     // thick bar and the symmetry).
     c.score_g = geometricMean({holes.empty() ? 0.35 : 1.0, 1.0 - 0.6 * c.bar, std::max(1e-3, ramp(w, 0.9, 1.3)),
                                std::max(0.2, ramp(above + below, 0.0, 1.0))}) *
-                ramp(h, 4.6, 5.4) * (1 - ramp(h, 8.6, 9.5));
+                ramp(h, 4.6, 5.4) * (1 - ramp(h, 8.6, 9.5)) *
+                // Every G clef (also small and French violin ones) rises
+                // above the top line; chords with ledger lines below do not.
+                ramp(above, 0.1, 0.35);
     c.score_f = geometricMean({std::max(1e-3, ramp(h, 2.2, 2.6) * (1 - ramp(h, 4.4, 5.0))), 1.0 - 0.6 * c.bar,
                                std::max(1e-3, ramp(w, 1.3, 1.8)), 1.0 - 0.5 * ramp(c.symmetry, 0.5, 0.8)}) *
                 (c.dots == 2 ? 1.0 : c.dots == 1 ? 0.55 : 0.2);
