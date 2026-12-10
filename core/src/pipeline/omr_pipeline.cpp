@@ -1,0 +1,100 @@
+#include "navasync/pipeline/omr_pipeline.hpp"
+
+#include <chrono>
+
+#include "navasync/common/logging.hpp"
+
+namespace navasync {
+
+Status PipelineConfig::validate() const {
+  if (auto st = import.validate(); !st) return st;
+  if (auto st = preprocessing.validate(); !st) return st;
+  if (auto st = deskew.validate(); !st) return st;
+  if (auto st = staff_detection.validate(); !st) return st;
+  if (auto st = staff_removal.validate(); !st) return st;
+  return okStatus();
+}
+
+OmrPipeline::OmrPipeline(PipelineConfig config) : config_(std::move(config)) {}
+
+Result<PageResult> OmrPipeline::processPage(const Page& page) const {
+  if (auto st = config_.validate(); !st) return st.error();
+  if (page.image.empty()) return makeError(ErrorCode::kInvalidArgument, "pipeline: page has no image");
+  const auto start = std::chrono::steady_clock::now();
+
+  PageResult out;
+  out.page_index = page.metadata.index;
+  out.page = page.metadata;
+  out.original = page.image.clone();
+  auto prefix = [](const std::string& stage, const Error& e) {
+    Error err = e;
+    err.message = stage + ": " + err.message;
+    return err;
+  };
+
+  auto pre = Preprocessor(config_.preprocessing).run(out.original);
+  if (!pre) return prefix("preprocessing", pre.error());
+  out.preprocessing = std::move(pre).value();
+  for (const auto& w : out.preprocessing.warnings) out.warnings.push_back("preprocessing: " + w);
+
+  const cv::Mat color = out.original.channels() == 3 ? out.original : cv::Mat();
+  if (config_.deskew_enabled && !out.preprocessing.blank_page) {
+    auto desk = Deskewer(config_.deskew).run(out.preprocessing.binary, out.preprocessing.gray, color);
+    if (!desk) return prefix("deskew", desk.error());
+    out.deskew = std::move(desk).value();
+    for (const auto& w : out.deskew.warnings) out.warnings.push_back("deskew: " + w);
+  } else {
+    out.deskew.transform = CoordinateTransform::identity(out.preprocessing.binary.size());
+    out.deskew.binary = out.preprocessing.binary.clone();
+    out.deskew.gray = out.preprocessing.gray.clone();
+    if (!color.empty()) out.deskew.color = color.clone();
+    out.deskew.reliable = config_.deskew_enabled ? false : true;
+    if (!config_.deskew_enabled) out.deskew.warnings.push_back("deskewing disabled");
+  }
+
+  auto staves = StaffDetector(config_.staff_detection).detect(out.deskew.binary);
+  if (!staves) return prefix("staff detection", staves.error());
+  out.staves = std::move(staves).value();
+  for (const auto& w : out.staves.warnings) out.warnings.push_back("staff detection: " + w);
+
+  auto removal = StaffRemover(config_.staff_removal).remove(out.deskew.binary, out.staves);
+  if (!removal) return prefix("staff removal", removal.error());
+  out.removal = std::move(removal).value();
+  for (const auto& w : out.removal.warnings) out.warnings.push_back("staff removal: " + w);
+
+  out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  NAVASYNC_LOG(kInfo, "pipeline", "page " << out.page_index << ": " << out.staves.staves.size() << " staves, "
+                                          << out.warnings.size() << " warning(s), " << out.elapsed_ms << " ms");
+  return out;
+}
+
+Result<std::vector<PageResult>> OmrPipeline::processDocument(const Document& document,
+                                                             const std::vector<std::size_t>& pages) const {
+  std::vector<std::size_t> indexes = pages;
+  if (indexes.empty()) {
+    for (std::size_t i = 0; i < document.pageCount(); ++i) indexes.push_back(i);
+  }
+  std::vector<PageResult> results;
+  results.reserve(indexes.size());
+  for (std::size_t index : indexes) {
+    auto page = document.loadPage(index);
+    if (!page) return page.error();
+    auto r = processPage(*page);
+    if (!r) {
+      Error e = r.error();
+      e.message = "page " + std::to_string(index + 1) + ": " + e.message;
+      return e;
+    }
+    results.push_back(std::move(r).value());
+  }
+  return results;
+}
+
+Result<std::vector<PageResult>> OmrPipeline::processFile(const std::filesystem::path& path,
+                                                         const std::vector<std::size_t>& pages) const {
+  auto doc = DocumentImporter(config_.import).open(path);
+  if (!doc) return doc.error();
+  return processDocument(*doc, pages);
+}
+
+}  // namespace navasync

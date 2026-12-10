@@ -23,6 +23,8 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_preprocessing.cpp
   unit/test_deskew.cpp
   unit/test_staff_detection.cpp
+  unit/test_staff_removal.cpp
+  unit/test_json_writer.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests
@@ -30,4 +32,15 @@ navasync_add_test_suite(navasync_integration_tests
   integration/test_preprocessing_pipeline.cpp
   integration/test_deskew_pipeline.cpp
   integration/test_staff_pipeline.cpp
+  integration/test_end_to_end.cpp
 )
+
+# The end-to-end tests also run the command line tool when it is built.
+if(TARGET navasync-cli)
+  target_compile_definitions(navasync_integration_tests PRIVATE NAVASYNC_CLI_PATH="$<TARGET_FILE:navasync-cli>")
+  add_dependencies(navasync_integration_tests navasync-cli)
+endif()
+
+# Development tool: writes synthetic sample scores (PNG + PDF) for the CLI.
+add_executable(navasync-make-sample tools/make_sample.cpp)
+target_link_libraries(navasync-make-sample PRIVATE navasync_test_support navasync_warnings)

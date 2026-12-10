@@ -1,0 +1,87 @@
+#include <fstream>
+
+#include <opencv2/imgcodecs.hpp>
+
+#include "navasync/pipeline/omr_pipeline.hpp"
+
+namespace navasync {
+
+namespace {
+
+/// Encode in memory and write through std::filesystem so that non-ASCII
+/// paths work on every platform.
+Status writeImage(const std::filesystem::path& path, const cv::Mat& image) {
+  std::vector<unsigned char> bytes;
+  try {
+    if (!cv::imencode(".png", image, bytes)) {
+      return makeError(ErrorCode::kIoError, "cannot encode " + path.filename().string());
+    }
+  } catch (const cv::Exception& e) {
+    return makeError(ErrorCode::kIoError, "cannot encode " + path.filename().string() + ": " + e.what());
+  }
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  if (!out) return makeError(ErrorCode::kIoError, "cannot write " + path.string());
+  return okStatus();
+}
+
+Status writeText(const std::filesystem::path& path, const std::string& text) {
+  std::ofstream out(path, std::ios::binary);
+  out << text << '\n';
+  if (!out) return makeError(ErrorCode::kIoError, "cannot write " + path.string());
+  return okStatus();
+}
+
+/// Binary (ink = 255) → black ink on white paper.
+cv::Mat printable(const cv::Mat& binary) { return 255 - binary; }
+
+}  // namespace
+
+Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& p, const std::filesystem::path& dir,
+                                                              bool debug) {
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
+
+  std::vector<std::filesystem::path> written;
+  auto image = [&](const std::string& name, const cv::Mat& m) -> Status {
+    if (m.empty()) return okStatus();
+    const auto path = dir / name;
+    if (auto st = writeImage(path, m); !st) return st;
+    written.push_back(path);
+    return okStatus();
+  };
+
+  if (auto st = image("processed.png", printable(p.removal.staff_removed)); !st) return st.error();
+  {
+    const auto path = dir / "staff_geometry.json";
+    if (auto st = writeText(path, pageResultToJson(p)); !st) return st.error();
+    written.push_back(path);
+  }
+  if (!debug) return written;
+
+  auto overlay = drawStaffOverlay(p.deskew.gray.empty() ? p.deskew.binary : p.deskew.gray, p.staves,
+                                  p.deskew.gray.empty());
+  if (!overlay) return overlay.error();
+  auto comparison = drawRemovalComparison(p.deskew.binary, p.removal);
+  if (!comparison) return comparison.error();
+
+  const std::vector<std::pair<std::string, cv::Mat>> images{
+      {"01_original.png", p.original},
+      {"02_grayscale.png", p.preprocessing.gray},
+      {"03_normalized.png", p.preprocessing.normalized},
+      {"04_binary.png", printable(p.preprocessing.binary)},
+      {"05_deskewed.png", p.deskew.color.empty() ? p.deskew.gray : p.deskew.color},
+      {"06_deskewed_binary.png", printable(p.deskew.binary)},
+      {"07_staff_overlay.png", *overlay},
+      {"08_staff_mask.png", printable(p.removal.staff_mask)},
+      {"09_staff_removed.png", printable(p.removal.staff_removed)},
+      {"10_removal_comparison.png", *comparison},
+  };
+  for (const auto& [name, m] : images) {
+    if (auto st = image(name, m); !st) return st.error();
+  }
+  return written;
+}
+
+}  // namespace navasync

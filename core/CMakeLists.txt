@@ -15,6 +15,11 @@ add_library(navasync_core
   src/models/staff.cpp
   src/staff/staff_detection.cpp
   src/staff/staff_overlay.cpp
+  src/staff/staff_removal.cpp
+  src/io/json_writer.cpp
+  src/pipeline/omr_pipeline.cpp
+  src/pipeline/page_json.cpp
+  src/pipeline/artifacts.cpp
 )
 add_library(NavaSync::core ALIAS navasync_core)
 

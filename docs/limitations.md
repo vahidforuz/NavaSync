@@ -62,3 +62,37 @@
   to override the peaks).
 * System grouping only recognises staves joined by a continuous system
   barline at their start; braces/brackets alone are not used.
+
+## Staff line removal (step 5)
+
+* Removal is decided column by column from vertical run lengths. In the
+  default, conservative mode a symbol touching a line from one side
+  (a notehead or rest sitting in a space, a stem ending on a line) keeps a
+  short line stub as wide as the symbol; on the synthetic test pages 2–5 % of
+  the pure staff pixels remain this way (line thickness 1–4 px), while
+  ≥ 99.6 % of the symbol pixels are kept. `trim_one_sided_contacts` (CLI
+  `--trim-contacts`) raises removal to ≈ 98–98.7 % but shaves the symbol
+  pixels that overlap the line rows (filled noteheads 97.8–99.5 % kept,
+  barlines 95.5–98.9 %).
+* A thick symbol stroke lying exactly on a line and no thicker than the line
+  (e.g. part of a horizontal hairpin or a tie tangent to the line) is
+  indistinguishable from the line and is removed with it.
+* Crossing reconstruction only handles thin strokes that cross the whole
+  line within ≈ 2·t + 2 columns; nearly horizontal slurs and ties that run
+  along a line are removed where they overlap it.
+* Removal uses the line model from staff detection: if a line was
+  interpolated far from its real position (large gaps, strong curvature),
+  pixels outside the band yc ± (t/2 + 1.5) are left in place.
+* Ledger lines are treated as symbols (they are not part of the staff
+  model) and are always kept.
+
+## Pipeline, artifacts and CLI (step 5)
+
+* Pages are processed sequentially; there is no internal multi-threading
+  yet (≈ 0.2–0.4 s per A4 page at 200–300 dpi on one core).
+* Staff geometry is reported in deskewed coordinates; consumers map back to
+  the original page with `deskew.transform.inverse`.
+* The JSON format (`navasync.page/1`) is versioned but not yet frozen; there
+  is no JSON reader in the engine.
+* The CLI keeps processing remaining pages when one page fails and exits
+  with code 3; the summary then lists only successful pages.

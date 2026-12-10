@@ -17,6 +17,7 @@ application through a C ABI and Dart FFI.
 | 2 | Image preprocessing | `feature/02-image-preprocessing` |
 | 3 | Deskewing and orientation correction | `feature/03-image-deskewing` |
 | 4 | Staff line detection | `feature/04-staff-line-detection` |
+| 5 | Staff line removal, end-to-end pipeline, CLI | `feature/05-staff-line-removal` |
 
 See [docs/architecture.md](docs/architecture.md) for the design and
 [docs/dependencies.md](docs/dependencies.md) for the dependency strategy.
@@ -55,7 +56,8 @@ core/src/                implementation
 tests/unit/              unit tests (GoogleTest)
 tests/integration/       integration tests
 tests/support/           synthetic fixture generators (PDF, TIFF, PNG, JPEG)
-tools/                   bootstrap script and command-line tools
+tests/tools/             navasync-make-sample (synthetic demo scores)
+tools/                   bootstrap script and navasync-cli
 docs/                    architecture, algorithms, limitations
 third_party/             bootstrapped dependencies (git-ignored)
 ```
@@ -78,3 +80,56 @@ for (std::size_t i = 0; i < doc->pageCount(); ++i) {
 ```
 
 All fallible APIs return `navasync::Result<T>`; no exceptions cross the API.
+
+## Command line tool
+
+`navasync-cli` runs the whole phase-1 pipeline (import → preprocessing →
+deskew → staff detection → staff removal):
+
+```bash
+# Synthetic demo inputs (a skewed noisy PNG scan and a 2-page PDF).
+build/default/tests/navasync-make-sample /tmp/navasync-demo
+
+# Every intermediate image per page, PDF rendered at 200 dpi.
+build/default/tools/navasync-cli /tmp/navasync-demo/sample_score.pdf \
+    -o /tmp/navasync-demo/out --dpi 200 --debug
+
+# Custom preprocessing, selected pages, no deskew.
+build/default/tools/navasync-cli score.pdf -o out --pages 1,3-4 \
+    --binarization sauvola --window 41 --contrast clahe --denoise median \
+    --no-deskew
+
+build/default/tools/navasync-cli --help   # all options
+```
+
+Output layout:
+
+```text
+out/document.json                  document metadata + per-page summary
+out/page-001/processed.png         staff-removed page (black ink on white)
+out/page-001/staff_geometry.json   page metadata, deskew transform, staves, lines
+out/page-001/01_original.png … 10_removal_comparison.png   (--debug only)
+```
+
+Debug images: original, grayscale, normalized (contrast), binary, deskewed,
+deskewed binary, staff overlay, staff line mask, staff-removed image and a
+removal comparison (red = removed, green = protected intersections).
+
+Exit codes: 0 success, 1 usage error (bad option or page), 2 input cannot be
+opened, 3 processing or output error.
+
+## Using the pipeline from C++
+
+```cpp
+#include "navasync/pipeline/omr_pipeline.hpp"
+
+navasync::PipelineConfig config;
+config.import.pdf_dpi = 300;
+config.preprocessing.binarization = navasync::BinarizationMethod::kSauvola;
+auto pages = navasync::OmrPipeline(config).processFile("score.pdf");
+if (!pages) { std::cerr << pages.error().describe() << '\n'; return 1; }
+for (const auto& page : *pages) {
+  // page.staves.staves: geometry; page.removal.staff_removed: binary image
+  std::cout << navasync::pageResultToJson(page) << '\n';
+}
+```

@@ -27,7 +27,10 @@ core/include/navasync/
   deskewing/  skew + quarter-turn orientation detection and correction
   models/geometry.hpp  CoordinateTransform (forward/inverse affine maps)
   models/staff.hpp     StaffLine, Staff, StaffGeometry, StaffDetectionResult
-  staff/      staff detection, overlay
+  staff/      staff detection, overlay, staff line removal
+  io/         JsonWriter (dependency-free JSON output)
+  pipeline/   OmrPipeline (all phase-1 stages), page JSON, debug artifacts
+tools/navasync_cli/  navasync-cli command line front end
 ```
 
 ### Document import (step 1)
@@ -163,6 +166,59 @@ Model design for later stages:
   size candidates) needed to normalise symbol templates.
 * `drawStaffOverlay()` renders lines per staff colour (interpolated parts
   grey), bounds and `S<i>/sys<j> c=<confidence>` labels.
+
+### Staff line removal (step 5)
+
+```text
+StaffRemover::remove(deskewed binary, StaffDetectionResult)
+  for every staff line, over [left − 0.25·d, right + 0.25·d]:
+  1. per column: the ink pixel nearest the modelled line centre yAt(x) inside
+     the band yc ± (t/2 + 1.5) is expanded into its full vertical run
+  2. run ≤ max(round(t) + 1, round(1.25·t)) → pure line, removable;
+     longer → a symbol crosses or touches the line: the run is kept and its
+     line rows are recorded in protected_mask (noteheads, stems, barlines,
+     beams, flags, rests, accidentals, clefs, ledger-line junctions)
+  3. crossing reconstruction: a thin stroke (e.g. a slanted flag or slur)
+     leaves the line upwards in one column and downwards within ≤ 2·t + 2
+     columns along 8-connected paths that belong neither to the line's own
+     runs nor to protected columns; the columns between are kept
+  4. optional (trim_one_sided_contacts): where a solid symbol at least
+     0.5·d wide and 0.3·d deep touches the line from one side only, only the
+     line rows are removed, leaving no stub
+  5. residues: connected components of what remains that lie entirely
+     inside the line bands are removed as well
+  staff_removed = binary − staff_mask  (binary == staff_removed ∪ staff_mask)
+```
+
+The input is never modified and the three outputs (`staff_removed`,
+`staff_mask`, `protected_mask`) keep the exact pixel grid of the deskewed
+page, so later symbol recognition can look up the removed line pixels under a
+candidate symbol and re-add them when matching templates.
+
+`drawRemovalComparison()` shows the kept ink in black, removed pixels in red
+and protected intersections in green.
+
+### End-to-end pipeline, artifacts and CLI (step 5)
+
+`OmrPipeline` chains import → preprocessing → deskew (optional) → staff
+detection → staff removal. `processPage()` returns a `PageResult` with every
+intermediate image, the deskew `CoordinateTransform` (original ↔ deskewed
+pixel coordinates), staff geometry in deskewed coordinates, removal masks,
+stage-prefixed warnings and timing. Stage failures are returned as
+`Result` errors whose message names the stage and page.
+
+`pageResultToJson()` emits `navasync.page/1` JSON: page metadata,
+preprocessing summary, deskew decision with forward/inverse 2×3 matrices,
+every staff (bounds, interline, thickness, system, confidence, per-line
+samples as `[x, y, observed]`) and removal statistics.
+`documentSummaryToJson()` emits `navasync.document/1`. JSON is written by a
+small locale-independent writer, so no JSON library is needed.
+
+`writePageArtifacts()` writes `processed.png` and `staff_geometry.json`, and
+in debug mode `01_original` … `10_removal_comparison.png`.
+
+`navasync-cli` exposes the pipeline for development and support; it is a thin
+front end over the same public API the future C ABI will wrap.
 
 ## Testing strategy
 
