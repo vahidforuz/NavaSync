@@ -9,6 +9,9 @@ add_library(navasync_core
   src/document/raster_normalize.cpp
   src/preprocessing/pipeline.cpp
   src/preprocessing/preprocessing.cpp
+  src/deskewing/binary_ops.cpp
+  src/deskewing/deskew.cpp
+  src/models/geometry.cpp
 )
 add_library(NavaSync::core ALIAS navasync_core)
 

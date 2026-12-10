@@ -28,3 +28,20 @@
   Nearly empty pages fall back to the blank-page guard or to Otsu on paper
   texture.
 * Bleed-through from the reverse side of thin paper is not compensated.
+
+## Deskewing (step 3)
+
+* Skew is searched within ±10° by default (`max_skew_deg`, up to 45°).
+  Larger rotations that are not quarter turns are not recovered; an estimate
+  at the search limit produces a warning.
+* A single global angle is estimated: pages with differently skewed regions
+  (book curvature, two scanned halves) or non-linear warping (photographs)
+  are not dewarped.
+* The 180° decision relies on music layout (clefs/key/time signatures at the
+  left of staves). Pages without them (e.g. continuation staves without
+  clefs, unusual layouts, tablature) may be reported as uncertain; the page
+  is then assumed upright and a warning is returned.
+* Pages with tables or ruled text can produce line evidence and will be
+  deskewed according to those lines.
+* Interpolated rotation slightly rounds stroke edges; thin lines are kept
+  continuous by the gap bridge, but ink area can change by a few percent.

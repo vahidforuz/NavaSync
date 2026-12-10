@@ -15,6 +15,7 @@ application through a C ABI and Dart FFI.
 |------|--------|--------|
 | 1 | PDF and image import | `feature/01-pdf-image-import` |
 | 2 | Image preprocessing | `feature/02-image-preprocessing` |
+| 3 | Deskewing and orientation correction | `feature/03-image-deskewing` |
 
 See [docs/architecture.md](docs/architecture.md) for the design and
 [docs/dependencies.md](docs/dependencies.md) for the dependency strategy.

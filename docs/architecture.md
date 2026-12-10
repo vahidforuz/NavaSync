@@ -24,6 +24,8 @@ core/include/navasync/
   models/     plain data models shared across modules (Document, Page, ...)
   document/   import: format detection, image decoding, PDF rendering
   preprocessing/  grey conversion, contrast, denoising, binarisation
+  deskewing/  skew + quarter-turn orientation detection and correction
+  models/geometry.hpp  CoordinateTransform (forward/inverse affine maps)
 ```
 
 ### Document import (step 1)
@@ -82,6 +84,43 @@ Preprocessor::run(page.image)            (ImagePipeline of named stages)
   isolated noise while leaving long thin lines intact.
 * `ImagePipeline` is a reusable, generic sequence of named stages that turns
   OpenCV exceptions into `Result` errors tagged with the failing stage name.
+
+### Deskewing and orientation (step 3)
+
+Conventions: a positive skew angle means the lines rise to the right as
+displayed (content rotated counter-clockwise); `orientation_deg` is the
+clockwise quarter turn of the content relative to upright. Correction applies
+the opposite rotations.
+
+```text
+Deskewer::run(binary [, gray, color])
+  1. evidence points = pixels of horizontal ink runs ≥ max(8, W/150) px
+     (suppresses noteheads, text, specks), deterministically subsampled
+  2. skew: projection profile search. For each angle θ the points are
+     projected on y·cosθ + x·sinθ; score = Σ bin² (sharpest when staff lines
+     are aligned). Coarse ±10° in 0.25° steps, then ±0.25° in 0.01° steps.
+     confidence = prominence (1 − median/best) × strength (peakiness)
+  3. 90/270: the same search on the transposed page; vertical evidence
+     > 1.5 × horizontal ⇒ the page is turned by a quarter.
+  4. 180: on the upright candidate (quarter turn + skew removed), long
+     horizontal lines are extracted (morphological opening) to find the staff
+     extent; symbol ink in the left 10 % vs right 10 % of that extent is
+     compared. Clefs, key and time signatures make the left end denser:
+     ratio ≥ 1.3 ⇒ upright, ≤ 1/1.3 ⇒ upside down, otherwise a warning.
+  5. one composed affine transform (quarter turn ∘ rotation), canvas enlarged
+     to contain every source pixel (no clipping); exact quarter turns are
+     applied losslessly with cv::rotate.
+```
+
+* Corrections are skipped (but reported) when |skew| < 0.05° or the
+  confidence is below 0.3; when there is no line structure at all a warning
+  is returned and the page is left untouched (`reliable = false`).
+* Binary warp: nearest ∪ bilinear-at-50 % followed by a guarded one-pixel
+  gap bridge, so 1-pixel staff lines stay 8-connected after rotation without
+  merging parallel strokes. Grey/colour images use bilinear interpolation with
+  a white border.
+* `CoordinateTransform` keeps forward and inverse matrices and composes with
+  `then()`, so later stages can map detections back to the original scan.
 
 ## Testing strategy
 
