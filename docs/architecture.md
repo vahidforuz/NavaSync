@@ -23,6 +23,7 @@ core/include/navasync/
   common/     Result/Error, logging
   models/     plain data models shared across modules (Document, Page, ...)
   document/   import: format detection, image decoding, PDF rendering
+  preprocessing/  grey conversion, contrast, denoising, binarisation
 ```
 
 ### Document import (step 1)
@@ -59,11 +60,43 @@ Error mapping: missing → `kFileNotFound`; directory/bad options →
 failure, truncated or empty file → `kCorruptedData`; encrypted PDF without a
 valid password → `kPasswordProtected`.
 
+### Image preprocessing (step 2)
+
+```text
+Preprocessor::run(page.image)            (ImagePipeline of named stages)
+  grayscale   BGR/BGRA/grey, 8/16-bit → 8-bit grey
+  [blank-page guard: 0.1–99.9 percentile range < 24 → empty binary + warning]
+  contrast    percentile stretch (default 0.5 %→0, 99 %→255) | CLAHE | none
+  denoise     none (default) | median | Gaussian | bilateral
+  binary_raw  Otsu (default) | adaptive mean | adaptive Gaussian | Sauvola
+  binary      remove ink specks ≤ 4 px, fill paper holes ≤ 4 px (8-connected)
+```
+
+* **Binary convention** for every later stage: `CV_8UC1`, ink = 255.
+* Every stage output is kept in `PreprocessingResult::stages` (debugging) and
+  the main intermediates have dedicated fields (`gray`, `normalized`,
+  `denoised`, `binary`). The input image is never written to.
+* Thin-line preservation: the default denoiser is *none*, because a 3×3
+  median erases 1-pixel staff lines (verified by a test). Speckle removal is
+  done after binarisation on connected components instead, which removes
+  isolated noise while leaving long thin lines intact.
+* `ImagePipeline` is a reusable, generic sequence of named stages that turns
+  OpenCV exceptions into `Result` errors tagged with the failing stage name.
+
 ## Testing strategy
 
 Fixtures are generated at test time by `tests/support` (a minimal PDF writer,
 a bilevel TIFF writer, PNG/JPEG density injection), so the repository holds
 no binary or third-party score files and tests are fully deterministic.
+
+`tests/support/synthetic_score.*` renders complete synthetic score pages
+(staves with clefs, key and time signatures, filled/hollow noteheads, stems,
+beams, flags, rests, accidentals, ledger lines, barlines, optional grand-staff
+braces, interrupted or wavy staff lines, several staff sizes) together with
+**ground-truth masks** separating staff-line pixels from symbol pixels, plus
+deterministic degradations (salt-and-pepper, Gaussian noise, low contrast,
+uneven illumination, rotation). Tests measure precision/recall/F1 against the
+ground truth (`tests/support/metrics.hpp`) instead of eyeballing outputs.
 
 ## Reference material
 

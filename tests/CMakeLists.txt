@@ -4,6 +4,7 @@ include(GoogleTest)
 # fixtures are stored in the repository).
 add_library(navasync_test_support STATIC
   support/fixtures.cpp
+  support/synthetic_score.cpp
 )
 target_include_directories(navasync_test_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(navasync_test_support PUBLIC NavaSync::core opencv_imgcodecs opencv_imgproc)
@@ -19,8 +20,10 @@ endfunction()
 navasync_add_test_suite(navasync_unit_tests
   unit/test_common.cpp
   unit/test_format_detection.cpp
+  unit/test_preprocessing.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests
   integration/test_document_import.cpp
+  integration/test_preprocessing_pipeline.cpp
 )

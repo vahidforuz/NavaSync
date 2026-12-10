@@ -15,3 +15,16 @@
   V8/XFA).
 * The bootstrap script maps Linux and macOS hosts only; Windows and mobile
   builds must point `PDFium_DIR`/`OpenCV_DIR` at the matching packages.
+
+## Preprocessing (step 2)
+
+* Median filtering removes 1-pixel-thick lines; it is opt-in only.
+* Local methods (adaptive, Sauvola) hollow out filled shapes wider than the
+  window (large noteheads, beams, titles at low resolution). The automatic
+  window is 1/40 of the shorter image side (≈ 63 px at 300 dpi A4), which is
+  sized for typical staff spacing at 300 dpi; set `window_size` explicitly
+  for other resolutions.
+* Percentile contrast stretching assumes at least ~0.5 % of the page is ink.
+  Nearly empty pages fall back to the blank-page guard or to Otsu on paper
+  texture.
+* Bleed-through from the reverse side of thin paper is not compensated.
