@@ -1,0 +1,203 @@
+/*
+ * NavaSync C ABI — the stable, C-compatible interface of the OMR engine,
+ * used by the Flutter application through Dart FFI.
+ *
+ * Rules of this interface:
+ *  - Only C types cross it: opaque handles, fixed-width integers, doubles,
+ *    UTF-8 strings and plain structs. No C++ class, STL container or
+ *    exception ever crosses it (every entry point catches everything).
+ *  - Strings and images returned by the library are owned by the caller and
+ *    must be released with ns_string_free() / ns_image_free(). Strings
+ *    passed in are only read during the call.
+ *  - Functions returning ns_status report failures with a code; the message
+ *    of the most recent failure on the calling thread is ns_last_error().
+ *  - A session may be used from several threads: one run at a time
+ *    (ns_session_run), concurrently with reads (images, JSON, progress) and
+ *    ns_session_cancel(). ns_session_destroy() must not race with other
+ *    calls on the same session.
+ *
+ * Coordinates: recognition results use the deskewed page ("coordinate_space":
+ * "deskewed") and additionally the imported page ("original_*" fields); the
+ * page JSON holds the 2x3 affine transform between both.
+ */
+#ifndef NAVASYNC_C_H
+#define NAVASYNC_C_H
+
+#include <stdint.h>
+
+#if defined(_WIN32)
+#if defined(NAVASYNC_C_BUILD)
+#define NS_API __declspec(dllexport)
+#else
+#define NS_API __declspec(dllimport)
+#endif
+#else
+#define NS_API __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Version of this ABI; incremented on incompatible changes. */
+#define NS_ABI_VERSION 1
+
+typedef int32_t ns_status;
+enum {
+  NS_OK = 0,
+  NS_ERR_INVALID_ARGUMENT = 1,
+  NS_ERR_IO = 2,               /* file missing, unreadable, unsupported or corrupted */
+  NS_ERR_UNSUPPORTED = 3,      /* e.g. PDF without PDFium in this build */
+  NS_ERR_PROCESSING = 4,       /* an algorithm failed */
+  NS_ERR_CANCELLED = 5,
+  NS_ERR_STATE = 6,            /* no document, prerequisite missing, busy, ... */
+  NS_ERR_INTERNAL = 7
+};
+
+/* Processing stages, in pipeline order. Each depends on the previous one. */
+enum {
+  NS_STAGE_IMPORT = 1,
+  NS_STAGE_PREPROCESSING = 2,
+  NS_STAGE_DESKEW = 3,
+  NS_STAGE_STAFF_DETECTION = 4,
+  NS_STAGE_STAFF_REMOVAL = 5,
+  NS_STAGE_NOTEHEADS = 6,
+  NS_STAGE_STEMS = 7,
+  NS_STAGE_BEAMS_FLAGS = 8,
+  NS_STAGE_CLEFS = 9,
+  NS_STAGE_RESTS = 10,
+  NS_STAGE_COUNT = 10
+};
+
+/* Execution state of a stage on one page. */
+enum {
+  NS_STATE_NOT_STARTED = 0,
+  NS_STATE_RUNNING = 1,
+  NS_STATE_COMPLETED = 2,
+  NS_STATE_FAILED = 3,
+  NS_STATE_CANCELLED = 4,
+  NS_STATE_UNAVAILABLE = 5, /* cannot run (no document, format not supported) */
+  NS_STATE_STALE = 6        /* results discarded after an earlier stage or a
+                               parameter changed: requires reprocessing */
+};
+
+/* ns_session_run modes. */
+enum {
+  NS_RUN_UP_TO = 0,  /* run every missing stage up to and including `stage` */
+  NS_RUN_SINGLE = 1, /* run only `stage`; its prerequisites must be completed */
+  NS_RUN_RERUN = 2   /* discard `stage` and later results, then run `stage` */
+};
+
+/* Images that ns_session_image can return. */
+enum {
+  NS_VIEW_ORIGINAL = 0,          /* imported page (never modified) */
+  NS_VIEW_GRAYSCALE = 1,
+  NS_VIEW_NORMALIZED = 2,        /* after contrast normalisation */
+  NS_VIEW_BINARY = 3,            /* black ink on white */
+  NS_VIEW_DESKEWED = 4,          /* deskewed colour/grey page */
+  NS_VIEW_DESKEWED_BINARY = 5,
+  NS_VIEW_STAFF_OVERLAY = 6,     /* engine-rendered staff detection */
+  NS_VIEW_STAFF_MASK = 7,        /* staff line pixels black on white */
+  NS_VIEW_STAFF_REMOVED = 8,
+  NS_VIEW_REMOVAL_COMPARISON = 9,
+  NS_VIEW_NOTEHEADS = 10,        /* engine-rendered recognition overlays */
+  NS_VIEW_STEMS = 11,
+  NS_VIEW_BEAMS_FLAGS = 12,
+  NS_VIEW_CLEFS = 13,
+  NS_VIEW_RESTS = 14,
+  NS_VIEW_ALL_SYMBOLS = 15,
+  NS_VIEW_COUNT = 16
+};
+
+/* JSON documents that ns_session_json can return. */
+enum {
+  NS_JSON_DOCUMENT = 0,       /* navasync.document_info/1: metadata, pages */
+  NS_JSON_PARAMETERS = 1,     /* navasync.parameters/1: every parameter */
+  NS_JSON_STATUS = 2,         /* navasync.page_status/1: stage states, times, errors, warnings */
+  NS_JSON_PAGE = 3,           /* navasync.page/1: deskew transform, staff geometry (needs staff removal) */
+  NS_JSON_SYMBOLS = 4,        /* navasync.symbols/1 (needs a recognition stage) */
+  NS_JSON_RELATIONSHIPS = 5,  /* navasync.relationships/1 */
+  NS_JSON_REPORT = 6          /* navasync.recognition_report/1 */
+};
+
+/* RGBA image, 8 bits per channel, rows of `stride` bytes. */
+typedef struct ns_image {
+  int32_t width;
+  int32_t height;
+  int32_t stride;
+  uint8_t* pixels;
+} ns_image;
+
+typedef struct ns_session ns_session; /* opaque */
+
+/* --- library -------------------------------------------------------------- */
+
+NS_API int32_t ns_abi_version(void);
+/* Engine version, e.g. "0.1.0" (static string, do not free). */
+NS_API const char* ns_engine_version(void);
+/* 1 if PDF import is available in this build. */
+NS_API int32_t ns_pdf_supported(void);
+/* Message of the last failure on this thread (caller frees); "" if none. */
+NS_API char* ns_last_error(void);
+NS_API void ns_string_free(char* s);
+NS_API void ns_image_free(ns_image* image);
+/* Engine log lines since the last call, as a JSON array of
+   {"level","component","message"} (caller frees). Keeps the last 2000. */
+NS_API char* ns_log_drain(void);
+/* 0 trace … 3 warning (default 2 = info) … 5 off. */
+NS_API void ns_log_set_level(int32_t level);
+
+/* --- session -------------------------------------------------------------- */
+
+NS_API ns_session* ns_session_create(void);
+NS_API void ns_session_destroy(ns_session* session);
+
+/* Open a PDF/PNG/JPEG/TIFF/BMP document (UTF-8 path). Closes the previous one. */
+NS_API ns_status ns_session_open(ns_session* session, const char* path);
+NS_API ns_status ns_session_close(ns_session* session);
+/* Pages of the open document, 0 when none. */
+NS_API int32_t ns_session_page_count(ns_session* session);
+
+/* Parameters by dotted name (see NS_JSON_PARAMETERS); values as text:
+   numbers, "0"/"1" for flags, option names for enumerations. Changing a
+   parameter marks the results of its stage and later stages STALE. */
+NS_API ns_status ns_session_set_parameter(ns_session* session, const char* name, const char* value);
+NS_API ns_status ns_session_reset_parameters(ns_session* session);
+
+/* Run stages of a page (0-based), see NS_RUN_*. Blocks until done, failed or
+   cancelled; call it from a worker thread. */
+NS_API ns_status ns_session_run(ns_session* session, int32_t page, int32_t stage, int32_t mode);
+/* Request cancellation of the running ns_session_run (thread-safe). The run
+   stops before its next stage; a stage that already started completes. */
+NS_API void ns_session_cancel(ns_session* session);
+/* Discard results of `from_stage` and later stages (page -1 = all pages).
+   With `reset` = 1 they become NOT_STARTED, otherwise STALE. */
+NS_API ns_status ns_session_invalidate(ns_session* session, int32_t page, int32_t from_stage, int32_t reset);
+NS_API int32_t ns_session_stage_state(ns_session* session, int32_t page, int32_t stage);
+/* Progress of the current run (thread-safe): returns 1 while running and
+   stores the page and stage being processed. */
+NS_API int32_t ns_session_progress(ns_session* session, int32_t* page, int32_t* stage);
+
+/* JSON documents (caller frees); NULL on failure (see ns_last_error). */
+NS_API char* ns_session_json(ns_session* session, int32_t page, int32_t kind);
+
+/* Page images. `max_dimension` > 0 scales the image down so that its larger
+   side fits (aspect kept); 0 = full resolution. */
+NS_API ns_status ns_session_image(ns_session* session, int32_t page, int32_t view, int32_t max_dimension,
+                                  ns_image* out);
+/* Small preview of a page rendered at low resolution, without running any
+   stage (for page thumbnails). */
+NS_API ns_status ns_session_thumbnail(ns_session* session, int32_t page, int32_t max_dimension, ns_image* out);
+
+/* Write the page artifacts of the CLI (processed.png, staff_geometry.json,
+   recognition JSON files, and with `debug` the intermediate images, with
+   `overlays` the recognition overlays) into `directory`. Needs staff
+   removal to be completed. */
+NS_API ns_status ns_session_export(ns_session* session, int32_t page, const char* directory, int32_t debug,
+                                   int32_t overlays);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NAVASYNC_C_H */

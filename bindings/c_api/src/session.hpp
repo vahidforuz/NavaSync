@@ -1,0 +1,109 @@
+#pragma once
+
+// C++ implementation behind the C ABI: one open document, the pipeline
+// configuration and, per page, the results of every stage.
+//
+// Concurrency: a single run at a time (run_active_). Stage computations run
+// without holding the data mutex, so images, JSON and progress can be read
+// while a run is in progress; results are stored under the mutex only if the
+// page was not invalidated meanwhile (generation counter).
+
+#include <array>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <opencv2/core/mat.hpp>
+
+#include "navasync/common/result.hpp"
+#include "navasync/document/document.hpp"
+#include "navasync/pipeline/omr_pipeline.hpp"
+
+namespace navasync::capi {
+
+constexpr int kStageCount = 10;
+
+struct StageRecord {
+  int state = 0;  // NS_STATE_*
+  double elapsed_ms = 0.0;  // the stage's own computation (engine timing)
+  double total_ms = 0.0;    // wall time of the call that produced it
+  std::string error;
+  std::vector<std::string> warnings;
+};
+
+struct PageData {
+  std::array<StageRecord, kStageCount + 1> stages{};  // index 1..10
+  std::uint64_t generation = 0;
+  // Stage outputs (valid when the stage is COMPLETED).
+  std::optional<Page> page;
+  PreprocessingResult preprocessing;
+  DeskewResult deskew;
+  StaffDetectionResult staves;
+  StaffRemovalResult removal;
+  /// Recognition result produced by running stage s (6..10): the engine
+  /// runs every recognition stage up to s, so each entry is self-contained.
+  std::array<SymbolRecognitionResult, kStageCount + 1> recognition{};
+};
+
+/// Highest completed recognition stage of a page (0 if none); its entry in
+/// PageData::recognition is the page's current recognition result.
+int recognitionStageOf(const PageData& d);
+
+/// Error codes private to the C ABI layer (outside navasync::ErrorCode's
+/// range): mapped to NS_ERR_STATE and NS_ERR_CANCELLED.
+inline constexpr ErrorCode kStateCode = static_cast<ErrorCode>(1000);
+inline constexpr ErrorCode kCancelledCode = static_cast<ErrorCode>(1001);
+Error stateError(std::string message);
+
+class Session {
+ public:
+  Session();
+  ~Session();
+
+  Status open(const std::string& path);
+  void close();
+  int pageCount() const;
+
+  Status setParameter(const std::string& name, const std::string& value);
+  void resetParameters();
+  std::string parametersJson() const;
+  std::string documentJson() const;
+
+  Status run(int page, int stage, int mode);
+  void cancel() { cancel_requested_ = true; }
+  bool running() const { return run_active_; }
+  Status invalidate(int page, int from_stage, bool reset);
+  int stageState(int page, int stage) const;
+  bool progress(int& page, int& stage) const;
+
+  Result<std::string> json(int page, int kind) const;
+  Result<cv::Mat> image(int page, int view) const;  // RGBA
+  Result<cv::Mat> thumbnail(int page) const;         // RGBA, low resolution
+  Status exportArtifacts(int page, const std::string& directory, bool debug, bool overlays) const;
+
+ private:
+  Status checkPage(int page) const;
+  void invalidateLocked(int page, int from_stage, bool reset);
+  Status runStage(int page, int stage, const PipelineConfig& config);
+  PageResult assemble(const PageData& d) const;  // caller holds mutex_
+
+  mutable std::mutex mutex_;
+  PipelineConfig config_;
+  std::unique_ptr<Document> document_;
+  mutable std::unique_ptr<Document> thumbnails_;  // low-resolution copy for previews
+  std::string path_;
+  std::vector<PageData> pages_;
+
+  std::atomic<bool> run_active_{false};
+  std::atomic<bool> cancel_requested_{false};
+  std::atomic<int> progress_page_{-1};
+  std::atomic<int> progress_stage_{0};
+};
+
+/// Serialises every use of document sources (PDFium is not thread-safe).
+std::mutex& documentMutex();
+
+}  // namespace navasync::capi

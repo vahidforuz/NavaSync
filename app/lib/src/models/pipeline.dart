@@ -1,0 +1,128 @@
+// Stages, stage states and views of the native pipeline (values mirror the
+// NS_* constants of navasync_c.h).
+
+enum Stage {
+  import(1, 'Import', 'PDF and image import'),
+  preprocessing(2, 'Preprocessing', 'Greyscale, contrast, noise reduction, binarisation'),
+  deskew(3, 'Deskew', 'Skew and orientation correction'),
+  staffDetection(4, 'Staff detection', 'Staff lines and staff geometry'),
+  staffRemoval(5, 'Staff removal', 'Selective staff line removal'),
+  noteheads(6, 'Noteheads', 'Notehead detection and classification'),
+  stems(7, 'Stems', 'Stem detection and notehead association'),
+  beamsFlags(8, 'Beams & flags', 'Beam and flag detection with stem links'),
+  clefs(9, 'Clefs', 'Clef recognition and staff association'),
+  rests(10, 'Rests', 'Rest detection and classification');
+
+  const Stage(this.id, this.label, this.description);
+  final int id;
+  final String label;
+  final String description;
+
+  static Stage byId(int id) => Stage.values.firstWhere((s) => s.id == id);
+  static Stage? byName(String name) {
+    for (final s in Stage.values) {
+      if (s.engineName == name) return s;
+    }
+    return null;
+  }
+
+  /// Name used in the engine's JSON ("staff_detection", ...).
+  String get engineName => switch (this) {
+        Stage.import => 'import',
+        Stage.preprocessing => 'preprocessing',
+        Stage.deskew => 'deskew',
+        Stage.staffDetection => 'staff_detection',
+        Stage.staffRemoval => 'staff_removal',
+        Stage.noteheads => 'noteheads',
+        Stage.stems => 'stems',
+        Stage.beamsFlags => 'beams_flags',
+        Stage.clefs => 'clefs',
+        Stage.rests => 'rests',
+      };
+
+  bool get isRecognition => id >= Stage.noteheads.id;
+}
+
+enum StageState {
+  notStarted(0, 'Not started'),
+  running(1, 'Running'),
+  completed(2, 'Completed'),
+  failed(3, 'Failed'),
+  cancelled(4, 'Cancelled'),
+  unavailable(5, 'Unavailable'),
+  stale(6, 'Outdated'),
+
+  /// GUI-only: results restored from a project file, not in engine memory.
+  restored(100, 'Restored');
+
+  const StageState(this.code, this.label);
+  final int code;
+  final String label;
+
+  static StageState fromCode(int code) =>
+      StageState.values.firstWhere((s) => s.code == code, orElse: () => StageState.unavailable);
+  static StageState fromName(String name) => switch (name) {
+        'not_started' => StageState.notStarted,
+        'running' => StageState.running,
+        'completed' => StageState.completed,
+        'failed' => StageState.failed,
+        'cancelled' => StageState.cancelled,
+        'stale' => StageState.stale,
+        'restored' => StageState.restored,
+        _ => StageState.unavailable,
+      };
+}
+
+enum RunMode {
+  upTo(0),
+  single(1),
+  rerun(2);
+
+  const RunMode(this.code);
+  final int code;
+}
+
+/// Coordinate space a view is displayed in.
+enum CoordinateSpace { original, processed }
+
+/// Page images provided by the engine (NS_VIEW_*).
+enum ScoreView {
+  original(0, 'Original score', Stage.import, CoordinateSpace.original),
+  grayscale(1, 'Greyscale', Stage.preprocessing, CoordinateSpace.original),
+  normalized(2, 'Contrast normalised', Stage.preprocessing, CoordinateSpace.original),
+  binary(3, 'Binarised', Stage.preprocessing, CoordinateSpace.original),
+  deskewed(4, 'Deskewed', Stage.deskew, CoordinateSpace.processed),
+  deskewedBinary(5, 'Deskewed binary', Stage.deskew, CoordinateSpace.processed),
+  staffOverlay(6, 'Staff detection', Stage.staffDetection, CoordinateSpace.processed),
+  staffMask(7, 'Staff line mask', Stage.staffRemoval, CoordinateSpace.processed),
+  staffRemoved(8, 'Staff removed', Stage.staffRemoval, CoordinateSpace.processed),
+  removalComparison(9, 'Removal comparison', Stage.staffRemoval, CoordinateSpace.processed),
+  noteheads(10, 'Notehead recognition', Stage.noteheads, CoordinateSpace.processed),
+  stems(11, 'Stem recognition', Stage.stems, CoordinateSpace.processed),
+  beamsFlags(12, 'Beam & flag recognition', Stage.beamsFlags, CoordinateSpace.processed),
+  clefs(13, 'Clef recognition', Stage.clefs, CoordinateSpace.processed),
+  rests(14, 'Rest recognition', Stage.rests, CoordinateSpace.processed),
+  allSymbols(15, 'Combined recognition (engine render)', Stage.noteheads, CoordinateSpace.processed);
+
+  const ScoreView(this.code, this.label, this.requires, this.space);
+  final int code;
+  final String label;
+  final Stage requires;
+  final CoordinateSpace space;
+
+  /// Engine-rendered recognition overlays (as opposed to plain images on
+  /// which the GUI draws its own interactive overlays).
+  bool get isEngineOverlay => code >= ScoreView.staffOverlay.code && code != staffMask.code &&
+      code != staffRemoved.code;
+}
+
+/// JSON documents (NS_JSON_*).
+abstract final class JsonKind {
+  static const document = 0;
+  static const parameters = 1;
+  static const status = 2;
+  static const page = 3;
+  static const symbols = 4;
+  static const relationships = 5;
+  static const report = 6;
+}

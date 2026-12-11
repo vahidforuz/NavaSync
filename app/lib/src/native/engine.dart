@@ -1,0 +1,265 @@
+// High-level access to one native session. Expensive calls (open, run,
+// images, export) execute on a background isolate so the UI never blocks;
+// the C ABI allows reads, progress and cancellation during a run.
+
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+import '../models/pipeline.dart';
+import 'bindings.dart';
+import 'library_loader.dart';
+
+/// A failure reported by the engine.
+class EngineException implements Exception {
+  EngineException(this.code, this.message);
+  final int code;
+  final String message;
+
+  bool get cancelled => code == NsStatus.cancelled;
+
+  String get codeName => switch (code) {
+        NsStatus.invalidArgument => 'invalid argument',
+        NsStatus.io => 'file error',
+        NsStatus.unsupported => 'unsupported',
+        NsStatus.processing => 'processing error',
+        NsStatus.cancelled => 'cancelled',
+        NsStatus.state => 'not available',
+        _ => 'internal error',
+      };
+
+  @override
+  String toString() => message.isEmpty ? codeName : message;
+}
+
+/// An RGBA image copied out of native memory.
+class RgbaImage {
+  RgbaImage(this.width, this.height, this.pixels);
+  final int width;
+  final int height;
+  final Uint8List pixels; // width * height * 4, tightly packed
+}
+
+class EngineLogEntry {
+  EngineLogEntry(this.level, this.component, this.message, this.time);
+  final String level;
+  final String component;
+  final String message;
+  final DateTime time;
+}
+
+class RunProgress {
+  const RunProgress(this.running, this.page, this.stage);
+  final bool running;
+  final int page;
+  final Stage? stage;
+}
+
+void _check(NavaSyncBindings b, int status) {
+  if (status != NsStatus.ok) throw EngineException(status, b.takeLastError());
+}
+
+Pointer<NsSession> _session(int address) => Pointer<NsSession>.fromAddress(address);
+
+// --- functions executed on worker isolates (address = native session) --------
+
+void _openWorker(int address, String path) {
+  final b = loadNavaSync();
+  final p = path.toNativeUtf8();
+  try {
+    _check(b, b.sessionOpen(_session(address), p));
+  } finally {
+    calloc.free(p);
+  }
+}
+
+void _runWorker(int address, int page, int stage, int mode) {
+  final b = loadNavaSync();
+  _check(b, b.sessionRun(_session(address), page, stage, mode));
+}
+
+void _exportWorker(int address, int page, String dir, bool debug, bool overlays) {
+  final b = loadNavaSync();
+  final p = dir.toNativeUtf8();
+  try {
+    _check(b, b.sessionExport(_session(address), page, p, debug ? 1 : 0, overlays ? 1 : 0));
+  } finally {
+    calloc.free(p);
+  }
+}
+
+void _closeWorker(int address) {
+  final b = loadNavaSync();
+  _check(b, b.sessionClose(_session(address)));
+}
+
+(int, int, TransferableTypedData) _imageWorker(int address, int page, int view, int maxDim, bool thumbnail) {
+  final b = loadNavaSync();
+  final img = calloc<NsImage>();
+  try {
+    final status = thumbnail
+        ? b.sessionThumbnail(_session(address), page, maxDim, img)
+        : b.sessionImage(_session(address), page, view, maxDim, img);
+    _check(b, status);
+    final w = img.ref.width, h = img.ref.height, stride = img.ref.stride;
+    final out = Uint8List(w * h * 4);
+    final src = img.ref.pixels.asTypedList(stride * h);
+    for (var y = 0; y < h; y++) {
+      out.setRange(y * w * 4, (y + 1) * w * 4, src, y * stride);
+    }
+    return (w, h, TransferableTypedData.fromList([out]));
+  } finally {
+    b.imageFree(img);
+    calloc.free(img);
+  }
+}
+
+/// One native session (one open document). Not thread-safe on the Dart side:
+/// use it from the UI isolate; it dispatches heavy work itself.
+class NativeEngine {
+  NativeEngine._(this._b, this._address);
+
+  /// Loads the library and creates a session.
+  factory NativeEngine.create() {
+    final b = loadNavaSync();
+    final s = b.sessionCreate();
+    if (s == nullptr) throw EngineException(NsStatus.internal, b.takeLastError());
+    return NativeEngine._(b, s.address);
+  }
+
+  final NavaSyncBindings _b;
+  int _address;
+  int _activeWorkers = 0;
+  bool _disposed = false;
+
+  String get engineVersion => _b.engineVersion().toDartString();
+  bool get pdfSupported => _b.pdfSupported() == 1;
+  String? get libraryPath => loadedLibraryPath;
+  bool get disposed => _disposed;
+
+  Pointer<NsSession> get _s {
+    if (_disposed) throw StateError('engine disposed');
+    return _session(_address);
+  }
+
+  Future<T> _worker<T>(T Function() body) async {
+    _s; // throws when disposed
+    _activeWorkers++;
+    try {
+      return await Isolate.run(body);
+    } finally {
+      _activeWorkers--;
+    }
+  }
+
+  Future<void> open(String path) {
+    final a = _address;
+    return _worker(() => _openWorker(a, path));
+  }
+
+  Future<void> close() {
+    final a = _address;
+    return _worker(() => _closeWorker(a));
+  }
+
+  int get pageCount => _b.sessionPageCount(_s);
+
+  Future<void> run(int page, Stage stage, RunMode mode) {
+    final a = _address;
+    final st = stage.id, m = mode.code;
+    return _worker(() => _runWorker(a, page, st, m));
+  }
+
+  void cancel() {
+    if (!_disposed) _b.sessionCancel(_s);
+  }
+
+  RunProgress progress() {
+    final page = calloc<Int32>(), stage = calloc<Int32>();
+    try {
+      final running = _b.sessionProgress(_s, page, stage) == 1;
+      return RunProgress(running, page.value, stage.value > 0 ? Stage.byId(stage.value) : null);
+    } finally {
+      calloc.free(page);
+      calloc.free(stage);
+    }
+  }
+
+  StageState stageState(int page, Stage stage) => StageState.fromCode(_b.sessionStageState(_s, page, stage.id));
+
+  void invalidate(int page, Stage from, {bool reset = false}) =>
+      _check(_b, _b.sessionInvalidate(_s, page, from.id, reset ? 1 : 0));
+
+  void setParameter(String name, String value) {
+    final n = name.toNativeUtf8(), v = value.toNativeUtf8();
+    try {
+      _check(_b, _b.sessionSetParameter(_s, n, v));
+    } finally {
+      calloc.free(n);
+      calloc.free(v);
+    }
+  }
+
+  void resetParameters() => _check(_b, _b.sessionResetParameters(_s));
+
+  /// A JSON document as text; throws [EngineException] when unavailable.
+  String jsonText(int page, int kind) {
+    final r = _b.sessionJson(_s, page, kind);
+    if (r == nullptr) throw EngineException(NsStatus.state, _b.takeLastError());
+    return _b.takeString(r)!;
+  }
+
+  Map<String, dynamic> json(int page, int kind) => jsonDecode(jsonText(page, kind)) as Map<String, dynamic>;
+
+  /// A JSON document, or null when the engine has none (e.g. stage not run).
+  Map<String, dynamic>? tryJson(int page, int kind) {
+    try {
+      return json(page, kind);
+    } on EngineException {
+      return null;
+    }
+  }
+
+  Future<RgbaImage> image(int page, ScoreView view, {int maxDimension = 0}) async {
+    final a = _address, v = view.code;
+    final (w, h, data) = await _worker(() => _imageWorker(a, page, v, maxDimension, false));
+    return RgbaImage(w, h, data.materialize().asUint8List());
+  }
+
+  Future<RgbaImage> thumbnail(int page, {int maxDimension = 160}) async {
+    final a = _address;
+    final (w, h, data) = await _worker(() => _imageWorker(a, page, 0, maxDimension, true));
+    return RgbaImage(w, h, data.materialize().asUint8List());
+  }
+
+  Future<void> exportArtifacts(int page, String directory, {bool debug = false, bool overlays = false}) {
+    final a = _address;
+    return _worker(() => _exportWorker(a, page, directory, debug, overlays));
+  }
+
+  List<EngineLogEntry> drainLogs() {
+    final text = _b.takeString(_b.logDrain()) ?? '[]';
+    final now = DateTime.now();
+    final list = jsonDecode(text) as List<dynamic>;
+    return [
+      for (final e in list.cast<Map<String, dynamic>>())
+        EngineLogEntry(e['level'] as String? ?? 'info', e['component'] as String? ?? '', e['message'] as String? ?? '',
+            now),
+    ];
+  }
+
+  /// Cancels any run, waits for worker isolates and frees the session.
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _b.sessionCancel(_session(_address));
+    while (_activeWorkers > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    _disposed = true;
+    _b.sessionDestroy(_session(_address));
+    _address = 0;
+  }
+}

@@ -1,0 +1,257 @@
+// Tests of the C ABI (libnavasync_c) through its public header only, the way
+// Dart FFI uses it: ownership of strings/images, error propagation, stage
+// states, run modes, invalidation, cancellation, images and export.
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <string>
+#include <thread>
+
+#include "fixtures.hpp"
+#include "navasync/navasync_c.h"
+#include "synthetic_score.hpp"
+
+namespace fs = std::filesystem;
+using namespace navasync::test;
+
+namespace {
+
+std::string takeString(char* s) {
+  std::string out = s ? s : "";
+  ns_string_free(s);
+  return out;
+}
+
+std::string lastError() { return takeString(ns_last_error()); }
+
+class CApi : public ::testing::Test {
+ protected:
+  static void SetUpTestSuite() {
+    dir_ = fs::temp_directory_path() / "navasync_capi_test";
+    fs::remove_all(dir_);
+    fs::create_directories(dir_);
+    SyntheticScoreOptions o;
+    o.width = 1200;
+    o.height = 1000;
+    o.staves = 3;
+    o.spacing = 18;
+    o.first_staff_top = 200;
+    o.seed = 11;
+    const auto score = generateScore(o);
+    writeBytes(dir_ / "score.png", encodePngWithDpi(rotateExpand(score.image, 1.0), 200));
+    writeBytes(dir_ / "corrupt.png", {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3});
+  }
+  void SetUp() override {
+    s_ = ns_session_create();
+    ASSERT_NE(s_, nullptr);
+  }
+  void TearDown() override { ns_session_destroy(s_); }
+  void openScore() { ASSERT_EQ(ns_session_open(s_, (dir_ / "score.png").string().c_str()), NS_OK) << lastError(); }
+
+  static fs::path dir_;
+  ns_session* s_ = nullptr;
+};
+fs::path CApi::dir_;
+
+TEST_F(CApi, LibraryInfo) {
+  EXPECT_EQ(ns_abi_version(), NS_ABI_VERSION);
+  EXPECT_STRNE(ns_engine_version(), "");
+  EXPECT_TRUE(ns_pdf_supported() == 0 || ns_pdf_supported() == 1);
+  const std::string params = takeString(ns_session_json(s_, 0, NS_JSON_PARAMETERS));
+  EXPECT_NE(params.find("\"preprocessing.binarization\""), std::string::npos);
+  EXPECT_NE(params.find("\"notehead.min_confidence\""), std::string::npos);
+}
+
+TEST_F(CApi, NullAndStateErrors) {
+  EXPECT_EQ(ns_session_open(nullptr, "x"), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_open(s_, nullptr), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_page_count(s_), 0);
+  EXPECT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_ERR_STATE);
+  EXPECT_NE(lastError(), "");
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_UNAVAILABLE);
+  ns_image img{};
+  EXPECT_NE(ns_session_image(s_, 0, NS_VIEW_ORIGINAL, 0, &img), NS_OK);
+  EXPECT_EQ(img.pixels, nullptr);
+  ns_image_free(&img);  // freeing an empty image is allowed
+  ns_image_free(nullptr);
+  ns_string_free(nullptr);
+}
+
+TEST_F(CApi, MissingAndCorruptedFiles) {
+  EXPECT_EQ(ns_session_open(s_, (dir_ / "missing.png").string().c_str()), NS_ERR_IO);
+  EXPECT_NE(lastError().find("missing"), std::string::npos);
+  EXPECT_EQ(ns_session_open(s_, (dir_ / "corrupt.png").string().c_str()), NS_ERR_IO);
+  EXPECT_EQ(ns_session_page_count(s_), 0);
+}
+
+TEST_F(CApi, RunAllStagesAndReadResults) {
+  openScore();
+  ASSERT_EQ(ns_session_page_count(s_), 1);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_NOT_STARTED);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK) << lastError();
+  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_RESTS; ++st) {
+    EXPECT_EQ(ns_session_stage_state(s_, 0, st), NS_STATE_COMPLETED) << st;
+  }
+  const std::string status = takeString(ns_session_json(s_, 0, NS_JSON_STATUS));
+  EXPECT_NE(status.find("\"processed_size\""), std::string::npos);
+  const std::string symbols = takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS));
+  EXPECT_NE(symbols.find("navasync.symbols/1"), std::string::npos);
+  EXPECT_NE(symbols.find("\"notehead\""), std::string::npos);
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_RELATIONSHIPS)).find("notehead_stem"), std::string::npos);
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_REPORT)).find("recognition_report"), std::string::npos);
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_PAGE)).find("\"staves\""), std::string::npos);
+
+  for (int view = 0; view < NS_VIEW_COUNT; ++view) {
+    ns_image img{};
+    ASSERT_EQ(ns_session_image(s_, 0, view, 0, &img), NS_OK) << view << ": " << lastError();
+    EXPECT_GT(img.width, 0);
+    EXPECT_EQ(img.stride, img.width * 4);
+    ns_image_free(&img);
+    EXPECT_EQ(img.pixels, nullptr);
+  }
+  ns_image small{};
+  ASSERT_EQ(ns_session_image(s_, 0, NS_VIEW_ORIGINAL, 300, &small), NS_OK);
+  EXPECT_EQ(std::max(small.width, small.height), 300);
+  ns_image_free(&small);
+  ns_image thumb{};
+  ASSERT_EQ(ns_session_thumbnail(s_, 0, 128, &thumb), NS_OK) << lastError();
+  EXPECT_LE(std::max(thumb.width, thumb.height), 128);
+  ns_image_free(&thumb);
+}
+
+TEST_F(CApi, RunModesAndDependencies) {
+  openScore();
+  // A single stage needs its prerequisite.
+  EXPECT_EQ(ns_session_run(s_, 0, NS_STAGE_DESKEW, NS_RUN_SINGLE), NS_ERR_STATE);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_IMPORT, NS_RUN_SINGLE), NS_OK);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_PREPROCESSING, NS_RUN_SINGLE), NS_OK);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_DESKEW), NS_STATE_NOT_STARTED);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_STEMS, NS_RUN_UP_TO), NS_OK);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_STEMS), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_BEAMS_FLAGS), NS_STATE_NOT_STARTED);
+  // Views of later stages are refused.
+  ns_image img{};
+  EXPECT_EQ(ns_session_image(s_, 0, NS_VIEW_RESTS, 0, &img), NS_ERR_STATE);
+
+  // Re-running a stage marks completed later stages stale... then reruns.
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_STAFF_DETECTION, NS_RUN_RERUN), NS_OK);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_STAFF_DETECTION), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_STAFF_REMOVAL), NS_STATE_STALE);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_RESTS), NS_STATE_STALE);
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_SYMBOLS), nullptr);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_PREPROCESSING), NS_STATE_COMPLETED);
+
+  // Changing a parameter invalidates its stage and the later ones.
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
+  ASSERT_EQ(ns_session_set_parameter(s_, "stem.min_confidence", "0.5"), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_NOTEHEADS), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_STEMS), NS_STATE_STALE);
+  // Results of the last completed recognition stage stay readable.
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS)).find("\"notehead\""), std::string::npos);
+  EXPECT_EQ(ns_session_set_parameter(s_, "stem.min_confidence", "abc"), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_set_parameter(s_, "no.such", "1"), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_set_parameter(s_, "preprocessing.binarization", "sauvola"), NS_OK);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_PREPROCESSING), NS_STATE_STALE);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_COMPLETED);
+
+  // Reset to NOT_STARTED.
+  ASSERT_EQ(ns_session_invalidate(s_, -1, NS_STAGE_IMPORT, 1), NS_OK);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_NOT_STARTED);
+  ASSERT_EQ(ns_session_reset_parameters(s_), NS_OK);
+}
+
+TEST_F(CApi, InconsistentParametersAreRejected) {
+  openScore();
+  // Each value is valid alone, but min > max fails the engine's validation:
+  // the change is refused and the previous configuration is kept.
+  EXPECT_EQ(ns_session_set_parameter(s_, "staff.min_interline", "400"), NS_OK);
+  EXPECT_EQ(ns_session_set_parameter(s_, "staff.max_interline", "10"), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_FALSE(lastError().empty());
+  const std::string params = takeString(ns_session_json(s_, 0, NS_JSON_PARAMETERS));
+  EXPECT_NE(params.find("\"name\": \"staff.max_interline\""), std::string::npos);
+}
+
+TEST_F(CApi, CancelStopsBetweenStages) {
+  openScore();
+  std::atomic<ns_status> result{-1};
+  std::thread worker([&] { result = ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO); });
+  // Wait until the run started, then cancel.
+  for (int i = 0; i < 2000 && ns_session_progress(s_, nullptr, nullptr) == 0 && result == -1; ++i) {
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
+  }
+  ns_session_cancel(s_);
+  worker.join();
+  if (result == NS_ERR_CANCELLED) {
+    int cancelled = 0;
+    for (int st = 1; st <= NS_STAGE_COUNT; ++st) cancelled += ns_session_stage_state(s_, 0, st) == NS_STATE_CANCELLED;
+    EXPECT_EQ(cancelled, 1);
+    EXPECT_NE(ns_session_stage_state(s_, 0, NS_STAGE_RESTS), NS_STATE_COMPLETED);
+  } else {
+    EXPECT_EQ(result, NS_OK);  // finished before the request was seen
+  }
+  int page = 0, stage = 0;
+  EXPECT_EQ(ns_session_progress(s_, &page, &stage), 0);
+  // The session stays usable.
+  EXPECT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
+}
+
+TEST_F(CApi, ConcurrentReadsDuringRun) {
+  openScore();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_IMPORT, NS_RUN_UP_TO), NS_OK);
+  std::atomic<bool> done{false};
+  std::thread worker([&] {
+    EXPECT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
+    done = true;
+  });
+  int reads = 0;
+  while (!done) {
+    ns_image img{};
+    if (ns_session_image(s_, 0, NS_VIEW_ORIGINAL, 256, &img) == NS_OK) ++reads;
+    ns_image_free(&img);
+    ns_string_free(ns_session_json(s_, 0, NS_JSON_STATUS));
+    // A second run is refused while the first is active.
+    if (!done) {
+      const ns_status second = ns_session_run(s_, 0, NS_STAGE_IMPORT, NS_RUN_UP_TO);
+      EXPECT_TRUE(second == NS_ERR_STATE || second == NS_OK);
+    }
+  }
+  worker.join();
+  EXPECT_GT(reads, 0);
+}
+
+TEST_F(CApi, ExportWritesArtifacts) {
+  openScore();
+  const fs::path out = dir_ / "export";
+  fs::remove_all(out);
+  EXPECT_EQ(ns_session_export(s_, 0, out.string().c_str(), 1, 1), NS_ERR_STATE);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
+  ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 1, 1), NS_OK) << lastError();
+  EXPECT_TRUE(fs::exists(out / "processed.png"));
+  EXPECT_TRUE(fs::exists(out / "staff_geometry.json"));
+  EXPECT_TRUE(fs::exists(out / "01_original.png"));
+  EXPECT_TRUE(fs::exists(out / "recognition" / "recognized_symbols.json"));
+  EXPECT_TRUE(fs::exists(out / "recognition" / "all_detected_symbols.png"));
+}
+
+TEST_F(CApi, LogDrainReturnsJson) {
+  openScore();
+  const std::string logs = takeString(ns_log_drain());
+  ASSERT_FALSE(logs.empty());
+  EXPECT_EQ(logs.front(), '[');
+  EXPECT_NE(logs.find("opened"), std::string::npos);
+  EXPECT_EQ(takeString(ns_log_drain()), "[]");
+}
+
+TEST_F(CApi, CloseReleasesDocument) {
+  openScore();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_PREPROCESSING, NS_RUN_UP_TO), NS_OK);
+  ASSERT_EQ(ns_session_close(s_), NS_OK);
+  EXPECT_EQ(ns_session_page_count(s_), 0);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_UNAVAILABLE);
+}
+
+}  // namespace

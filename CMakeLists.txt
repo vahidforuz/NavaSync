@@ -17,6 +17,7 @@ endif()
 
 option(NAVASYNC_BUILD_TESTS "Build unit and integration tests" ON)
 option(NAVASYNC_BUILD_TOOLS "Build command line tools" ON)
+option(NAVASYNC_BUILD_C_API "Build the C ABI shared library (libnavasync_c) used by the Flutter app" ON)
 option(NAVASYNC_WITH_PDFIUM "Enable PDF import through PDFium" ON)
 option(NAVASYNC_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(NAVASYNC_SANITIZE "Build with AddressSanitizer and UBSan (GCC/Clang)" OFF)
@@ -52,6 +53,10 @@ if(NAVASYNC_SANITIZE AND NOT MSVC)
 endif()
 
 add_subdirectory(core)
+
+if(NAVASYNC_BUILD_C_API)
+  add_subdirectory(bindings/c_api)
+endif()
 
 if(NAVASYNC_BUILD_TOOLS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/CMakeLists.txt")
   add_subdirectory(tools)

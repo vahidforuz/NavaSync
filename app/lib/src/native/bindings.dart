@@ -1,0 +1,140 @@
+// ignore_for_file: library_private_types_in_public_api
+// Raw Dart FFI declarations of the NavaSync C ABI
+// (bindings/c_api/include/navasync/navasync_c.h). Keep in sync with the
+// header; NavaSyncBindings.abiVersion is checked at load time.
+
+import 'dart:ffi';
+
+import 'package:ffi/ffi.dart';
+
+/// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
+const int kExpectedAbiVersion = 1;
+
+/// ns_status values.
+abstract final class NsStatus {
+  static const ok = 0;
+  static const invalidArgument = 1;
+  static const io = 2;
+  static const unsupported = 3;
+  static const processing = 4;
+  static const cancelled = 5;
+  static const state = 6;
+  static const internal = 7;
+}
+
+/// ns_image.
+final class NsImage extends Struct {
+  @Int32()
+  external int width;
+  @Int32()
+  external int height;
+  @Int32()
+  external int stride;
+  external Pointer<Uint8> pixels;
+}
+
+/// Opaque ns_session.
+final class NsSession extends Opaque {}
+
+typedef _IntVoidC = Int32 Function();
+typedef _IntVoid = int Function();
+typedef _StrVoidC = Pointer<Utf8> Function();
+typedef _StrVoid = Pointer<Utf8> Function();
+typedef _FreeStrC = Void Function(Pointer<Utf8>);
+typedef _FreeStr = void Function(Pointer<Utf8>);
+typedef _FreeImgC = Void Function(Pointer<NsImage>);
+typedef _FreeImg = void Function(Pointer<NsImage>);
+typedef _SetLevelC = Void Function(Int32);
+typedef _SetLevel = void Function(int);
+typedef _CreateC = Pointer<NsSession> Function();
+typedef _Create = Pointer<NsSession> Function();
+typedef _SessC = Void Function(Pointer<NsSession>);
+typedef _Sess = void Function(Pointer<NsSession>);
+typedef _SessStatusC = Int32 Function(Pointer<NsSession>);
+typedef _SessStatus = int Function(Pointer<NsSession>);
+typedef _SessStrC = Int32 Function(Pointer<NsSession>, Pointer<Utf8>);
+typedef _SessStr = int Function(Pointer<NsSession>, Pointer<Utf8>);
+typedef _SessStrStrC = Int32 Function(Pointer<NsSession>, Pointer<Utf8>, Pointer<Utf8>);
+typedef _SessStrStr = int Function(Pointer<NsSession>, Pointer<Utf8>, Pointer<Utf8>);
+typedef _Run3C = Int32 Function(Pointer<NsSession>, Int32, Int32, Int32);
+typedef _Run3 = int Function(Pointer<NsSession>, int, int, int);
+typedef _State2C = Int32 Function(Pointer<NsSession>, Int32, Int32);
+typedef _State2 = int Function(Pointer<NsSession>, int, int);
+typedef _ProgressC = Int32 Function(Pointer<NsSession>, Pointer<Int32>, Pointer<Int32>);
+typedef _Progress = int Function(Pointer<NsSession>, Pointer<Int32>, Pointer<Int32>);
+typedef _JsonC = Pointer<Utf8> Function(Pointer<NsSession>, Int32, Int32);
+typedef _Json = Pointer<Utf8> Function(Pointer<NsSession>, int, int);
+typedef _ImageC = Int32 Function(Pointer<NsSession>, Int32, Int32, Int32, Pointer<NsImage>);
+typedef _Image = int Function(Pointer<NsSession>, int, int, int, Pointer<NsImage>);
+typedef _ThumbC = Int32 Function(Pointer<NsSession>, Int32, Int32, Pointer<NsImage>);
+typedef _Thumb = int Function(Pointer<NsSession>, int, int, Pointer<NsImage>);
+typedef _ExportC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Utf8>, Int32, Int32);
+typedef _Export = int Function(Pointer<NsSession>, int, Pointer<Utf8>, int, int);
+
+/// Function pointers of one loaded libnavasync_c.
+class NavaSyncBindings {
+  NavaSyncBindings(this.library)
+      : abiVersion = library.lookupFunction<_IntVoidC, _IntVoid>('ns_abi_version'),
+        engineVersion = library.lookupFunction<_StrVoidC, _StrVoid>('ns_engine_version'),
+        pdfSupported = library.lookupFunction<_IntVoidC, _IntVoid>('ns_pdf_supported'),
+        lastError = library.lookupFunction<_StrVoidC, _StrVoid>('ns_last_error'),
+        stringFree = library.lookupFunction<_FreeStrC, _FreeStr>('ns_string_free'),
+        imageFree = library.lookupFunction<_FreeImgC, _FreeImg>('ns_image_free'),
+        logDrain = library.lookupFunction<_StrVoidC, _StrVoid>('ns_log_drain'),
+        logSetLevel = library.lookupFunction<_SetLevelC, _SetLevel>('ns_log_set_level'),
+        sessionCreate = library.lookupFunction<_CreateC, _Create>('ns_session_create'),
+        sessionDestroy = library.lookupFunction<_SessC, _Sess>('ns_session_destroy'),
+        sessionOpen = library.lookupFunction<_SessStrC, _SessStr>('ns_session_open'),
+        sessionClose = library.lookupFunction<_SessStatusC, _SessStatus>('ns_session_close'),
+        sessionPageCount = library.lookupFunction<_SessStatusC, _SessStatus>('ns_session_page_count'),
+        sessionSetParameter = library.lookupFunction<_SessStrStrC, _SessStrStr>('ns_session_set_parameter'),
+        sessionResetParameters =
+            library.lookupFunction<_SessStatusC, _SessStatus>('ns_session_reset_parameters'),
+        sessionRun = library.lookupFunction<_Run3C, _Run3>('ns_session_run'),
+        sessionCancel = library.lookupFunction<_SessC, _Sess>('ns_session_cancel'),
+        sessionInvalidate = library.lookupFunction<_Run3C, _Run3>('ns_session_invalidate'),
+        sessionStageState = library.lookupFunction<_State2C, _State2>('ns_session_stage_state'),
+        sessionProgress = library.lookupFunction<_ProgressC, _Progress>('ns_session_progress'),
+        sessionJson = library.lookupFunction<_JsonC, _Json>('ns_session_json'),
+        sessionImage = library.lookupFunction<_ImageC, _Image>('ns_session_image'),
+        sessionThumbnail = library.lookupFunction<_ThumbC, _Thumb>('ns_session_thumbnail'),
+        sessionExport = library.lookupFunction<_ExportC, _Export>('ns_session_export');
+
+  final DynamicLibrary library;
+  final _IntVoid abiVersion;
+  final _StrVoid engineVersion;
+  final _IntVoid pdfSupported;
+  final _StrVoid lastError;
+  final _FreeStr stringFree;
+  final _FreeImg imageFree;
+  final _StrVoid logDrain;
+  final _SetLevel logSetLevel;
+  final _Create sessionCreate;
+  final _Sess sessionDestroy;
+  final _SessStr sessionOpen;
+  final _SessStatus sessionClose;
+  final _SessStatus sessionPageCount;
+  final _SessStrStr sessionSetParameter;
+  final _SessStatus sessionResetParameters;
+  final _Run3 sessionRun;
+  final _Sess sessionCancel;
+  final _Run3 sessionInvalidate;
+  final _State2 sessionStageState;
+  final _Progress sessionProgress;
+  final _Json sessionJson;
+  final _Image sessionImage;
+  final _Thumb sessionThumbnail;
+  final _Export sessionExport;
+
+  /// Takes ownership of a string returned by the library.
+  String? takeString(Pointer<Utf8> p) {
+    if (p == nullptr) return null;
+    try {
+      return p.toDartString();
+    } finally {
+      stringFree(p);
+    }
+  }
+
+  String takeLastError() => takeString(lastError()) ?? '';
+}

@@ -61,6 +61,10 @@ struct RecognitionConfig {
 Status setRecognitionParameter(RecognitionConfig& config, std::string_view name, double value);
 /// Names of all parameters accepted by setRecognitionParameter().
 std::vector<std::string> recognitionParameterNames();
+/// Current value of a recognition parameter (flags: 0 or 1).
+Result<double> getRecognitionParameter(const RecognitionConfig& config, std::string_view name);
+/// True when the parameter is a flag (0/1), false for numbers.
+bool recognitionParameterIsFlag(std::string_view name);
 
 struct StageTiming {
   std::string stage;

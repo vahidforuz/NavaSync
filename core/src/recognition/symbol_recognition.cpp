@@ -195,6 +195,22 @@ Status setRecognitionParameter(RecognitionConfig& config, std::string_view name,
   return makeError(ErrorCode::kInvalidArgument, "unknown recognition parameter '" + std::string(name) + "'");
 }
 
+Result<double> getRecognitionParameter(const RecognitionConfig& config, std::string_view name) {
+  RecognitionConfig copy = config;  // the accessors take a mutable config
+  for (const Parameter& p : parameters()) {
+    if (name != p.name) continue;
+    return p.number ? *p.number(copy) : (*p.flag(copy) ? 1.0 : 0.0);
+  }
+  return makeError(ErrorCode::kInvalidArgument, "unknown recognition parameter '" + std::string(name) + "'");
+}
+
+bool recognitionParameterIsFlag(std::string_view name) {
+  for (const Parameter& p : parameters()) {
+    if (name == p.name) return p.flag != nullptr;
+  }
+  return false;
+}
+
 std::vector<std::string> recognitionParameterNames() {
   std::vector<std::string> names;
   for (const Parameter& p : parameters()) names.emplace_back(p.name);
