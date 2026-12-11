@@ -1,10 +1,16 @@
+// Recognition pipeline of the current page: stage states and timings from
+// the engine, and controls to run, re-run, reset and cancel stages.
+
 import 'package:flutter/material.dart';
 
 import '../models/pipeline.dart';
+import '../models/recognition.dart';
+import '../state/app_state.dart';
 import 'app_scope.dart';
 import 'left_sidebar.dart';
+import 'parameters_dialog.dart';
+import 'theme.dart';
 
-/// Recognition pipeline of the current page: state and time of each stage.
 class PipelinePanel extends StatelessWidget {
   const PipelinePanel({super.key});
 
@@ -13,21 +19,212 @@ class PipelinePanel extends StatelessWidget {
     final s = AppScope.of(context);
     final theme = Theme.of(context);
     final pr = s.current;
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+    final doc = s.hasDocument;
+    final idle = !s.running;
+    final sel = s.selectedStage;
+    return Column(
       children: [
-        for (final stage in Stage.values)
-          ListTile(
-            dense: true,
-            leading: StageStateChip(
-                s.running && s.runPage == s.currentPage && s.runStage == stage ? StageState.running : (pr?.state(stage) ?? StageState.unavailable)),
-            title: Text('${stage.id}. ${stage.label}'),
-            subtitle: Text(stage.description, style: theme.textTheme.labelSmall),
-            trailing: (pr?.stages[stage]?.elapsedMs ?? 0) > 0
-                ? Text('${pr!.stages[stage]!.elapsedMs.toStringAsFixed(1)} ms', style: theme.textTheme.labelSmall)
-                : null,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              FilledButton.tonalIcon(
+                key: const ValueKey('pl-run-page'),
+                onPressed: doc && idle ? () => s.runCurrentPage(Stage.rests, RunMode.upTo) : null,
+                icon: const Icon(Icons.play_arrow, size: 18),
+                label: const Text('Run page'),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('pl-run-all'),
+                onPressed: doc && idle ? () => s.runAllPages() : null,
+                icon: const Icon(Icons.fast_forward, size: 18),
+                label: const Text('All pages'),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('pl-cancel'),
+                onPressed: s.running && !s.cancelRequested ? s.cancelRun : null,
+                icon: const Icon(Icons.stop, size: 18),
+                label: const Text('Cancel'),
+              ),
+            ],
           ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  doc ? 'Page ${s.currentPage + 1}${pr?.restored ?? false ? ' · restored results' : ''}' : 'No document',
+                  style: theme.textTheme.labelMedium,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Recognition parameters…',
+                icon: const Icon(Icons.tune, size: 18),
+                onPressed: s.engineAvailable ? () => showParametersDialog(context) : null,
+              ),
+              PopupMenuButton<String>(
+                key: const ValueKey('pl-reset-menu'),
+                tooltip: 'Reset results',
+                enabled: doc && idle,
+                icon: const Icon(Icons.restart_alt, size: 18),
+                onSelected: (v) => switch (v) {
+                  'page' => s.resetResults(page: s.currentPage, from: Stage.import),
+                  'all' => s.resetResults(from: Stage.import),
+                  _ => s.resetResults(page: s.currentPage, from: sel),
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'from', child: Text('Reset from “${sel.label}” (this page)')),
+                  const PopupMenuItem(value: 'page', child: Text('Reset all results of this page')),
+                  const PopupMenuItem(value: 'all', child: Text('Reset all results of all pages')),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: ListView(
+            key: const ValueKey('pipeline-stages'),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            children: [
+              for (final stage in Stage.values) _StageTile(stage: stage, state: s, page: pr, selected: stage == sel),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            alignment: WrapAlignment.center,
+            children: [
+              _SmallButton('Run up to', Icons.skip_next, doc && idle ? () => s.runCurrentPage(sel, RunMode.upTo) : null,
+                  key: const ValueKey('pl-run-up-to')),
+              _SmallButton('Run only', Icons.play_circle_outline,
+                  doc && idle && _prerequisiteDone(s, sel) ? () => s.runCurrentPage(sel, RunMode.single) : null,
+                  key: const ValueKey('pl-run-single')),
+              _SmallButton('Re-run', Icons.replay, doc && idle ? () => s.runCurrentPage(sel, RunMode.rerun) : null,
+                  key: const ValueKey('pl-rerun')),
+            ],
+          ),
+        ),
       ],
+    );
+  }
+
+  static bool _prerequisiteDone(AppState s, Stage st) =>
+      st == Stage.import || s.engine?.stageState(s.currentPage, Stage.byId(st.id - 1)) == StageState.completed;
+}
+
+class _SmallButton extends StatelessWidget {
+  const _SmallButton(this.label, this.icon, this.onPressed, {super.key});
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 16),
+        label: Text(label),
+        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+      );
+}
+
+class _StageTile extends StatelessWidget {
+  const _StageTile({required this.stage, required this.state, required this.page, required this.selected});
+  final Stage stage;
+  final AppState state;
+  final PageRecognition? page;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final theme = Theme.of(context);
+    final running = s.running && s.runPage == s.currentPage && s.runStage == stage;
+    final rec = page?.stages[stage];
+    final st = running ? StageState.running : (page?.state(stage) ?? StageState.unavailable);
+    final details = <Widget>[
+      if (rec != null && rec.error.isNotEmpty)
+        Text(rec.error, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+      for (final w in rec?.warnings ?? const <String>[])
+        Text('⚠ $w', style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFE65100))),
+    ];
+    return Material(
+      color: selected ? theme.colorScheme.secondaryContainer.withValues(alpha: 0.6) : Colors.transparent,
+      child: InkWell(
+        key: ValueKey('stage-${stage.engineName}'),
+        onTap: () => s.selectStage(stage),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  running
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : StageStateChip(st),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${stage.id}. ${stage.label}', style: theme.textTheme.bodyMedium),
+                        Text(
+                          [
+                            st.label,
+                            if (rec != null && rec.elapsedMs > 0 && st != StageState.notStarted)
+                              '${rec.elapsedMs.toStringAsFixed(1)} ms',
+                            if (rec != null && rec.warnings.isNotEmpty) '${rec.warnings.length} warning(s)',
+                          ].join(' · '),
+                          style: theme.textTheme.labelSmall?.copyWith(color: stageStateColor(st, theme.colorScheme)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuButton<RunMode>(
+                    key: ValueKey('stage-menu-${stage.engineName}'),
+                    tooltip: 'Run ${stage.label}',
+                    enabled: s.hasDocument && !s.running,
+                    icon: const Icon(Icons.more_vert, size: 18),
+                    onSelected: (m) => s.runCurrentPage(stage, m),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: RunMode.upTo, child: Text('Run up to ${stage.label}')),
+                      PopupMenuItem(
+                        value: RunMode.single,
+                        enabled: PipelinePanel._prerequisiteDone(s, stage),
+                        child: Text('Run ${stage.label} only'),
+                      ),
+                      PopupMenuItem(value: RunMode.rerun, child: Text('Re-run ${stage.label}')),
+                    ],
+                  ),
+                ],
+              ),
+              if (selected && details.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 24, top: 4),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: details),
+                ),
+              if (selected && stage.isRecognition)
+                Padding(
+                  padding: const EdgeInsets.only(left: 24, top: 4),
+                  child: Text(
+                    'Recognition stages are computed together: running this stage also recomputes the '
+                    'earlier recognition stages it refines.',
+                    style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

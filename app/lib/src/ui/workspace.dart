@@ -13,6 +13,7 @@ import 'actions.dart';
 import 'app_scope.dart';
 import 'bottom_panel.dart';
 import 'left_sidebar.dart';
+import 'parameters_dialog.dart';
 import 'right_sidebar.dart';
 import 'viewer.dart';
 
@@ -260,8 +261,56 @@ List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) => const [];
 List<Widget> editMenu(BuildContext context, AppCommands cmd) =>
     [const MenuItemButton(onPressed: null, child: Text('Nothing to edit: recognition results are read-only'))];
 List<Widget> viewMenuExtras(BuildContext context) => const [];
-List<Widget> recognitionMenuExtras(BuildContext context, AppCommands cmd) => const [];
-List<Widget> toolsMenu(BuildContext context, AppCommands cmd) => const [];
+List<Widget> recognitionMenuExtras(BuildContext context, AppCommands cmd) {
+  final s = AppScope.of(context);
+  final doc = s.hasDocument && !s.running;
+  final sel = s.selectedStage;
+  return [
+    const Divider(),
+    SubmenuButton(menuChildren: [
+      for (final st in Stage.values)
+        MenuItemButton(onPressed: doc ? () => s.runCurrentPage(st, RunMode.upTo) : null, child: Text(st.label)),
+    ], child: const Text('Run up to stage')),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.play_circle_outline, size: 18),
+      onPressed: doc ? () => s.runCurrentPage(sel, RunMode.single) : null,
+      child: Text('Run selected stage only (${sel.label})'),
+    ),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.replay, size: 18),
+      onPressed: doc ? () => s.runCurrentPage(sel, RunMode.rerun) : null,
+      child: Text('Re-run selected stage (${sel.label})'),
+    ),
+    const Divider(),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.restart_alt, size: 18),
+      onPressed: doc ? () => s.resetResults(page: s.currentPage, from: Stage.import) : null,
+      child: const Text('Reset results of this page'),
+    ),
+    MenuItemButton(
+      leadingIcon: const SizedBox(width: 18),
+      onPressed: doc ? () => s.resetResults(from: Stage.import) : null,
+      child: const Text('Reset results of all pages'),
+    ),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.tune, size: 18),
+      onPressed: s.engineAvailable ? () => showParametersDialog(context) : null,
+      child: const Text('Parameters…'),
+    ),
+    const Divider(),
+  ];
+}
+
+List<Widget> toolsMenu(BuildContext context, AppCommands cmd) {
+  final s = AppScope.of(context);
+  return [
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.tune, size: 18),
+      onPressed: s.engineAvailable ? () => showParametersDialog(context) : null,
+      child: const Text('Recognition parameters…'),
+    ),
+  ];
+}
 
 // =============================================================================
 // Toolbar

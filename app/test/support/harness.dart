@@ -76,6 +76,14 @@ class Harness {
     return r;
   }
 
+  /// Finishes animations (pumpAndSettle cannot be used while progress
+  /// indicators spin).
+  Future<void> settle() async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+  }
+
   Future<void> tap(Finder f) async {
     await tester.tap(f);
     await tester.pump();
@@ -83,7 +91,7 @@ class Harness {
 
   Future<void> openMenu(String menu, String item) async {
     await tap(find.text(menu));
-    await tester.pumpAndSettle();
+    await settle();
     await tap(find.text(item).last);
     await tester.pump();
   }
