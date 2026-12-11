@@ -82,6 +82,9 @@ class _WorkspaceState extends State<Workspace> {
 Map<ShortcutActivator, VoidCallback> buildShortcuts(AppCommands cmd, AppState s) => {
       const SingleActivator(LogicalKeyboardKey.keyO, control: true): cmd.openDocument,
       const SingleActivator(LogicalKeyboardKey.keyW, control: true): cmd.closeDocument,
+      const SingleActivator(LogicalKeyboardKey.keyO, control: true, shift: true): cmd.openProject,
+      const SingleActivator(LogicalKeyboardKey.keyS, control: true): cmd.saveProject,
+      const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true): () => cmd.saveProject(saveAs: true),
       const SingleActivator(LogicalKeyboardKey.f5): cmd.runPage,
       const SingleActivator(LogicalKeyboardKey.f5, shift: true): cmd.runAll,
       const SingleActivator(LogicalKeyboardKey.escape): () => s.running ? cmd.stop() : s.clearSelection(),
@@ -290,7 +293,45 @@ class AppMenuBar extends StatelessWidget {
 
 /// Menu entries contributed by later features (project files, pipeline
 /// control, selection, export). Each returns the entries it supports.
-List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) => const [];
+List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) {
+  final s = AppScope.of(context);
+  final doc = s.hasDocument;
+  final idle = !s.running;
+  return [
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.inventory_2_outlined, size: 18),
+      shortcut: const SingleActivator(LogicalKeyboardKey.keyO, control: true, shift: true),
+      onPressed: idle ? () => cmd.openProject() : null,
+      child: const Text('Open project…'),
+    ),
+    const Divider(),
+    MenuItemButton(
+      key: const ValueKey('menu-save'),
+      leadingIcon: const Icon(Icons.save_outlined, size: 18),
+      shortcut: const SingleActivator(LogicalKeyboardKey.keyS, control: true),
+      onPressed: doc && idle ? () => cmd.saveProject() : null,
+      child: const Text('Save project'),
+    ),
+    MenuItemButton(
+      leadingIcon: const SizedBox(width: 18),
+      shortcut: const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true),
+      onPressed: doc && idle ? () => cmd.saveProject(saveAs: true) : null,
+      child: const Text('Save project as…'),
+    ),
+    const Divider(),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.file_download_outlined, size: 18),
+      onPressed: doc && idle ? cmd.exportResults : null,
+      child: const Text('Export recognition results…'),
+    ),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.image_outlined, size: 18),
+      onPressed: doc ? cmd.exportViewImage : null,
+      child: const Text('Export current view with overlays (PNG)…'),
+    ),
+    const Divider(),
+  ];
+}
 List<Widget> editMenu(BuildContext context, AppCommands cmd) {
   final s = AppScope.of(context);
   final has = s.current?.symbols.isNotEmpty ?? false;
@@ -385,6 +426,11 @@ List<Widget> toolsMenu(BuildContext context, AppCommands cmd) {
   final s = AppScope.of(context);
   return [
     MenuItemButton(
+      leadingIcon: const Icon(Icons.file_download_outlined, size: 18),
+      onPressed: s.hasDocument && !s.running ? cmd.exportResults : null,
+      child: const Text('Export recognition results…'),
+    ),
+    MenuItemButton(
       leadingIcon: const Icon(Icons.tune, size: 18),
       onPressed: s.engineAvailable ? () => showParametersDialog(context) : null,
       child: const Text('Recognition parameters…'),
@@ -461,7 +507,18 @@ class MainToolbar extends StatelessWidget {
   }
 }
 
-List<Widget> toolbarFileExtras(BuildContext context, AppCommands cmd) => const [];
+List<Widget> toolbarFileExtras(BuildContext context, AppCommands cmd) {
+  final s = AppScope.of(context);
+  return [
+    IconButton(
+      key: const ValueKey('tb-save'),
+      icon: const Icon(Icons.save_outlined, size: 20),
+      tooltip: 'Save project (Ctrl+S)',
+      visualDensity: VisualDensity.compact,
+      onPressed: s.hasDocument && !s.running ? () => cmd.saveProject() : null,
+    ),
+  ];
+}
 List<Widget> toolbarViewExtras(BuildContext context) {
   final s = AppScope.of(context);
   return [

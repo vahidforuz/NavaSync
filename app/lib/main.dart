@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'src/project/project_file.dart';
 import 'src/state/app_state.dart';
+import 'src/state/log.dart';
 import 'src/ui/app_scope.dart';
 import 'src/ui/theme.dart';
 import 'src/ui/workspace.dart';
@@ -9,9 +11,23 @@ void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
   final state = AppState();
   runApp(NavaSyncApp(state: state));
-  // A score or project given on the command line is opened at start-up.
+  // A score or a project (*.nvsproj) given on the command line is opened at
+  // start-up.
   if (args.isNotEmpty) {
-    WidgetsBinding.instance.addPostFrameCallback((_) => state.openDocument(args.first));
+    final path = args.first;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (path.endsWith('.$kProjectExtension')) {
+        try {
+          await state.openProject(path);
+        } on ProjectException catch (e) {
+          state.lastError = e.message;
+          state.addLog(LogLevel.error, 'app', e.message);
+          state.notifyListeners();
+        }
+      } else {
+        await state.openDocument(path);
+      }
+    });
   }
 }
 

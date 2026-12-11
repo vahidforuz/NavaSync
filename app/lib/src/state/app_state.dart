@@ -205,7 +205,7 @@ class AppState extends ChangeNotifier {
 
   /// Opens a document through the engine. Results of a previous document are
   /// discarded (callers confirm unsaved changes first).
-  Future<bool> openDocument(String path, {bool keepProject = false}) async {
+  Future<bool> openDocument(String path, {bool keepProject = false, bool autoImport = true}) async {
     final e = _engine;
     if (e == null) return false;
     if (running) {
@@ -234,7 +234,7 @@ class AppState extends ChangeNotifier {
       _drainEngineLog();
       opening = false;
       notifyListeners();
-      unawaited(ensurePageImported(0));
+      if (autoImport) unawaited(ensurePageImported(0));
       return true;
     } on EngineException catch (ex) {
       lastError = 'Cannot open ${p.basename(path)}: ${ex.message} (${ex.codeName})';
@@ -992,7 +992,9 @@ class AppState extends ChangeNotifier {
     if (docPath == null) {
       throw ProjectException('The score document of this project was not found:\n${project.document.path}');
     }
-    if (!await openDocument(docPath, keepProject: true)) {
+    // No automatic import yet: parameters (including import options) are
+    // applied first, and the engine refuses parameter changes during a run.
+    if (!await openDocument(docPath, keepProject: true, autoImport: false)) {
       throw ProjectException(lastError ?? 'Cannot open the score document.');
     }
     final e = _engine!;

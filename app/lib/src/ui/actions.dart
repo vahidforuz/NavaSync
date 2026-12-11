@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/pipeline.dart';
+import '../project/project_file.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
+import 'export_dialog.dart';
 
 class AppCommands {
   AppCommands(this.context);
@@ -47,9 +49,79 @@ class AppCommands {
     return r == 'discard';
   }
 
-  /// Overridden when project persistence is available.
-  bool get canSave => false;
-  Future<bool> saveProject({bool saveAs = false}) async => false;
+  bool get canSave => s.hasDocument && !s.running;
+
+  /// Saves the project (asks for a location the first time or with
+  /// [saveAs]). Returns true when saved.
+  Future<bool> saveProject({bool saveAs = false}) async {
+    if (!s.hasDocument) return false;
+    if (s.running) {
+      _snack('Wait for the running recognition to finish before saving.', error: true);
+      return false;
+    }
+    var path = saveAs ? null : s.projectPath;
+    path ??= await dialogs.saveProject('${p.basenameWithoutExtension(s.documentPath!)}.$kProjectExtension');
+    if (path == null) return false;
+    try {
+      await s.saveProject(path);
+      _snack('Project saved: ${p.basename(s.projectPath!)}');
+      return true;
+    } on ProjectException catch (e) {
+      _snack(e.message, error: true);
+      return false;
+    }
+  }
+
+  Future<void> openProject([String? path]) async {
+    if (s.running) return _snack('Stop the running recognition first.', error: true);
+    if (!await confirmDiscard('Open another project')) return;
+    path ??= await dialogs.openProject();
+    if (path == null) return;
+    try {
+      final warnings = await s.openProject(path, locateDocument: _locateDocument);
+      if (warnings.isNotEmpty && context.mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('Project opened with warnings'),
+            content: SizedBox(
+              width: 520,
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                for (final w in warnings) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('• $w')),
+              ]),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+          ),
+        );
+      }
+    } on ProjectException catch (e) {
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Cannot open the project'),
+          content: SelectableText(e.message),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+        ),
+      );
+    }
+  }
+
+  Future<String?> _locateDocument(ProjectDocumentRef ref) async {
+    if (!context.mounted) return null;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Score document not found'),
+        content: Text('The project refers to\n${ref.path}\nwhich no longer exists. Locate the document?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Locate…')),
+        ],
+      ),
+    );
+    return ok == true ? dialogs.openScore() : null;
+  }
 
   Future<void> openDocument([String? path]) async {
     if (s.running) return _snack('Stop the running recognition first.', error: true);
@@ -77,6 +149,21 @@ class AppCommands {
   }
 
   void stop() => s.cancelRun();
+
+  Future<void> exportResults() async {
+    if (!s.hasDocument) return;
+    await showExportDialog(context);
+  }
+
+  Future<void> exportViewImage() async {
+    if (!s.hasDocument) return;
+    final view = s.primaryView;
+    final name = '${p.basenameWithoutExtension(s.documentPath!)}-p${s.currentPage + 1}-${view.name}.png';
+    final path = await dialogs.savePng(name);
+    if (path == null) return;
+    final err = await exportViewPng(s, view, path.endsWith('.png') ? path : '$path.png');
+    _snack(err ?? 'View exported to ${p.basename(path)}', error: err != null);
+  }
 
   void previousPage() => s.goToPage(s.currentPage - 1);
   void nextPage() => s.goToPage(s.currentPage + 1);

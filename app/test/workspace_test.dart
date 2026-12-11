@@ -49,7 +49,10 @@ void main() {
     expect(h.state.zoom, closeTo(fit * 2, 1e-6));
     await h.tap(find.byKey(const ValueKey('tb-fit-width')));
     // Properties come from the engine.
+    await h.tap(find.text('Properties'));
+    await h.settle();
     expect(find.text('Document'), findsOneWidget);
+    expect(find.text('sample_scan.png'), findsOneWidget);
   });
 
   testWidgets('invalid documents show an error state', (tester) async {
