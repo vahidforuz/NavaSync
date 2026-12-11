@@ -1,0 +1,1214 @@
+// Application state: the open document, the engine session, per-page
+// recognition results, view settings, selection, runs, logs and the project.
+// Every recognition result shown by the GUI comes from the native engine,
+// either live or as saved by the engine into a project file.
+
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+
+import '../models/parameters.dart';
+import '../models/pipeline.dart';
+import '../models/recognition.dart';
+import '../native/engine.dart';
+import '../project/project_file.dart';
+import 'log.dart';
+
+const String kAppVersion = '0.1.0';
+
+/// GUI overlay layers drawn on top of the page images.
+enum OverlayLayer {
+  staffLines('Staff lines'),
+  noteheads('Noteheads'),
+  stems('Stems'),
+  beams('Beams'),
+  flags('Flags'),
+  clefs('Clefs'),
+  rests('Rests'),
+  relationships('Relationships'),
+  labels('Symbol identifiers'),
+  confidence('Confidence scores');
+
+  const OverlayLayer(this.label);
+  final String label;
+
+  static OverlayLayer? forKind(SymbolKind k) => switch (k) {
+        SymbolKind.notehead => OverlayLayer.noteheads,
+        SymbolKind.stem => OverlayLayer.stems,
+        SymbolKind.beam => OverlayLayer.beams,
+        SymbolKind.flag => OverlayLayer.flags,
+        SymbolKind.clef => OverlayLayer.clefs,
+        SymbolKind.rest => OverlayLayer.rests,
+        SymbolKind.other => null,
+      };
+}
+
+enum ViewerTool { pan, select }
+
+/// State of an image requested from the engine.
+class ImageSlot {
+  ImageSlot.loading()
+      : image = null,
+        error = null,
+        loading = true;
+  ImageSlot.ready(this.image)
+      : error = null,
+        loading = false;
+  ImageSlot.failed(this.error)
+      : image = null,
+        loading = false;
+  final ui.Image? image;
+  final String? error;
+  final bool loading;
+}
+
+class RunPlan {
+  RunPlan(this.pages, this.stage, this.mode, this.description);
+  final List<int> pages;
+  final Stage stage;
+  final RunMode mode;
+  final String description;
+}
+
+typedef EngineFactory = NativeEngine Function();
+
+Future<ui.Image> decodeRgba(RgbaImage img) {
+  final c = Completer<ui.Image>();
+  ui.decodeImageFromPixels(img.pixels, img.width, img.height, ui.PixelFormat.rgba8888, c.complete);
+  return c.future;
+}
+
+class AppState extends ChangeNotifier {
+  AppState({EngineFactory? engineFactory}) : _engineFactory = engineFactory ?? NativeEngine.create {
+    _initEngine();
+  }
+
+  final EngineFactory _engineFactory;
+  NativeEngine? _engine;
+  String? engineLoadError;
+  bool _disposed = false;
+
+  NativeEngine? get engine => _engine;
+  bool get engineAvailable => _engine != null;
+
+  // --- document -------------------------------------------------------------
+  String? documentPath;
+  Map<String, dynamic>? documentInfo;
+  int pageCount = 0;
+  int currentPage = 0;
+  bool opening = false;
+  String? lastError; // shown in the workspace when opening fails
+
+  bool get hasDocument => documentPath != null && pageCount > 0;
+
+  // --- results --------------------------------------------------------------
+  final Map<int, PageRecognition> _pages = {};
+  final Map<int, int> _pageRevision = {};
+  final Map<int, ui.Image> thumbnails = {};
+  final Set<int> _thumbnailRequested = {};
+  final LinkedHashMap<String, ImageSlot> _images = LinkedHashMap();
+  static const int _imageCacheSize = 12;
+
+  PageRecognition? page(int index) => _pages[index];
+  PageRecognition? get current => _pages[currentPage];
+
+  // --- view -----------------------------------------------------------------
+  ScoreView primaryView = ScoreView.original;
+  ScoreView secondaryView = ScoreView.deskewed;
+  bool sideBySide = false;
+  final Map<OverlayLayer, bool> overlays = {for (final l in OverlayLayer.values) l: l != OverlayLayer.confidence};
+  double overlayOpacity = 0.85;
+  ViewerTool tool = ViewerTool.pan;
+  final TransformationController transform = TransformationController();
+  Size viewportSize = Size.zero;
+  ThemeMode themeMode = ThemeMode.system;
+  bool leftVisible = true, rightVisible = true, bottomVisible = true;
+  double leftWidth = 260, rightWidth = 320, bottomHeight = 190;
+  Stage selectedStage = Stage.rests;
+
+  // --- selection & filters -----------------------------------------------------
+  final Set<String> selection = {};
+  String? hovered;
+  final Set<SymbolKind> visibleKinds = {...SymbolKind.values};
+  double minConfidence = 0.0;
+  double lowConfidenceThreshold = 0.6;
+
+  // --- runs -------------------------------------------------------------------
+  RunPlan? activeRun;
+  bool cancelRequested = false;
+  int runStagesPlanned = 0;
+  int runStagesDone = 0;
+  int? runPage;
+  Stage? runStage;
+  DateTime? runStarted;
+  Timer? _poll;
+  String? lastRunSummary;
+
+  bool get running => activeRun != null;
+
+  // --- parameters -------------------------------------------------------------
+  List<ParameterInfo> parameters = [];
+
+  // --- project ----------------------------------------------------------------
+  String? projectPath;
+  bool dirty = false;
+
+  // --- log ----------------------------------------------------------------------
+  final List<LogEntry> log = [];
+  static const int _maxLog = 5000;
+
+  void _initEngine() {
+    try {
+      _engine = _engineFactory();
+      addLog(LogLevel.info, 'app',
+          'NavaSync engine ${_engine!.engineVersion} loaded from ${_engine!.libraryPath} '
+          '(PDF ${_engine!.pdfSupported ? 'supported' : 'not supported'})');
+      _loadParameters();
+    } catch (e) {
+      engineLoadError = '$e';
+      addLog(LogLevel.error, 'app', 'Engine not available: $e');
+    }
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  void addLog(LogLevel level, String source, String message) {
+    log.add(LogEntry(level, source, message));
+    if (log.length > _maxLog) log.removeRange(0, log.length - _maxLog);
+  }
+
+  void _drainEngineLog() {
+    final e = _engine;
+    if (e == null || e.disposed) return;
+    for (final entry in e.drainLogs()) {
+      log.add(LogEntry(parseLogLevel(entry.level), entry.component, entry.message, entry.time));
+    }
+    if (log.length > _maxLog) log.removeRange(0, log.length - _maxLog);
+  }
+
+  void clearLog() {
+    log.clear();
+    notifyListeners();
+  }
+
+  // ===========================================================================
+  // Document
+  // ===========================================================================
+
+  /// Opens a document through the engine. Results of a previous document are
+  /// discarded (callers confirm unsaved changes first).
+  Future<bool> openDocument(String path, {bool keepProject = false}) async {
+    final e = _engine;
+    if (e == null) return false;
+    if (running) {
+      lastError = 'Stop the running recognition first.';
+      notifyListeners();
+      return false;
+    }
+    opening = true;
+    lastError = null;
+    notifyListeners();
+    try {
+      await e.open(path);
+      _resetDocumentState();
+      documentPath = path;
+      documentInfo = e.json(0, JsonKind.document);
+      pageCount = e.pageCount;
+      currentPage = 0;
+      for (var i = 0; i < pageCount; i++) {
+        _pages[i] = _readPage(i);
+      }
+      if (!keepProject) {
+        projectPath = null;
+        dirty = false;
+      }
+      addLog(LogLevel.info, 'app', 'Opened ${p.basename(path)} ($pageCount page${pageCount == 1 ? '' : 's'})');
+      _drainEngineLog();
+      opening = false;
+      notifyListeners();
+      unawaited(ensurePageImported(0));
+      return true;
+    } on EngineException catch (ex) {
+      lastError = 'Cannot open ${p.basename(path)}: ${ex.message} (${ex.codeName})';
+      addLog(LogLevel.error, 'app', lastError!);
+      _drainEngineLog();
+      opening = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void _resetDocumentState() {
+    _pages.clear();
+    _pageRevision.clear();
+    thumbnails.clear();
+    _thumbnailRequested.clear();
+    _images.clear();
+    selection.clear();
+    hovered = null;
+    documentInfo = null;
+    documentPath = null;
+    pageCount = 0;
+    currentPage = 0;
+    lastRunSummary = null;
+  }
+
+  Future<void> closeDocument() async {
+    final e = _engine;
+    if (running) cancelRun();
+    while (running) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    if (e != null && hasDocument) await e.close();
+    final name = documentPath == null ? null : p.basename(documentPath!);
+    _resetDocumentState();
+    projectPath = null;
+    dirty = false;
+    lastError = null;
+    if (name != null) addLog(LogLevel.info, 'app', 'Closed $name');
+    notifyListeners();
+  }
+
+  void goToPage(int index) {
+    if (!hasDocument) return;
+    final i = index.clamp(0, pageCount - 1);
+    if (i == currentPage) return;
+    currentPage = i;
+    selection.clear();
+    hovered = null;
+    notifyListeners();
+    unawaited(ensurePageImported(i));
+  }
+
+  /// Imports the page (the engine's import stage) so that it can be shown.
+  Future<void> ensurePageImported(int index) async {
+    final e = _engine;
+    if (e == null || !hasDocument || running) return;
+    if (e.stageState(index, Stage.import) == StageState.completed) return;
+    await runStages(RunPlan([index], Stage.import, RunMode.upTo, 'Import page ${index + 1}'), markDirty: false);
+  }
+
+  void requestThumbnail(int index) {
+    final e = _engine;
+    if (e == null || _thumbnailRequested.contains(index)) return;
+    _thumbnailRequested.add(index);
+    final path = documentPath;
+    e.thumbnail(index, maxDimension: 200).then(decodeRgba).then((img) {
+      if (documentPath != path) return;
+      thumbnails[index] = img;
+      notifyListeners();
+    }).catchError((Object err) {
+      addLog(LogLevel.warning, 'app', 'Thumbnail of page ${index + 1}: $err');
+    });
+  }
+
+  // ===========================================================================
+  // Engine results
+  // ===========================================================================
+
+  PageRecognition _readPage(int index) {
+    final e = _engine!;
+    final status = e.json(index, JsonKind.status);
+    return pageFromEngineJson(
+      index: index,
+      status: status,
+      page: e.tryJson(index, JsonKind.page),
+      symbols: e.tryJson(index, JsonKind.symbols),
+      relationships: e.tryJson(index, JsonKind.relationships),
+      report: e.tryJson(index, JsonKind.report),
+    );
+  }
+
+  /// Re-reads a page from the engine. Restored project data is kept until a
+  /// stage after import has produced live results for the page.
+  void refreshPage(int index) {
+    final e = _engine;
+    if (e == null || !hasDocument) return;
+    final live = _readPage(index);
+    final old = _pages[index];
+    final liveProcessed = live.stages.values.any((s) => s.stage != Stage.import && s.state != StageState.notStarted);
+    if (old != null && old.restored && !liveProcessed) {
+      final stages = Map<Stage, StageStatus>.of(old.stages);
+      stages[Stage.import] = live.stages[Stage.import]!;
+      _pages[index] = PageRecognition(
+        pageIndex: index,
+        stages: stages,
+        originalSize: live.originalSize ?? old.originalSize,
+        processedSize: old.processedSize,
+        geometry: old.geometry,
+        symbols: old.symbols,
+        relationships: old.relationships,
+        report: old.report,
+        symbolsJson: old.symbolsJson,
+        relationshipsJson: old.relationshipsJson,
+        restored: true,
+      );
+    } else {
+      if (old != null && old.restored) {
+        addLog(LogLevel.info, 'app', 'Page ${index + 1}: restored results replaced by new engine results');
+      }
+      _pages[index] = live;
+    }
+    _pageRevision[index] = (_pageRevision[index] ?? 0) + 1;
+    _images.removeWhere((k, _) => k.startsWith('$index:'));
+    selection.removeWhere((id) => _pages[index]?.symbol(id) == null);
+    if (hovered != null && _pages[index]?.symbol(hovered!) == null) hovered = null;
+  }
+
+  void refreshAllPages() {
+    for (var i = 0; i < pageCount; i++) {
+      refreshPage(i);
+    }
+  }
+
+  /// Image of a page view, loaded on demand from the engine.
+  ImageSlot? imageSlot(int pageIndex, ScoreView view) {
+    final e = _engine;
+    if (e == null || !hasDocument) return null;
+    final state = e.stageState(pageIndex, view.requires);
+    if (state != StageState.completed) return null;
+    if (view == ScoreView.allSymbols && (page(pageIndex)?.symbols.isEmpty ?? true) &&
+        e.stageState(pageIndex, Stage.noteheads) != StageState.completed) {
+      return null;
+    }
+    final key = '$pageIndex:${view.code}:${_pageRevision[pageIndex] ?? 0}';
+    final existing = _images.remove(key);
+    if (existing != null) {
+      _images[key] = existing; // most recently used
+      return existing;
+    }
+    final slot = ImageSlot.loading();
+    _images[key] = slot;
+    while (_images.length > _imageCacheSize) {
+      _images.remove(_images.keys.first);
+    }
+    e.image(pageIndex, view).then(decodeRgba).then((img) {
+      if (_images.containsKey(key)) _images[key] = ImageSlot.ready(img);
+      notifyListeners();
+    }).catchError((Object err) {
+      if (_images.containsKey(key)) _images[key] = ImageSlot.failed('$err');
+      notifyListeners();
+    });
+    return slot;
+  }
+
+  // ===========================================================================
+  // Recognition runs
+  // ===========================================================================
+
+  int _plannedStages(int pageIndex, Stage stage, RunMode mode) {
+    final e = _engine!;
+    if (mode == RunMode.single) return 1;
+    var n = 0;
+    for (final s in Stage.values) {
+      if (s.id > stage.id) break;
+      if (mode == RunMode.rerun && s.id >= stage.id) {
+        n++;
+      } else if (e.stageState(pageIndex, s) != StageState.completed) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  int _completedOf(int pageIndex, Stage stage) {
+    var n = 0;
+    for (final s in Stage.values) {
+      if (s.id > stage.id) break;
+      if (_engine!.stageState(pageIndex, s) == StageState.completed) n++;
+    }
+    return n;
+  }
+
+  /// Runs [plan] page by page on a worker isolate. Returns false when the run
+  /// failed or was cancelled.
+  Future<bool> runStages(RunPlan plan, {bool markDirty = true}) async {
+    final e = _engine;
+    if (e == null || !hasDocument || running) return false;
+    activeRun = plan;
+    cancelRequested = false;
+    runStarted = DateTime.now();
+    runStagesPlanned = 0;
+    for (final pg in plan.pages) {
+      runStagesPlanned += _plannedStages(pg, plan.stage, plan.mode);
+    }
+    runStagesDone = 0;
+    lastRunSummary = null;
+    addLog(LogLevel.info, 'app', '${plan.description}: started');
+    var completedBefore = 0;
+    void poll() {
+      if (e.disposed) return;
+      final pr = e.progress();
+      if (pr.running) {
+        runPage = pr.page;
+        runStage = pr.stage;
+      }
+      final pg = runPage;
+      if (pg != null && pg >= 0) {
+        final done = _completedOf(pg, plan.stage) - completedBefore;
+        runStagesDone = (_doneOnFinishedPages + (done < 0 ? 0 : done)).clamp(0, runStagesPlanned);
+      }
+      _drainEngineLog();
+      notifyListeners();
+    }
+
+    _doneOnFinishedPages = 0;
+    _poll = Timer.periodic(const Duration(milliseconds: 120), (_) => poll());
+    notifyListeners();
+    var ok = true;
+    var failures = 0;
+    try {
+      for (final pg in plan.pages) {
+        if (cancelRequested) {
+          ok = false;
+          break;
+        }
+        runPage = pg;
+        final planned = _plannedStages(pg, plan.stage, plan.mode);
+        // Progress counts stages that become completed during this page's
+        // run (a re-run first discards the targeted stage and later ones).
+        completedBefore = _keptBefore(pg, plan);
+        try {
+          await e.run(pg, plan.stage, plan.mode);
+        } on EngineException catch (ex) {
+          if (ex.cancelled) {
+            addLog(LogLevel.warning, 'app', 'Page ${pg + 1}: recognition cancelled');
+            ok = false;
+            refreshPage(pg);
+            break;
+          }
+          failures++;
+          ok = false;
+          addLog(LogLevel.error, 'app', 'Page ${pg + 1}: ${ex.message}');
+        } finally {
+          _doneOnFinishedPages += planned;
+          if (!e.disposed) refreshPage(pg);
+        }
+        if (markDirty || plan.stage != Stage.import) dirty = true;
+      }
+    } finally {
+      _poll?.cancel();
+      _poll = null;
+      final elapsed = DateTime.now().difference(runStarted!);
+      if (!e.disposed) _drainEngineLog();
+      final outcome = cancelRequested
+          ? 'cancelled'
+          : failures > 0
+              ? 'finished with $failures failed page${failures == 1 ? '' : 's'}'
+              : 'completed';
+      lastRunSummary = '${plan.description}: $outcome in ${(elapsed.inMilliseconds / 1000).toStringAsFixed(2)} s';
+      addLog(failures > 0 ? LogLevel.error : LogLevel.info, 'app', lastRunSummary!);
+      activeRun = null;
+      runPage = null;
+      runStage = null;
+      cancelRequested = false;
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  int _doneOnFinishedPages = 0;
+
+  /// Completed stages (up to the target) that the run keeps, so that stages
+  /// completed by the run = completed now - kept.
+  int _keptBefore(int pg, RunPlan plan) {
+    final e = _engine!;
+    final targetDone = e.stageState(pg, plan.stage) == StageState.completed ? 1 : 0;
+    return switch (plan.mode) {
+      RunMode.upTo => _completedOf(pg, plan.stage),
+      RunMode.single => _completedOf(pg, plan.stage) - targetDone,
+      RunMode.rerun => plan.stage.id == 1 ? 0 : _completedOf(pg, Stage.byId(plan.stage.id - 1)),
+    };
+  }
+
+  void cancelRun() {
+    if (!running) return;
+    cancelRequested = true;
+    _engine?.cancel();
+    addLog(LogLevel.warning, 'app',
+        'Cancellation requested: the run stops after the current stage (a stage cannot be interrupted).');
+    notifyListeners();
+  }
+
+  Future<bool> runCurrentPage(Stage stage, RunMode mode) {
+    final what = switch (mode) {
+      RunMode.upTo => 'Run up to ${stage.label}',
+      RunMode.single => 'Run ${stage.label} only',
+      RunMode.rerun => 'Re-run ${stage.label}',
+    };
+    return runStages(RunPlan([currentPage], stage, mode, '$what (page ${currentPage + 1})'));
+  }
+
+  Future<bool> runAllPages([Stage stage = Stage.rests]) => runStages(RunPlan(
+      [for (var i = 0; i < pageCount; i++) i], stage, RunMode.upTo, 'Run up to ${stage.label} (all $pageCount pages)'));
+
+  /// Discards results from [from] onwards (page -1 = all pages).
+  void resetResults({int page = -1, Stage from = Stage.preprocessing}) {
+    final e = _engine;
+    if (e == null || !hasDocument || running) return;
+    try {
+      e.invalidate(page, from, reset: true);
+    } on EngineException catch (ex) {
+      addLog(LogLevel.error, 'app', 'Reset failed: ${ex.message}');
+      return;
+    }
+    final pages = page == -1 ? [for (var i = 0; i < pageCount; i++) i] : [page];
+    for (final pg in pages) {
+      final old = _pages[pg];
+      if (old != null && old.restored) _pages.remove(pg); // drop restored results too
+      refreshPage(pg);
+    }
+    dirty = true;
+    addLog(LogLevel.info, 'app',
+        'Results from ${from.label} discarded (${page == -1 ? 'all pages' : 'page ${page + 1}'})');
+    notifyListeners();
+  }
+
+  // ===========================================================================
+  // Parameters
+  // ===========================================================================
+
+  void _loadParameters() {
+    final e = _engine;
+    if (e == null) return;
+    parameters = parseParameters(e.json(0, JsonKind.parameters));
+  }
+
+  /// Sets a parameter; returns an error message or null.
+  String? setParameter(String name, String value) {
+    final e = _engine;
+    if (e == null) return 'engine not available';
+    if (running) return 'parameters cannot change during a run';
+    final before = parameters.firstWhere((x) => x.name == name, orElse: () => throw ArgumentError(name));
+    try {
+      e.setParameter(name, value);
+    } on EngineException catch (ex) {
+      return ex.message;
+    }
+    _loadParameters();
+    final after = parameters.firstWhere((x) => x.name == name);
+    if (after.value != before.value) {
+      addLog(LogLevel.info, 'app', 'Parameter $name = ${after.value} (results from ${after.stage.label} outdated)');
+      _markRestoredStale(after.stage);
+      if (hasDocument) refreshAllPages();
+      dirty = true;
+    }
+    notifyListeners();
+    return null;
+  }
+
+  void resetParameters() {
+    final e = _engine;
+    if (e == null || running) return;
+    final changed = parameters.where((x) => !x.isDefault).toList();
+    if (changed.isEmpty) return;
+    e.resetParameters();
+    _loadParameters();
+    var first = Stage.rests;
+    for (final c in changed) {
+      if (c.stage.id < first.id) first = c.stage;
+    }
+    _markRestoredStale(first);
+    if (hasDocument) refreshAllPages();
+    dirty = true;
+    addLog(LogLevel.info, 'app', 'Parameters reset to defaults');
+    notifyListeners();
+  }
+
+  void _markRestoredStale(Stage from) {
+    for (final entry in _pages.entries.toList()) {
+      final pr = entry.value;
+      if (!pr.restored) continue;
+      final stages = {
+        for (final s in pr.stages.entries)
+          s.key: s.key.id >= from.id && s.value.state == StageState.restored ? s.value.withState(StageState.stale) : s.value,
+      };
+      _pages[entry.key] = PageRecognition(
+        pageIndex: pr.pageIndex,
+        stages: stages,
+        originalSize: pr.originalSize,
+        processedSize: pr.processedSize,
+        geometry: pr.geometry,
+        symbols: pr.symbols,
+        relationships: pr.relationships,
+        report: pr.report,
+        symbolsJson: pr.symbolsJson,
+        relationshipsJson: pr.relationshipsJson,
+        restored: true,
+      );
+    }
+  }
+
+  Map<String, String> get nonDefaultParameters => {for (final x in parameters) if (!x.isDefault) x.name: x.value};
+
+  // ===========================================================================
+  // View
+  // ===========================================================================
+
+  void setPrimaryView(ScoreView v) {
+    primaryView = v;
+    notifyListeners();
+  }
+
+  void setSecondaryView(ScoreView v) {
+    secondaryView = v;
+    notifyListeners();
+  }
+
+  void setSideBySide(bool v) {
+    sideBySide = v;
+    notifyListeners();
+  }
+
+  void setOverlay(OverlayLayer l, bool v) {
+    overlays[l] = v;
+    notifyListeners();
+  }
+
+  void setOverlayOpacity(double v) {
+    overlayOpacity = v.clamp(0.05, 1.0);
+    notifyListeners();
+  }
+
+  void setTool(ViewerTool t) {
+    tool = t;
+    notifyListeners();
+  }
+
+  void setThemeMode(ThemeMode m) {
+    themeMode = m;
+    notifyListeners();
+  }
+
+  void togglePanel({bool left = false, bool right = false, bool bottom = false}) {
+    if (left) leftVisible = !leftVisible;
+    if (right) rightVisible = !rightVisible;
+    if (bottom) bottomVisible = !bottomVisible;
+    notifyListeners();
+  }
+
+  void resizePanel({double? left, double? right, double? bottom}) {
+    if (left != null) leftWidth = left.clamp(180, 520);
+    if (right != null) rightWidth = right.clamp(220, 600);
+    if (bottom != null) bottomHeight = bottom.clamp(90, 600);
+    notifyListeners();
+  }
+
+  void selectStage(Stage s) {
+    selectedStage = s;
+    notifyListeners();
+  }
+
+  /// Size of the coordinate space of [view] on the current page, if known.
+  Size? spaceSize(int pageIndex, CoordinateSpace space) {
+    final pr = page(pageIndex);
+    if (pr == null) return null;
+    return space == CoordinateSpace.original
+        ? (pr.originalSize ?? pr.geometry?.originalSize)
+        : (pr.processedSize ?? pr.geometry?.processedSize);
+  }
+
+  Size get _contentSize =>
+      spaceSize(currentPage, primaryView.space) ?? spaceSize(currentPage, CoordinateSpace.original) ?? Size.zero;
+
+  double get zoom => transform.value.getMaxScaleOnAxis();
+
+  void _setTransform(double scale, Offset translation) {
+    transform.value = Matrix4.identity()
+      ..translateByDouble(translation.dx, translation.dy, 0, 1)
+      ..scaleByDouble(scale, scale, 1, 1);
+    notifyListeners();
+  }
+
+  void fitPage() {
+    final c = _contentSize;
+    if (c.isEmpty || viewportSize.isEmpty) return;
+    final s = (viewportSize.width / c.width).clamp(0.0, viewportSize.height / c.height).toDouble();
+    _setTransform(s, Offset((viewportSize.width - c.width * s) / 2, (viewportSize.height - c.height * s) / 2));
+  }
+
+  void fitWidth() {
+    final c = _contentSize;
+    if (c.isEmpty || viewportSize.isEmpty) return;
+    final s = viewportSize.width / c.width;
+    _setTransform(s, Offset(0, 0));
+  }
+
+  void zoomBy(double factor) {
+    final m = transform.value;
+    final s = m.getMaxScaleOnAxis();
+    final ns = (s * factor).clamp(0.02, 16.0);
+    final f = ns / s;
+    final center = Offset(viewportSize.width / 2, viewportSize.height / 2);
+    final t = Offset(m.getTranslation().x, m.getTranslation().y);
+    _setTransform(ns, center - (center - t) * f);
+  }
+
+  /// Centres the viewport on a rectangle of the primary view's space.
+  void centerOn(Rect r) {
+    if (viewportSize.isEmpty) return;
+    var s = zoom;
+    if (r.width * s > viewportSize.width * 0.8 || r.height * s > viewportSize.height * 0.8 || s < 0.3) {
+      s = 1.0;
+    }
+    _setTransform(s, Offset(viewportSize.width / 2, viewportSize.height / 2) - r.center * s);
+  }
+
+  // ===========================================================================
+  // Selection
+  // ===========================================================================
+
+  bool symbolVisible(RecognizedSymbol s) {
+    if (!visibleKinds.contains(s.kind)) return false;
+    if (s.confidence < minConfidence) return false;
+    final layer = OverlayLayer.forKind(s.kind);
+    return layer == null || (overlays[layer] ?? true);
+  }
+
+  List<RecognizedSymbol> get visibleSymbols => [for (final s in current?.symbols ?? const <RecognizedSymbol>[]) if (symbolVisible(s)) s];
+
+  void setHovered(String? id) {
+    if (hovered == id) return;
+    hovered = id;
+    notifyListeners();
+  }
+
+  void select(String id, {bool additive = false, bool toggle = false}) {
+    if (!additive && !toggle) selection.clear();
+    if (toggle && selection.contains(id)) {
+      selection.remove(id);
+    } else {
+      selection.add(id);
+    }
+    notifyListeners();
+  }
+
+  void selectMany(Iterable<String> ids, {bool additive = false}) {
+    if (!additive) selection.clear();
+    selection.addAll(ids);
+    notifyListeners();
+  }
+
+  void selectAll() => selectMany(visibleSymbols.map((s) => s.id));
+
+  void clearSelection() {
+    if (selection.isEmpty) return;
+    selection.clear();
+    notifyListeners();
+  }
+
+  /// Symbols whose box in [space] intersects [r].
+  List<String> symbolsIn(Rect r, CoordinateSpace space) =>
+      [for (final s in visibleSymbols) if (s.boundsIn(space).overlaps(r)) s.id];
+
+  /// Topmost visible symbol at [point] (smallest box wins).
+  String? symbolAt(Offset point, CoordinateSpace space, {double tolerance = 2}) {
+    RecognizedSymbol? best;
+    for (final s in visibleSymbols) {
+      final b = s.boundsIn(space).inflate(tolerance);
+      if (!b.contains(point)) continue;
+      if (best == null || b.width * b.height < best.boundsIn(space).width * best.boundsIn(space).height) best = s;
+    }
+    return best?.id;
+  }
+
+  void toggleKind(SymbolKind k, bool visible) {
+    if (visible) {
+      visibleKinds.add(k);
+    } else {
+      visibleKinds.remove(k);
+      selection.removeWhere((id) => current?.symbol(id)?.kind == k);
+    }
+    notifyListeners();
+  }
+
+  void setMinConfidence(double v) {
+    minConfidence = v.clamp(0, 1);
+    selection.removeWhere((id) => (current?.symbol(id)?.confidence ?? 1) < minConfidence);
+    notifyListeners();
+  }
+
+  void setLowConfidenceThreshold(double v) {
+    lowConfidenceThreshold = v.clamp(0, 1);
+    notifyListeners();
+  }
+
+  List<RecognizedSymbol> get lowConfidenceSymbols {
+    final list = [for (final s in visibleSymbols) if (s.confidence < lowConfidenceThreshold || s.status != 'recognized') s];
+    list.sort((a, b) {
+      final sa = a.staffIndex.compareTo(b.staffIndex);
+      return sa != 0 ? sa : a.center.dx.compareTo(b.center.dx);
+    });
+    return list;
+  }
+
+  /// Selects the next (or previous) low-confidence symbol and centres it.
+  RecognizedSymbol? nextLowConfidence({bool backwards = false}) {
+    final list = lowConfidenceSymbols;
+    if (list.isEmpty) return null;
+    final currentId = selection.length == 1 ? selection.first : null;
+    var i = currentId == null ? -1 : list.indexWhere((s) => s.id == currentId);
+    i = backwards ? (i <= 0 ? list.length - 1 : i - 1) : (i + 1) % list.length;
+    final s = list[i];
+    select(s.id);
+    centerOn(s.boundsIn(primaryView.space));
+    return s;
+  }
+
+  /// Symbols related to the selection (highlighted as associated).
+  Set<String> get associatedWithSelection {
+    final pr = current;
+    if (pr == null) return const {};
+    final out = <String>{};
+    for (final id in selection) {
+      out.addAll(pr.associated(id));
+    }
+    out.removeAll(selection);
+    return out;
+  }
+
+  // ===========================================================================
+  // Project persistence
+  // ===========================================================================
+
+  Map<String, dynamic> workspaceToJson() => {
+        'current_page': currentPage,
+        'primary_view': primaryView.name,
+        'secondary_view': secondaryView.name,
+        'side_by_side': sideBySide,
+        'overlays': {for (final e in overlays.entries) e.key.name: e.value},
+        'overlay_opacity': overlayOpacity,
+        'theme': themeMode.name,
+        'left_visible': leftVisible,
+        'right_visible': rightVisible,
+        'bottom_visible': bottomVisible,
+        'left_width': leftWidth,
+        'right_width': rightWidth,
+        'bottom_height': bottomHeight,
+        'visible_kinds': [for (final k in visibleKinds) k.engineName],
+        'min_confidence': minConfidence,
+        'low_confidence_threshold': lowConfidenceThreshold,
+        'selected_stage': selectedStage.engineName,
+      };
+
+  void applyWorkspace(Map<String, dynamic> w) {
+    T? pick<T>(String k) => w[k] is T ? w[k] as T : null;
+    ScoreView? view(String? n) {
+      for (final v in ScoreView.values) {
+        if (v.name == n) return v;
+      }
+      return null;
+    }
+
+    primaryView = view(pick<String>('primary_view')) ?? primaryView;
+    secondaryView = view(pick<String>('secondary_view')) ?? secondaryView;
+    sideBySide = pick<bool>('side_by_side') ?? sideBySide;
+    final ov = pick<Map<String, dynamic>>('overlays');
+    if (ov != null) {
+      for (final l in OverlayLayer.values) {
+        if (ov[l.name] is bool) overlays[l] = ov[l.name] as bool;
+      }
+    }
+    overlayOpacity = (pick<num>('overlay_opacity') ?? overlayOpacity).toDouble().clamp(0.05, 1.0);
+    for (final m in ThemeMode.values) {
+      if (m.name == pick<String>('theme')) themeMode = m;
+    }
+    leftVisible = pick<bool>('left_visible') ?? leftVisible;
+    rightVisible = pick<bool>('right_visible') ?? rightVisible;
+    bottomVisible = pick<bool>('bottom_visible') ?? bottomVisible;
+    leftWidth = (pick<num>('left_width') ?? leftWidth).toDouble().clamp(180, 520);
+    rightWidth = (pick<num>('right_width') ?? rightWidth).toDouble().clamp(220, 600);
+    bottomHeight = (pick<num>('bottom_height') ?? bottomHeight).toDouble().clamp(90, 600);
+    final kinds = pick<List<dynamic>>('visible_kinds');
+    if (kinds != null) {
+      visibleKinds
+        ..clear()
+        ..addAll(kinds.whereType<String>().map(SymbolKind.parse));
+    }
+    minConfidence = (pick<num>('min_confidence') ?? minConfidence).toDouble().clamp(0, 1);
+    lowConfidenceThreshold = (pick<num>('low_confidence_threshold') ?? lowConfidenceThreshold).toDouble().clamp(0, 1);
+    selectedStage = Stage.byName(pick<String>('selected_stage') ?? '') ?? selectedStage;
+  }
+
+  ProjectFile buildProject(String path) {
+    final e = _engine!;
+    final info = documentInfo ?? const {};
+    final pages = <ProjectPage>[];
+    for (var i = 0; i < pageCount; i++) {
+      final pr = _pages[i];
+      if (pr == null) continue;
+      if (pr.restored) {
+        pages.add(projectPageFromRecognition(pr));
+      } else {
+        pages.add(ProjectPage(
+          index: i,
+          status: e.json(i, JsonKind.status),
+          page: e.tryJson(i, JsonKind.page),
+          symbols: e.tryJson(i, JsonKind.symbols),
+          relationships: e.tryJson(i, JsonKind.relationships),
+          report: e.tryJson(i, JsonKind.report),
+        ));
+      }
+    }
+    return ProjectFile(
+      document: documentRefFor(documentPath!, path,
+          contentHash: info['content_hash'] as String? ?? '',
+          pageCount: pageCount,
+          sourceFormat: info['source_format'] as String? ?? ''),
+      parameters: nonDefaultParameters,
+      pages: pages,
+      workspace: workspaceToJson(),
+      engineVersion: e.engineVersion,
+      appVersion: kAppVersion,
+    );
+  }
+
+  Future<void> saveProject(String path) async {
+    if (!hasDocument) throw ProjectException('No document is open.');
+    if (running) throw ProjectException('Wait for the running recognition to finish.');
+    if (!path.endsWith('.$kProjectExtension')) path = '$path.$kProjectExtension';
+    await buildProject(path).save(path);
+    projectPath = path;
+    dirty = false;
+    addLog(LogLevel.info, 'app', 'Project saved to $path');
+    notifyListeners();
+  }
+
+  /// Opens a project. [locateDocument] is asked for the document when it
+  /// was moved; returning null aborts. Returns warnings to show the user.
+  Future<List<String>> openProject(String path, {Future<String?> Function(ProjectDocumentRef ref)? locateDocument}) async {
+    final project = await ProjectFile.load(path); // throws ProjectException
+    final warnings = <String>[];
+    var docPath = project.document.resolve(path);
+    if (docPath == null && locateDocument != null) docPath = await locateDocument(project.document);
+    if (docPath == null) {
+      throw ProjectException('The score document of this project was not found:\n${project.document.path}');
+    }
+    if (!await openDocument(docPath, keepProject: true)) {
+      throw ProjectException(lastError ?? 'Cannot open the score document.');
+    }
+    final e = _engine!;
+    // Parameters.
+    e.resetParameters();
+    for (final entry in project.parameters.entries) {
+      try {
+        e.setParameter(entry.key, entry.value);
+      } on EngineException catch (ex) {
+        warnings.add('Parameter ${entry.key} = ${entry.value} was not applied: ${ex.message}');
+      }
+    }
+    _loadParameters();
+    // Results: only when the document is the one they were computed from.
+    final hash = documentInfo?['content_hash'] as String? ?? '';
+    final sameDocument = project.document.contentHash.isEmpty || project.document.contentHash == hash;
+    if (!sameDocument) {
+      warnings.add('The score document changed since the project was saved; '
+          'saved recognition results were not restored. Run recognition again.');
+    } else if (project.document.pageCount != pageCount && project.document.pageCount != 0) {
+      warnings.add('Page count differs (${project.document.pageCount} saved, $pageCount now); results not restored.');
+    } else {
+      var restored = 0;
+      for (final pg in project.pages) {
+        if (pg.index < 0 || pg.index >= pageCount) continue;
+        try {
+          final pr = pageFromEngineJson(
+            index: pg.index,
+            status: pg.status,
+            page: pg.page,
+            symbols: pg.symbols,
+            relationships: pg.relationships,
+            report: pg.report,
+            restored: true,
+          );
+          if (pr.stages.values.any((s) => s.state == StageState.restored)) {
+            final imported = e.stageState(pg.index, Stage.import);
+            final stages = Map<Stage, StageStatus>.of(pr.stages);
+            stages[Stage.import] = stages[Stage.import]!.withState(
+                imported == StageState.completed ? StageState.completed : StageState.restored);
+            _pages[pg.index] = PageRecognition(
+              pageIndex: pr.pageIndex,
+              stages: stages,
+              originalSize: pr.originalSize,
+              processedSize: pr.processedSize,
+              geometry: pr.geometry,
+              symbols: pr.symbols,
+              relationships: pr.relationships,
+              report: pr.report,
+              symbolsJson: pr.symbolsJson,
+              relationshipsJson: pr.relationshipsJson,
+              restored: true,
+            );
+            restored++;
+          }
+        } catch (err) {
+          warnings.add('Results of page ${pg.index + 1} could not be read and were skipped ($err).');
+        }
+      }
+      if (restored > 0) {
+        addLog(LogLevel.info, 'app', 'Restored saved results of $restored page${restored == 1 ? '' : 's'}');
+      }
+    }
+    if (project.engineVersion.isNotEmpty && project.engineVersion != e.engineVersion) {
+      warnings.add('The project was saved with engine ${project.engineVersion}; this is ${e.engineVersion}.');
+    }
+    applyWorkspace(project.workspace);
+    final cp = project.workspace['current_page'];
+    currentPage = cp is int ? cp.clamp(0, pageCount - 1) : 0;
+    projectPath = path;
+    dirty = !sameDocument;
+    for (final w in warnings) {
+      addLog(LogLevel.warning, 'app', w);
+    }
+    addLog(LogLevel.info, 'app', 'Project opened: $path');
+    notifyListeners();
+    unawaited(ensurePageImported(currentPage));
+    return warnings;
+  }
+
+  // ===========================================================================
+  // Export
+  // ===========================================================================
+
+  /// Exports engine artifacts of [pages] into `<dir>/page-NNN/`. Restored
+  /// pages that are not in engine memory export their saved JSON documents.
+  Future<List<String>> exportResults(String dir, List<int> pages,
+      {bool intermediates = true, bool overlays = true}) async {
+    final e = _engine!;
+    final messages = <String>[];
+    await Directory(dir).create(recursive: true);
+    for (final pg in pages) {
+      final out = p.join(dir, 'page-${(pg + 1).toString().padLeft(3, '0')}');
+      final pr = _pages[pg];
+      if (e.stageState(pg, Stage.staffRemoval) == StageState.completed) {
+        try {
+          await e.exportArtifacts(pg, out, debug: intermediates, overlays: overlays);
+          await File(p.join(out, 'page_status.json')).writeAsString(e.jsonText(pg, JsonKind.status));
+          messages.add('Page ${pg + 1}: engine artifacts written to $out');
+        } on EngineException catch (ex) {
+          messages.add('Page ${pg + 1}: export failed: ${ex.message}');
+        }
+      } else if (pr != null && pr.restored) {
+        await Directory(p.join(out, 'recognition')).create(recursive: true);
+        final pp = projectPageFromRecognition(pr);
+        final enc = _jsonIndent;
+        if (pp.page != null) await File(p.join(out, 'staff_geometry.json')).writeAsString(enc.convert(pp.page));
+        if (pp.symbols != null) {
+          await File(p.join(out, 'recognition', 'recognized_symbols.json')).writeAsString(enc.convert(pp.symbols));
+        }
+        if (pp.relationships != null) {
+          await File(p.join(out, 'recognition', 'symbol_relationships.json'))
+              .writeAsString(enc.convert(pp.relationships));
+        }
+        if (pp.report != null) {
+          await File(p.join(out, 'recognition', 'recognition_report.json')).writeAsString(enc.convert(pp.report));
+        }
+        messages.add('Page ${pg + 1}: saved (restored) results written to $out; '
+            're-run recognition to export images');
+      } else {
+        messages.add('Page ${pg + 1}: skipped (needs staff removal or restored results)');
+      }
+    }
+    if (documentInfo != null) {
+      await File(p.join(dir, 'document.json')).writeAsString(_jsonIndent.convert(documentInfo));
+    }
+    for (final m in messages) {
+      addLog(m.contains('failed') ? LogLevel.error : LogLevel.info, 'app', m);
+    }
+    notifyListeners();
+    return messages;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _poll?.cancel();
+    transform.dispose();
+    final e = _engine;
+    _engine = null;
+    if (e != null) unawaited(e.dispose());
+    super.dispose();
+  }
+}
+
+const JsonEncoder _jsonIndent = JsonEncoder.withIndent('  ');
+
+/// Builds the GUI model from the engine's JSON documents (live or saved).
+PageRecognition pageFromEngineJson({
+  required int index,
+  required Map<String, dynamic> status,
+  Map<String, dynamic>? page,
+  Map<String, dynamic>? symbols,
+  Map<String, dynamic>? relationships,
+  Map<String, dynamic>? report,
+  bool restored = false,
+}) {
+  final stages = <Stage, StageStatus>{};
+  for (final s in (status['stages'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) {
+    var st = StageStatus.fromJson(s);
+    if (restored && st.state == StageState.completed) st = st.withState(StageState.restored);
+    stages[st.stage] = st;
+  }
+  for (final s in Stage.values) {
+    stages.putIfAbsent(s, () => StageStatus(s, StageState.notStarted, 0, 0, '', const []));
+  }
+  Size? size(Object? m) => m is Map<String, dynamic>
+      ? Size((m['width'] as num).toDouble(), (m['height'] as num).toDouble())
+      : null;
+  final geometry = page == null ? null : PageGeometry.fromJson(page);
+  return PageRecognition(
+    pageIndex: index,
+    stages: stages,
+    originalSize: size(status['original_size']) ?? geometry?.originalSize,
+    processedSize: size(status['processed_size']) ?? geometry?.processedSize,
+    geometry: geometry,
+    symbols: [
+      for (final s in (symbols?['symbols'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+        RecognizedSymbol.fromJson(s),
+    ],
+    relationships: [
+      for (final r in (relationships?['relationships'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+        SymbolRelationship.fromJson(r),
+    ],
+    report: report,
+    symbolsJson: symbols,
+    relationshipsJson: relationships,
+    restored: restored,
+  );
+}
+
+/// The saved form of a page model (inverse of [pageFromEngineJson]).
+ProjectPage projectPageFromRecognition(PageRecognition pr) {
+  final status = <String, dynamic>{
+    'format': 'navasync.page_status/1',
+    'page_index': pr.pageIndex,
+    if (pr.originalSize != null) 'original_size': {'width': pr.originalSize!.width, 'height': pr.originalSize!.height},
+    if (pr.processedSize != null)
+      'processed_size': {'width': pr.processedSize!.width, 'height': pr.processedSize!.height},
+    'stages': [
+      for (final s in Stage.values)
+        (pr.stages[s] ?? StageStatus(s, StageState.notStarted, 0, 0, '', const []))
+            .withState(switch (pr.stages[s]?.state) {
+              StageState.restored => StageState.completed,
+              final x? => x,
+              null => StageState.notStarted,
+            })
+            .toJson(),
+    ],
+  };
+  return ProjectPage(
+    index: pr.pageIndex,
+    status: status,
+    page: pr.geometry?.raw,
+    symbols: pr.symbolsJson,
+    relationships: pr.relationshipsJson,
+    report: pr.report,
+  );
+}

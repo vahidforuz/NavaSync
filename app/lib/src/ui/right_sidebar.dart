@@ -1,0 +1,107 @@
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+
+import '../models/pipeline.dart';
+import 'app_scope.dart';
+
+class RightSidebar extends StatelessWidget {
+  const RightSidebar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const DefaultTabController(
+      length: 1,
+      child: Column(
+        children: [
+          TabBar(tabs: [Tab(height: 34, text: 'Properties')]),
+          Expanded(child: TabBarView(children: [PropertiesPanel()])),
+        ],
+      ),
+    );
+  }
+}
+
+/// Key/value rows used by the side panels.
+class PropertyTable extends StatelessWidget {
+  const PropertyTable(this.rows, {super.key, this.title});
+  final String? title;
+  final List<(String, String)> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(title!, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
+            ),
+          for (final (k, v) in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 1.5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: 120, child: Text(k, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline))),
+                  Expanded(child: SelectableText(v, style: theme.textTheme.bodySmall)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Document, page and recognition properties.
+class PropertiesPanel extends StatelessWidget {
+  const PropertiesPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final info = s.documentInfo;
+    if (info == null) return const Center(child: Text('No document'));
+    final pages = (info['pages'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>();
+    final pm = s.currentPage < pages.length ? pages[s.currentPage] : const <String, dynamic>{};
+    final pr = s.current;
+    final g = pr?.geometry;
+    String n(Object? v, [int digits = 1]) => v is num ? v.toStringAsFixed(digits) : '—';
+    return ListView(
+      children: [
+        PropertyTable(title: 'Document', [
+          ('File', p.basename(s.documentPath ?? '')),
+          ('Folder', p.dirname(s.documentPath ?? '')),
+          ('Format', '${info['source_format'] ?? ''}'),
+          ('Pages', '${info['page_count'] ?? s.pageCount}'),
+          ('Size', '${((info['file_size_bytes'] as num? ?? 0) / 1024).toStringAsFixed(0)} KiB'),
+          if ((info['title'] as String? ?? '').isNotEmpty) ('Title', info['title'] as String),
+          ('Project', s.projectPath == null ? '(not saved)' : p.basename(s.projectPath!)),
+        ]),
+        PropertyTable(title: 'Page ${s.currentPage + 1}', [
+          ('Pixels', '${pm['pixel_width'] ?? '—'} × ${pm['pixel_height'] ?? '—'}'),
+          ('Resolution', '${n(pm['dpi_x'], 0)} dpi${pm['dpi_known'] == false ? ' (assumed)' : ''}'),
+          if (pr?.restored ?? false) ('Results', 'restored from project'),
+        ]),
+        if (g != null)
+          PropertyTable(title: 'Geometry (engine)', [
+            ('Skew', '${n(g.skewAngle, 2)}°'),
+            ('Orientation', '${g.orientation}°'),
+            ('Processed size', '${g.processedSize.width.toInt()} × ${g.processedSize.height.toInt()}'),
+            ('Staves', '${g.staves.length}'),
+            ('Interline', '${n(g.globalInterline, 2)} px'),
+          ]),
+        if (pr != null && pr.symbols.isNotEmpty)
+          PropertyTable(title: 'Recognition', [
+            ('Symbols', '${pr.symbols.length}'),
+            ('Relationships', '${pr.relationships.length}'),
+            ('Last stage', Stage.values.lastWhere((st) => pr.state(st) == StageState.completed || pr.state(st) == StageState.restored, orElse: () => Stage.import).label),
+          ]),
+      ],
+    );
+  }
+}

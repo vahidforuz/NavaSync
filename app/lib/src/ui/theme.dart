@@ -1,0 +1,62 @@
+import 'package:flutter/material.dart';
+
+import '../models/pipeline.dart';
+import '../models/recognition.dart';
+
+const Color _seed = Color(0xFF3558A8);
+
+ThemeData buildTheme(Brightness brightness) {
+  final scheme = ColorScheme.fromSeed(seedColor: _seed, brightness: brightness);
+  return ThemeData(
+    colorScheme: scheme,
+    useMaterial3: true,
+    visualDensity: VisualDensity.compact,
+    scaffoldBackgroundColor: scheme.surface,
+    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1, thickness: 1),
+    tooltipTheme: const TooltipThemeData(waitDuration: Duration(milliseconds: 500)),
+    menuButtonTheme: const MenuButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: WidgetStatePropertyAll(Size(180, 34)),
+        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+        textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 13)),
+      ),
+    ),
+  );
+}
+
+/// Distinct colour per symbol kind (also used by the overlay legend).
+Color symbolColor(SymbolKind k) => switch (k) {
+      SymbolKind.notehead => const Color(0xFFE53935), // red
+      SymbolKind.stem => const Color(0xFF1E88E5), // blue
+      SymbolKind.beam => const Color(0xFF8E24AA), // purple
+      SymbolKind.flag => const Color(0xFFFB8C00), // orange
+      SymbolKind.clef => const Color(0xFF00897B), // teal
+      SymbolKind.rest => const Color(0xFF43A047), // green
+      SymbolKind.other => const Color(0xFF757575),
+    };
+
+const Color staffLineColor = Color(0xFF00ACC1);
+const Color selectionColor = Color(0xFFFFD600);
+const Color associatedColor = Color(0xFFFF4081);
+const Color hoverColor = Color(0xFF00E5FF);
+
+IconData stageStateIcon(StageState s) => switch (s) {
+      StageState.notStarted => Icons.radio_button_unchecked,
+      StageState.running => Icons.autorenew,
+      StageState.completed => Icons.check_circle,
+      StageState.failed => Icons.error,
+      StageState.cancelled => Icons.cancel,
+      StageState.unavailable => Icons.block,
+      StageState.stale => Icons.history,
+      StageState.restored => Icons.inventory_2_outlined,
+    };
+
+Color stageStateColor(StageState s, ColorScheme c) => switch (s) {
+      StageState.completed => const Color(0xFF2E7D32),
+      StageState.running => c.primary,
+      StageState.failed => c.error,
+      StageState.cancelled => const Color(0xFFEF6C00),
+      StageState.stale => const Color(0xFFF9A825),
+      StageState.restored => c.tertiary,
+      _ => c.outline,
+    };

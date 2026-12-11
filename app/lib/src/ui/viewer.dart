@@ -1,0 +1,224 @@
+// Central workspace: one or two synchronised score views. Both panes share
+// the same TransformationController, so zoom and panning stay in step.
+
+import 'package:flutter/material.dart';
+
+import '../models/pipeline.dart';
+import '../state/app_state.dart';
+import 'app_scope.dart';
+
+class CentralWorkspace extends StatelessWidget {
+  const CentralWorkspace({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    if (s.engineLoadError != null) {
+      return _Message(
+        icon: Icons.memory,
+        title: 'The NavaSync engine could not be loaded',
+        detail: s.engineLoadError!,
+        isError: true,
+      );
+    }
+    if (s.opening) {
+      return const _Message(icon: Icons.hourglass_top, title: 'Opening document…', busy: true);
+    }
+    if (!s.hasDocument) {
+      return _Message(
+        icon: Icons.library_music_outlined,
+        title: s.lastError ?? 'No document open',
+        detail: s.lastError == null
+            ? 'Open a PDF or an image of a score (File ▸ Open document, Ctrl+O), or a saved project.'
+            : null,
+        isError: s.lastError != null,
+      );
+    }
+    final panes = <Widget>[
+      Expanded(child: ScorePane(view: s.primaryView, primary: true, onChanged: s.setPrimaryView)),
+      if (s.sideBySide) const VerticalDivider(width: 1),
+      if (s.sideBySide) Expanded(child: ScorePane(view: s.secondaryView, primary: false, onChanged: s.setSecondaryView)),
+    ];
+    return Row(children: panes);
+  }
+}
+
+/// One pane: a view selector and the zoomable page.
+class ScorePane extends StatelessWidget {
+  const ScorePane({super.key, required this.view, required this.primary, required this.onChanged});
+  final ScoreView view;
+  final bool primary;
+  final ValueChanged<ScoreView> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final theme = Theme.of(context);
+    final pageState = s.engine?.stageState(s.currentPage, view.requires);
+    return Column(
+      children: [
+        Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          color: theme.colorScheme.surfaceContainer,
+          child: Row(
+            children: [
+              Text(primary ? 'View' : 'Compare with', style: theme.textTheme.labelMedium),
+              const SizedBox(width: 8),
+              Flexible(
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<ScoreView>(
+                    key: ValueKey('view-selector-${primary ? 'primary' : 'secondary'}'),
+                    value: view,
+                    isDense: true,
+                    isExpanded: true,
+                    style: theme.textTheme.bodyMedium,
+                    items: [
+                      for (final v in ScoreView.values)
+                        DropdownMenuItem(
+                          value: v,
+                          child: Text(
+                            v.label,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: s.engine?.stageState(s.currentPage, v.requires) == StageState.completed
+                                  ? null
+                                  : theme.disabledColor,
+                            ),
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) => v == null ? null : onChanged(v),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Tooltip(
+                message: view.space == CoordinateSpace.original
+                    ? 'Shown in imported page coordinates'
+                    : 'Shown in deskewed (processed) page coordinates',
+                child: Text(
+                  view.space == CoordinateSpace.original ? 'imported' : 'deskewed',
+                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ClipRect(
+            child: _PaneBody(view: view, primary: primary, available: pageState == StageState.completed),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PaneBody extends StatelessWidget {
+  const _PaneBody({required this.view, required this.primary, required this.available});
+  final ScoreView view;
+  final bool primary;
+  final bool available;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final page = s.currentPage;
+    if (!available) {
+      final importing = s.running && s.runPage == page && s.runStage == Stage.import;
+      final restored = s.current?.restored ?? false;
+      final needs = view.requires;
+      return _Message(
+        icon: importing ? Icons.hourglass_top : Icons.visibility_off_outlined,
+        busy: importing,
+        title: importing
+            ? 'Loading page ${page + 1}…'
+            : view == ScoreView.original
+                ? 'Page ${page + 1} is not loaded'
+                : '${view.label} is not available',
+        detail: importing
+            ? null
+            : view == ScoreView.original
+                ? (s.running ? 'It will be loaded after the current run.' : 'Use Recognition ▸ Run to load it.')
+                : restored
+                    ? 'This page shows results restored from the project. Intermediate images are not stored in '
+                        'projects: run “${needs.label}” again to regenerate them.'
+                    : 'Run the “${needs.label}” stage on this page to see this view.',
+        action: s.running || importing
+            ? null
+            : TextButton.icon(
+                icon: const Icon(Icons.play_arrow),
+                label: Text('Run up to ${needs.label}'),
+                onPressed: () => s.runCurrentPage(needs, RunMode.upTo),
+              ),
+      );
+    }
+    final slot = s.imageSlot(page, view);
+    if (slot == null || slot.loading) {
+      return const _Message(icon: Icons.image_outlined, title: 'Rendering image…', busy: true);
+    }
+    if (slot.error != null) {
+      return _Message(icon: Icons.broken_image_outlined, title: 'Image not available', detail: slot.error, isError: true);
+    }
+    final image = slot.image!;
+    return LayoutBuilder(builder: (context, constraints) {
+      if (primary) s.viewportSize = constraints.biggest;
+      return InteractiveViewer(
+        transformationController: s.transform,
+        constrained: false,
+        minScale: 0.02,
+        maxScale: 16,
+        boundaryMargin: const EdgeInsets.all(double.infinity),
+        panEnabled: s.tool == ViewerTool.pan,
+        child: SizedBox(
+          width: image.width.toDouble(),
+          height: image.height.toDouble(),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              RawImage(image: image, filterQuality: FilterQuality.medium, fit: BoxFit.fill),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message({required this.icon, required this.title, this.detail, this.isError = false, this.busy = false, this.action});
+  final IconData icon;
+  final String title;
+  final String? detail;
+  final bool isError;
+  final bool busy;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = isError ? theme.colorScheme.error : theme.colorScheme.outline;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy) const SizedBox(width: 36, height: 36, child: CircularProgressIndicator()) else Icon(icon, size: 48, color: color),
+              const SizedBox(height: 12),
+              Text(title, textAlign: TextAlign.center, style: theme.textTheme.titleMedium?.copyWith(color: isError ? color : null)),
+              if (detail != null) ...[
+                const SizedBox(height: 8),
+                SelectableText(detail!, textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+              ],
+              if (action != null) ...[const SizedBox(height: 12), action!],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

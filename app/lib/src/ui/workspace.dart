@@ -1,0 +1,485 @@
+// Main window: menu bar, toolbar, resizable/collapsible side panels, the
+// central score workspace and the bottom panel.
+
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+import '../models/pipeline.dart';
+import '../state/app_state.dart';
+import 'actions.dart';
+import 'app_scope.dart';
+import 'bottom_panel.dart';
+import 'left_sidebar.dart';
+import 'right_sidebar.dart';
+import 'viewer.dart';
+
+class Workspace extends StatefulWidget {
+  const Workspace({super.key});
+
+  @override
+  State<Workspace> createState() => _WorkspaceState();
+}
+
+class _WorkspaceState extends State<Workspace> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  /// Window close: protect unsaved results.
+  Future<AppExitResponse> _onExitRequested() async {
+    if (!mounted) return AppExitResponse.exit;
+    final ok = await AppCommands(context).confirmDiscard('Quit NavaSync');
+    return ok ? AppExitResponse.exit : AppExitResponse.cancel;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final cmd = AppCommands(context);
+    final title = [
+      'NavaSync',
+      if (s.documentPath != null) p.basename(s.projectPath ?? s.documentPath!),
+    ].join(' — ');
+    return Title(
+      title: '${s.dirty ? '• ' : ''}$title',
+      color: Theme.of(context).colorScheme.primary,
+      child: CallbackShortcuts(
+        bindings: buildShortcuts(cmd, s),
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            body: Column(
+              children: [
+                AppMenuBar(commands: cmd),
+                const Divider(height: 1),
+                MainToolbar(commands: cmd),
+                const Divider(height: 1),
+                Expanded(child: _Body(state: s)),
+                StatusBar(state: s),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Map<ShortcutActivator, VoidCallback> buildShortcuts(AppCommands cmd, AppState s) => {
+      const SingleActivator(LogicalKeyboardKey.keyO, control: true): cmd.openDocument,
+      const SingleActivator(LogicalKeyboardKey.keyW, control: true): cmd.closeDocument,
+      const SingleActivator(LogicalKeyboardKey.f5): cmd.runPage,
+      const SingleActivator(LogicalKeyboardKey.f5, shift: true): cmd.runAll,
+      const SingleActivator(LogicalKeyboardKey.escape): () => s.running ? cmd.stop() : s.clearSelection(),
+      const SingleActivator(LogicalKeyboardKey.pageUp): cmd.previousPage,
+      const SingleActivator(LogicalKeyboardKey.pageDown): cmd.nextPage,
+      const SingleActivator(LogicalKeyboardKey.equal, control: true): () => s.zoomBy(1.25),
+      const SingleActivator(LogicalKeyboardKey.minus, control: true): () => s.zoomBy(0.8),
+      const SingleActivator(LogicalKeyboardKey.digit0, control: true): s.fitPage,
+      const SingleActivator(LogicalKeyboardKey.digit9, control: true): s.fitWidth,
+    };
+
+class _Body extends StatelessWidget {
+  const _Body({required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    return Row(
+      children: [
+        if (s.leftVisible) ...[
+          SizedBox(width: s.leftWidth, child: const LeftSidebar()),
+          PanelSplitter(axis: Axis.horizontal, onDrag: (d) => s.resizePanel(left: s.leftWidth + d)),
+        ],
+        Expanded(
+          child: Column(
+            children: [
+              const Expanded(child: CentralWorkspace()),
+              if (s.bottomVisible) ...[
+                PanelSplitter(axis: Axis.vertical, onDrag: (d) => s.resizePanel(bottom: s.bottomHeight - d)),
+                SizedBox(height: s.bottomHeight, child: const BottomPanel()),
+              ],
+            ],
+          ),
+        ),
+        if (s.rightVisible) ...[
+          PanelSplitter(axis: Axis.horizontal, onDrag: (d) => s.resizePanel(right: s.rightWidth - d)),
+          SizedBox(width: s.rightWidth, child: const RightSidebar()),
+        ],
+      ],
+    );
+  }
+}
+
+/// Draggable divider between panels.
+class PanelSplitter extends StatelessWidget {
+  const PanelSplitter({super.key, required this.axis, required this.onDrag});
+  final Axis axis; // horizontal: resizes widths (vertical bar)
+  final ValueChanged<double> onDrag;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.outlineVariant;
+    final horizontal = axis == Axis.horizontal;
+    return MouseRegion(
+      cursor: horizontal ? SystemMouseCursors.resizeColumn : SystemMouseCursors.resizeRow,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: horizontal ? (d) => onDrag(d.delta.dx) : null,
+        onVerticalDragUpdate: horizontal ? null : (d) => onDrag(d.delta.dy),
+        child: SizedBox(
+          width: horizontal ? 6 : double.infinity,
+          height: horizontal ? double.infinity : 6,
+          child: Center(
+            child: Container(width: horizontal ? 1 : double.infinity, height: horizontal ? double.infinity : 1, color: color),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// =============================================================================
+// Menu bar
+// =============================================================================
+
+class AppMenuBar extends StatelessWidget {
+  const AppMenuBar({super.key, required this.commands});
+  final AppCommands commands;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final cmd = commands;
+    final doc = s.hasDocument;
+    final idle = !s.running;
+    MenuItemButton item(String label, VoidCallback? onPressed,
+            {IconData? icon, MenuSerializableShortcut? shortcut, Key? key}) =>
+        MenuItemButton(
+          key: key,
+          leadingIcon: icon == null ? const SizedBox(width: 18) : Icon(icon, size: 18),
+          shortcut: shortcut,
+          onPressed: onPressed,
+          child: Text(label),
+        );
+    Widget check(String label, bool value, ValueChanged<bool> onChanged) => CheckboxMenuButton(
+          value: value,
+          onChanged: (v) => onChanged(v ?? false),
+          child: Text(label),
+        );
+    Widget radio<T>(String label, T value, T group, ValueChanged<T> onChanged) => RadioMenuButton<T>(
+          value: value,
+          groupValue: group,
+          onChanged: (v) => v == null ? null : onChanged(v),
+          child: Text(label),
+        );
+
+    return MenuBar(
+      style: const MenuStyle(
+        elevation: WidgetStatePropertyAll(0),
+        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4)),
+      ),
+      children: [
+        SubmenuButton(menuChildren: [
+          item('Open document…', idle ? () => cmd.openDocument() : null,
+              icon: Icons.folder_open, shortcut: const SingleActivator(LogicalKeyboardKey.keyO, control: true),
+              key: const ValueKey('menu-open-document')),
+          ...fileMenuExtras(context, cmd),
+          item('Close document', doc && idle ? cmd.closeDocument : null,
+              icon: Icons.close, shortcut: const SingleActivator(LogicalKeyboardKey.keyW, control: true)),
+        ], child: const Text('File')),
+        SubmenuButton(menuChildren: editMenu(context, cmd), child: const Text('Edit')),
+        SubmenuButton(menuChildren: [
+          SubmenuButton(menuChildren: [
+            for (final v in ScoreView.values) radio<ScoreView>(v.label, v, s.primaryView, s.setPrimaryView),
+          ], child: const Text('Primary view')),
+          SubmenuButton(menuChildren: [
+            for (final v in ScoreView.values) radio<ScoreView>(v.label, v, s.secondaryView, s.setSecondaryView),
+          ], child: const Text('Comparison view')),
+          check('Side-by-side comparison', s.sideBySide, s.setSideBySide),
+          ...viewMenuExtras(context),
+          const Divider(),
+          item('Zoom in', doc ? () => s.zoomBy(1.25) : null,
+              icon: Icons.zoom_in, shortcut: const SingleActivator(LogicalKeyboardKey.equal, control: true)),
+          item('Zoom out', doc ? () => s.zoomBy(0.8) : null,
+              icon: Icons.zoom_out, shortcut: const SingleActivator(LogicalKeyboardKey.minus, control: true)),
+          item('Fit page', doc ? s.fitPage : null,
+              icon: Icons.fit_screen, shortcut: const SingleActivator(LogicalKeyboardKey.digit0, control: true)),
+          item('Fit width', doc ? s.fitWidth : null,
+              icon: Icons.width_full, shortcut: const SingleActivator(LogicalKeyboardKey.digit9, control: true)),
+          const Divider(),
+          check('Left sidebar', s.leftVisible, (_) => s.togglePanel(left: true)),
+          check('Right sidebar', s.rightVisible, (_) => s.togglePanel(right: true)),
+          check('Bottom panel', s.bottomVisible, (_) => s.togglePanel(bottom: true)),
+          const Divider(),
+          SubmenuButton(menuChildren: [
+            radio<ThemeMode>('System', ThemeMode.system, s.themeMode, s.setThemeMode),
+            radio<ThemeMode>('Light', ThemeMode.light, s.themeMode, s.setThemeMode),
+            radio<ThemeMode>('Dark', ThemeMode.dark, s.themeMode, s.setThemeMode),
+          ], child: const Text('Theme')),
+        ], child: const Text('View')),
+        SubmenuButton(menuChildren: [
+          item('Run all stages (current page)', doc && idle ? cmd.runPage : null,
+              icon: Icons.play_arrow, shortcut: const SingleActivator(LogicalKeyboardKey.f5)),
+          item('Run all stages (all pages)', doc && idle ? cmd.runAll : null,
+              icon: Icons.fast_forward, shortcut: const SingleActivator(LogicalKeyboardKey.f5, shift: true)),
+          ...recognitionMenuExtras(context, cmd),
+          item('Stop', s.running ? cmd.stop : null,
+              icon: Icons.stop, shortcut: const SingleActivator(LogicalKeyboardKey.escape)),
+        ], child: const Text('Recognition')),
+        SubmenuButton(menuChildren: [
+          ...toolsMenu(context, cmd),
+          item('Clear log', s.clearLog, icon: Icons.delete_sweep_outlined),
+        ], child: const Text('Tools')),
+        SubmenuButton(menuChildren: [
+          item('Keyboard shortcuts', () => showShortcutsDialog(context), icon: Icons.keyboard),
+          item('About NavaSync', () => showAboutNavaSync(context), icon: Icons.info_outline),
+        ], child: const Text('Help')),
+      ],
+    );
+  }
+}
+
+/// Menu entries contributed by later features (project files, pipeline
+/// control, selection, export). Each returns the entries it supports.
+List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) => const [];
+List<Widget> editMenu(BuildContext context, AppCommands cmd) =>
+    [const MenuItemButton(onPressed: null, child: Text('Nothing to edit: recognition results are read-only'))];
+List<Widget> viewMenuExtras(BuildContext context) => const [];
+List<Widget> recognitionMenuExtras(BuildContext context, AppCommands cmd) => const [];
+List<Widget> toolsMenu(BuildContext context, AppCommands cmd) => const [];
+
+// =============================================================================
+// Toolbar
+// =============================================================================
+
+class MainToolbar extends StatelessWidget {
+  const MainToolbar({super.key, required this.commands});
+  final AppCommands commands;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final cmd = commands;
+    final doc = s.hasDocument;
+    final idle = !s.running;
+    Widget btn(IconData icon, String tip, VoidCallback? onPressed, {Key? key}) => IconButton(
+          key: key,
+          icon: Icon(icon, size: 20),
+          tooltip: tip,
+          onPressed: onPressed,
+          visualDensity: VisualDensity.compact,
+        );
+    const gap = SizedBox(width: 6);
+    const sep = SizedBox(height: 24, child: VerticalDivider(width: 12));
+    return SizedBox(
+      height: 42,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          children: [
+            btn(Icons.folder_open, 'Open document (Ctrl+O)', idle ? () => cmd.openDocument() : null,
+                key: const ValueKey('tb-open')),
+            btn(Icons.close, 'Close document (Ctrl+W)', doc && idle ? cmd.closeDocument : null,
+                key: const ValueKey('tb-close')),
+            ...toolbarFileExtras(context, cmd),
+            sep,
+            btn(Icons.play_arrow, 'Run all stages on this page (F5)', doc && idle ? cmd.runPage : null,
+                key: const ValueKey('tb-run')),
+            btn(Icons.stop, 'Stop after the current stage (Esc)', s.running ? cmd.stop : null,
+                key: const ValueKey('tb-stop')),
+            sep,
+            btn(Icons.navigate_before, 'Previous page (PgUp)', doc && s.currentPage > 0 ? cmd.previousPage : null,
+                key: const ValueKey('tb-prev')),
+            _PageField(state: s),
+            btn(Icons.navigate_next, 'Next page (PgDn)', doc && s.currentPage < s.pageCount - 1 ? cmd.nextPage : null,
+                key: const ValueKey('tb-next')),
+            sep,
+            btn(Icons.zoom_out, 'Zoom out (Ctrl+-)', doc ? () => s.zoomBy(0.8) : null),
+            SizedBox(
+              width: 52,
+              child: Text(doc ? '${(s.zoom * 100).round()}%' : '', textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelMedium),
+            ),
+            btn(Icons.zoom_in, 'Zoom in (Ctrl+=)', doc ? () => s.zoomBy(1.25) : null),
+            btn(Icons.fit_screen, 'Fit page (Ctrl+0)', doc ? s.fitPage : null, key: const ValueKey('tb-fit-page')),
+            btn(Icons.width_full, 'Fit width (Ctrl+9)', doc ? s.fitWidth : null, key: const ValueKey('tb-fit-width')),
+            sep,
+            btn(s.sideBySide ? Icons.view_agenda_outlined : Icons.view_column_outlined,
+                s.sideBySide ? 'Single view' : 'Side-by-side comparison', doc ? () => s.setSideBySide(!s.sideBySide) : null,
+                key: const ValueKey('tb-compare')),
+            ...toolbarViewExtras(context),
+            gap,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+List<Widget> toolbarFileExtras(BuildContext context, AppCommands cmd) => const [];
+List<Widget> toolbarViewExtras(BuildContext context) => const [];
+
+class _PageField extends StatefulWidget {
+  const _PageField({required this.state});
+  final AppState state;
+
+  @override
+  State<_PageField> createState() => _PageFieldState();
+}
+
+class _PageFieldState extends State<_PageField> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.state;
+    final text = s.hasDocument ? '${s.currentPage + 1}' : '';
+    if (_controller.text != text && !_focus.hasFocus) {
+      _controller.text = text;
+    }
+    return Row(
+      children: [
+        SizedBox(
+          width: 44,
+          height: 30,
+          child: TextField(
+            key: const ValueKey('tb-page-field'),
+            controller: _controller,
+            focusNode: _focus,
+            enabled: s.hasDocument,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyMedium,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), contentPadding: EdgeInsets.all(6)),
+            onSubmitted: (v) {
+              final n = int.tryParse(v);
+              if (n != null) s.goToPage(n - 1);
+              _controller.text = '${s.currentPage + 1}';
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Text(s.hasDocument ? '/ ${s.pageCount}' : '', style: Theme.of(context).textTheme.labelMedium),
+        ),
+      ],
+    );
+  }
+}
+
+// =============================================================================
+// Status bar and dialogs
+// =============================================================================
+
+class StatusBar extends StatelessWidget {
+  const StatusBar({super.key, required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final theme = Theme.of(context);
+    final style = theme.textTheme.labelSmall;
+    return Container(
+      height: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      color: theme.colorScheme.surfaceContainerHighest,
+      child: Row(
+        children: [
+          if (s.running) ...[
+            const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: 6),
+            Text(
+                '${s.activeRun!.description}${s.runStage != null ? ' — ${s.runStage!.label}' : ''}'
+                '${s.runPage != null ? ' (page ${s.runPage! + 1})' : ''}',
+                style: style),
+          ] else
+            Text(s.lastRunSummary ?? (s.engineAvailable ? 'Ready' : 'Engine not available'), style: style),
+          const Spacer(),
+          if (s.dirty) Text('Unsaved changes', style: style?.copyWith(color: theme.colorScheme.tertiary)),
+          if (s.hasDocument) ...[
+            const SizedBox(width: 16),
+            Text('Page ${s.currentPage + 1} of ${s.pageCount}', style: style),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+void showAboutNavaSync(BuildContext context) {
+  final s = AppScope.read(context);
+  showAboutDialog(
+    context: context,
+    applicationName: 'NavaSync',
+    applicationVersion: 'Application $kAppVersion · Engine ${s.engine?.engineVersion ?? 'not loaded'}',
+    children: [
+      const Text('Offline optical music recognition. All processing runs locally in the C++ engine.'),
+      const SizedBox(height: 8),
+      SelectableText('Engine library: ${s.engine?.libraryPath ?? s.engineLoadError ?? '—'}'),
+      Text('PDF import: ${s.engine?.pdfSupported == true ? 'available' : 'not available in this build'}'),
+    ],
+  );
+}
+
+void showShortcutsDialog(BuildContext context) {
+  const rows = [
+    ('Ctrl+O', 'Open document'),
+    ('Ctrl+W', 'Close document'),
+    ('Ctrl+S / Ctrl+Shift+S', 'Save project / Save project as'),
+    ('F5 / Shift+F5', 'Run all stages on this page / all pages'),
+    ('Esc', 'Stop recognition, or clear the selection'),
+    ('PgUp / PgDn', 'Previous / next page'),
+    ('Ctrl+= / Ctrl+-', 'Zoom in / out'),
+    ('Ctrl+0 / Ctrl+9', 'Fit page / fit width'),
+    ('Ctrl+A', 'Select all visible symbols'),
+    ('F3 / Shift+F3', 'Next / previous low-confidence symbol'),
+    ('Ctrl+click, Shift+click', 'Toggle / add symbol to the selection'),
+    ('Drag (selection tool)', 'Rectangle selection'),
+  ];
+  showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Keyboard shortcuts'),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (k, v) in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(children: [SizedBox(width: 190, child: Text(k, style: const TextStyle(fontWeight: FontWeight.w600))), Expanded(child: Text(v))]),
+              ),
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close'))],
+    ),
+  );
+}

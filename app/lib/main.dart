@@ -1,29 +1,41 @@
 import 'package:flutter/material.dart';
 
-import 'src/native/engine.dart';
+import 'src/state/app_state.dart';
+import 'src/ui/app_scope.dart';
+import 'src/ui/theme.dart';
+import 'src/ui/workspace.dart';
 
-void main() {
-  runApp(const NavaSyncApp());
+void main(List<String> args) {
+  WidgetsFlutterBinding.ensureInitialized();
+  final state = AppState();
+  runApp(NavaSyncApp(state: state));
+  // A score or project given on the command line is opened at start-up.
+  if (args.isNotEmpty) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => state.openDocument(args.first));
+  }
 }
 
-/// Engine integration check: loads the native library and reports its
-/// state. Replaced by the complete workspace in the next step.
 class NavaSyncApp extends StatelessWidget {
-  const NavaSyncApp({super.key});
+  const NavaSyncApp({super.key, required this.state, this.dialogs = const FileDialogs()});
+  final AppState state;
+  final FileDialogs dialogs;
 
   @override
   Widget build(BuildContext context) {
-    String status;
-    try {
-      final e = NativeEngine.create();
-      status = 'NavaSync engine ${e.engineVersion} loaded from ${e.libraryPath}';
-      e.dispose();
-    } catch (err) {
-      status = 'Engine not available: $err';
-    }
-    return MaterialApp(
-      title: 'NavaSync',
-      home: Scaffold(body: Center(child: SelectableText(status))),
+    return AppScope(
+      state: state,
+      dialogs: dialogs,
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) => MaterialApp(
+          title: 'NavaSync',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(Brightness.light),
+          darkTheme: buildTheme(Brightness.dark),
+          themeMode: state.themeMode,
+          home: const Workspace(),
+        ),
+      ),
     );
   }
 }
