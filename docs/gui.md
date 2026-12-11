@@ -23,6 +23,9 @@ Prerequisites:
 * Flutter's Linux toolchain: `clang`, `pkg-config` and the GTK 3 development
   files, e.g. on Ubuntu 24.04:
   `sudo apt-get install clang pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev`.
+  Flutter also needs CMake and Ninja on `PATH`. The copies in
+  `third_party/toolchain/bin` work, as do the `cmake` and `ninja-build`
+  packages. `flutter doctor` lists anything still missing.
 
 ```bash
 # From the repository root.
@@ -73,3 +76,76 @@ No developer-specific path is compiled in. The library checks its ABI version
   Dart turns them into an `EngineException`.
 * `NativeEngine.dispose()` cancels any run and waits for the worker isolates
   before it destroys the session.
+
+## Project format
+
+A project (`*.nvsproj`) is a UTF-8 JSON file. Saves are atomic: the file is
+written to a temporary file in the same folder, then renamed.
+
+```text
+{
+  "format": "navasync.project",      // anything else is rejected
+  "version": 1,                      // newer versions are rejected with a clear message
+  "saved_at", "engine_version", "app_version",
+  "document": { "path", "relative_path" (to the project file), "content_hash",
+                "page_count", "source_format" },
+  "parameters": { name: value },     // only the non-default engine parameters
+  "pages": [ { "index", "status" (navasync.page_status/1),
+               "page" (geometry), "symbols", "relationships", "report" } ],
+  "workspace": { theme, primary_view, secondary_view, side_by_side, overlays,
+                 overlay_opacity, visible_kinds, min_confidence,
+                 low_confidence_threshold, panel sizes and visibility,
+                 current_page, selected_stage }
+}
+```
+
+When a project is opened:
+
+* the document is looked for at `path`, then at `relative_path`. If both are
+  missing, the user is asked to locate it;
+* the saved parameters are applied before anything runs;
+* results are restored **only** if the document's content hash and page
+  count still match. Otherwise the project opens with a warning and no
+  results;
+* restored results are marked *restored*. They can be viewed, inspected and
+  exported, but intermediate images are not stored, so the processed views
+  need a re-run. A re-run replaces restored results with live engine
+  results;
+* corrupted, foreign or newer files produce an error dialog, and the open
+  session is left untouched.
+
+The parsing, the atomic save and the error handling are tested in
+`app/test/project_test.dart`.
+
+## Export
+
+*File → Export recognition results…* writes one `page-NNN/` folder per page:
+
+* `processed.png`, `staff_geometry.json` and `page_status.json`;
+* `recognition/recognized_symbols.json`, `symbol_relationships.json` and
+  `recognition_report.json`;
+* optionally, the original page, the intermediate images and the engine's
+  overlay images;
+* a `document.json` alongside the page folders.
+
+For restored pages it writes the saved JSON. Pages that have not reached
+staff removal are skipped, and the dialog lists them.
+
+*Export current view with overlays (PNG)…* renders the current view at full
+resolution with the GUI overlays and filters as they are set.
+
+## Tests
+
+```bash
+cd app
+flutter analyze
+flutter test            # 35 tests; needs the C++ default build (see above)
+```
+
+`test/real_scores_test.dart` drives the whole GUI workflow on real scores. It
+skips itself unless `tools/fetch_test_scores.sh` has been run. That script
+downloads public-domain and CC BY-SA scores from the Mutopia Project into
+`test-scores/` (git-ignored, SHA-256 checked) and derives scanned, low-res
+and rotated variants. The test writes the recognition statistics to
+`test-scores/gui_e2e_report.json`. It records recognition quality but does
+not assert it.

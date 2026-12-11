@@ -76,3 +76,6 @@ Testing/
 
 # NavaSync: generated debug artefacts
 /out/
+
+# NavaSync: real test scores downloaded by tools/fetch_test_scores.sh
+/test-scores/

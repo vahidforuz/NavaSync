@@ -95,4 +95,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400)); // theme animation
     expect(Theme.of(tester.element(find.byType(LeftSidebar))).brightness, Brightness.dark);
   });
+
+  testWidgets('small window: every panel and side-by-side lay out without overflow', (tester) async {
+    final h = await Harness.start(tester, size: const Size(1024, 640));
+    await h.run(() => h.state.openDocument(fx.singlePage));
+    await h.idle();
+    await h.run(() => h.state.runCurrentPage(Stage.rests, RunMode.upTo));
+    await h.idle();
+    h.state.setSideBySide(true);
+    await h.settle();
+    for (final tab in ['Properties', 'Overlays', 'Inspector']) {
+      await h.tap(find.text(tab).first);
+      await h.settle();
+    }
+    for (final tab in ['Log', 'Warnings (', 'Errors (', 'Statistics', 'Progress']) {
+      await tester.ensureVisible(find.textContaining(tab).first);
+      await h.settle();
+      await h.tap(find.textContaining(tab).first);
+      await h.settle();
+    }
+    h.state.select(h.state.current!.symbols.first.id);
+    await h.settle();
+    // Layout overflows are reported as exceptions by the test framework.
+    expect(tester.takeException(), isNull);
+  });
 }

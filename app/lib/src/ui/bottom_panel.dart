@@ -199,7 +199,12 @@ class StatisticsView extends StatelessWidget {
     ];
     final total = timings.fold<double>(0, (a, t) => a + t.$2.elapsedMs);
     final style = theme.textTheme.bodySmall;
-    return ListView(
+    return LayoutBuilder(builder: (context, box) {
+      // Each column may use the full width; its lines wrap instead of
+      // overflowing in a narrow window.
+      final maxWidth = (box.maxWidth - 16).clamp(0.0, double.infinity);
+      Widget column(Widget child) => ConstrainedBox(constraints: BoxConstraints(maxWidth: maxWidth), child: child);
+      return ListView(
       padding: const EdgeInsets.all(8),
       children: [
         Wrap(
@@ -207,7 +212,7 @@ class StatisticsView extends StatelessWidget {
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.start,
           children: [
-            Column(
+            column(Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Symbols on page ${s.currentPage + 1}${pr.restored ? ' (restored)' : ''}', style: theme.textTheme.labelLarge),
@@ -216,17 +221,19 @@ class StatisticsView extends StatelessWidget {
                   Row(mainAxisSize: MainAxisSize.min, children: [
                     Container(width: 10, height: 10, color: symbolColor(e.key)),
                     const SizedBox(width: 6),
-                    Text(
-                      '${e.key.label}: ${e.value.length} · mean confidence '
-                      '${(e.value.fold<double>(0, (a, x) => a + x.confidence) / e.value.length).toStringAsFixed(3)}'
-                      ' · ambiguous ${e.value.where((x) => x.status != 'recognized').length}',
-                      style: style,
+                    Flexible(
+                      child: Text(
+                        '${e.key.label}: ${e.value.length} · mean confidence '
+                        '${(e.value.fold<double>(0, (a, x) => a + x.confidence) / e.value.length).toStringAsFixed(3)}'
+                        ' · ambiguous ${e.value.where((x) => x.status != 'recognized').length}',
+                        style: style,
+                      ),
                     ),
                   ]),
                 if (pr.symbols.isNotEmpty) Text('Relationships: ${pr.relationships.length}', style: style),
               ],
-            ),
-            Column(
+            )),
+            column(Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Stage timings (engine)', style: theme.textTheme.labelLarge),
@@ -234,10 +241,11 @@ class StatisticsView extends StatelessWidget {
                 for (final (st, rec) in timings) Text('${st.label}: ${rec.elapsedMs.toStringAsFixed(1)} ms', style: style),
                 if (timings.isNotEmpty) Text('Total: ${total.toStringAsFixed(1)} ms', style: style),
               ],
-            ),
+            )),
           ],
         ),
       ],
     );
+    });
   }
 }

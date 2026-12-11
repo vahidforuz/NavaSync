@@ -63,10 +63,14 @@ class ScorePane extends StatelessWidget {
           height: 34,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           color: theme.colorScheme.surfaceContainer,
-          child: Row(
+          // Narrow panes (side-by-side in a small window) drop the labels
+          // before the view selector shrinks.
+          child: LayoutBuilder(builder: (context, box) => Row(
             children: [
-              Text(primary ? 'View' : 'Compare with', style: theme.textTheme.labelMedium),
-              const SizedBox(width: 8),
+              if (box.maxWidth >= 300) ...[
+                Text(primary ? 'View' : 'Compare with', style: theme.textTheme.labelMedium),
+                const SizedBox(width: 8),
+              ],
               Flexible(
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<ScoreView>(
@@ -94,18 +98,20 @@ class ScorePane extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Tooltip(
-                message: view.space == CoordinateSpace.original
-                    ? 'Shown in imported page coordinates'
-                    : 'Shown in deskewed (processed) page coordinates',
-                child: Text(
-                  view.space == CoordinateSpace.original ? 'imported' : 'deskewed',
-                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+              if (box.maxWidth >= 220) ...[
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: view.space == CoordinateSpace.original
+                      ? 'Shown in imported page coordinates'
+                      : 'Shown in deskewed (processed) page coordinates',
+                  child: Text(
+                    view.space == CoordinateSpace.original ? 'imported' : 'deskewed',
+                    style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                  ),
                 ),
-              ),
+              ],
             ],
-          ),
+          )),
         ),
         Expanded(
           child: ClipRect(
