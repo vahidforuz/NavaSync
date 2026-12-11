@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/pipeline.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
+import 'interaction.dart';
 import 'overlay_painter.dart';
 
 class CentralWorkspace extends StatelessWidget {
@@ -180,6 +181,7 @@ class _PaneBody extends StatelessWidget {
             children: [
               RawImage(image: image, filterQuality: FilterQuality.medium, fit: BoxFit.fill),
               ScoreOverlay(view: view),
+              SymbolInteractionLayer(view: view),
             ],
           ),
         ),

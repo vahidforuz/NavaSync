@@ -57,7 +57,7 @@ class _WorkspaceState extends State<Workspace> {
     return Title(
       title: '${s.dirty ? '• ' : ''}$title',
       color: Theme.of(context).colorScheme.primary,
-      child: CallbackShortcuts(
+      child: WorkspaceShortcuts(
         bindings: buildShortcuts(cmd, s),
         child: Focus(
           autofocus: true,
@@ -91,7 +91,40 @@ Map<ShortcutActivator, VoidCallback> buildShortcuts(AppCommands cmd, AppState s)
       const SingleActivator(LogicalKeyboardKey.minus, control: true): () => s.zoomBy(0.8),
       const SingleActivator(LogicalKeyboardKey.digit0, control: true): s.fitPage,
       const SingleActivator(LogicalKeyboardKey.digit9, control: true): s.fitWidth,
+      const SingleActivator(LogicalKeyboardKey.keyA, control: true): s.selectAll,
+      const SingleActivator(LogicalKeyboardKey.f3): () => s.nextLowConfidence(),
+      const SingleActivator(LogicalKeyboardKey.f3, shift: true): () => s.nextLowConfidence(backwards: true),
     };
+
+/// Workspace shortcuts that leave keys to a focused text field (e.g. Ctrl+A
+/// selects text there, not symbols).
+class WorkspaceShortcuts extends StatelessWidget {
+  const WorkspaceShortcuts({super.key, required this.bindings, required this.child});
+  final Map<ShortcutActivator, VoidCallback> bindings;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Shortcuts(
+        shortcuts: {for (final e in bindings.entries) e.key: VoidCallbackIntent(e.value)},
+        child: Actions(actions: {VoidCallbackIntent: _UnlessEditingText()}, child: child),
+      );
+}
+
+class _UnlessEditingText extends Action<VoidCallbackIntent> {
+  bool get _editing => primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+
+  @override
+  bool isEnabled(VoidCallbackIntent intent) => !_editing;
+
+  @override
+  bool consumesKey(VoidCallbackIntent intent) => !_editing;
+
+  @override
+  Object? invoke(VoidCallbackIntent intent) {
+    intent.callback();
+    return null;
+  }
+}
 
 class _Body extends StatelessWidget {
   const _Body({required this.state});
@@ -258,8 +291,43 @@ class AppMenuBar extends StatelessWidget {
 /// Menu entries contributed by later features (project files, pipeline
 /// control, selection, export). Each returns the entries it supports.
 List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) => const [];
-List<Widget> editMenu(BuildContext context, AppCommands cmd) =>
-    [const MenuItemButton(onPressed: null, child: Text('Nothing to edit: recognition results are read-only'))];
+List<Widget> editMenu(BuildContext context, AppCommands cmd) {
+  final s = AppScope.of(context);
+  final has = s.current?.symbols.isNotEmpty ?? false;
+  return [
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.select_all, size: 18),
+      shortcut: const SingleActivator(LogicalKeyboardKey.keyA, control: true),
+      onPressed: has ? s.selectAll : null,
+      child: const Text('Select all symbols'),
+    ),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.deselect, size: 18),
+      onPressed: s.selection.isNotEmpty ? s.clearSelection : null,
+      child: const Text('Clear selection'),
+    ),
+    const Divider(),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.keyboard_arrow_down, size: 18),
+      shortcut: const SingleActivator(LogicalKeyboardKey.f3),
+      onPressed: has ? () => s.nextLowConfidence() : null,
+      child: const Text('Next low-confidence symbol'),
+    ),
+    MenuItemButton(
+      leadingIcon: const Icon(Icons.keyboard_arrow_up, size: 18),
+      shortcut: const SingleActivator(LogicalKeyboardKey.f3, shift: true),
+      onPressed: has ? () => s.nextLowConfidence(backwards: true) : null,
+      child: const Text('Previous low-confidence symbol'),
+    ),
+    const Divider(),
+    CheckboxMenuButton(
+      value: s.tool == ViewerTool.select,
+      onChanged: (v) => s.setTool(v == true ? ViewerTool.select : ViewerTool.pan),
+      child: const Text('Rectangle selection tool'),
+    ),
+    const MenuItemButton(onPressed: null, child: Text('Recognition results are read-only')),
+  ];
+}
 List<Widget> viewMenuExtras(BuildContext context) {
   final s = AppScope.of(context);
   return [
@@ -394,7 +462,23 @@ class MainToolbar extends StatelessWidget {
 }
 
 List<Widget> toolbarFileExtras(BuildContext context, AppCommands cmd) => const [];
-List<Widget> toolbarViewExtras(BuildContext context) => const [];
+List<Widget> toolbarViewExtras(BuildContext context) {
+  final s = AppScope.of(context);
+  return [
+    const SizedBox(height: 24, child: VerticalDivider(width: 12)),
+    SegmentedButton<ViewerTool>(
+      key: const ValueKey('tb-tool'),
+      showSelectedIcon: false,
+      style: const ButtonStyle(visualDensity: VisualDensity.compact),
+      segments: const [
+        ButtonSegment(value: ViewerTool.pan, icon: Icon(Icons.pan_tool_outlined, size: 18), tooltip: 'Pan and select'),
+        ButtonSegment(value: ViewerTool.select, icon: Icon(Icons.highlight_alt, size: 18), tooltip: 'Rectangle selection'),
+      ],
+      selected: {s.tool},
+      onSelectionChanged: (v) => s.setTool(v.first),
+    ),
+  ];
+}
 
 class _PageField extends StatefulWidget {
   const _PageField({required this.state});

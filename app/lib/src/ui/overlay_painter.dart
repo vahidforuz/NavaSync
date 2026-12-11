@@ -28,7 +28,6 @@ class OverlayPainter extends CustomPainter {
     required this.associated,
     required this.hovered,
     required this.scale,
-    this.dragRect,
   });
 
   final PageRecognition page;
@@ -40,7 +39,6 @@ class OverlayPainter extends CustomPainter {
   final Set<String> associated;
   final String? hovered;
   final double scale; // current zoom, keeps strokes and labels legible
-  final Rect? dragRect;
 
   bool _on(OverlayLayer l) => layers[l] ?? false;
 
@@ -128,19 +126,6 @@ class OverlayPainter extends CustomPainter {
       }
     }
 
-    if (dragRect != null) {
-      canvas.drawRect(
-          dragRect!,
-          Paint()
-            ..color = selectionColor.withValues(alpha: 0.15)
-            ..style = PaintingStyle.fill);
-      canvas.drawRect(
-          dragRect!,
-          Paint()
-            ..color = selectionColor
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.5 * px);
-    }
   }
 
   void _label(Canvas canvas, String text, Offset at, Color color, double px) {
@@ -184,9 +169,30 @@ class OverlayPainter extends CustomPainter {
       old.visible != visible ||
       old.hovered != hovered ||
       old.scale != scale ||
-      old.dragRect != dragRect ||
       old.selection.length != selection.length ||
       !old.selection.containsAll(selection) ||
       old.associated.length != associated.length ||
       old.layers.toString() != layers.toString();
+}
+
+/// Rubber band of the rectangle selection.
+class SelectionRectPainter extends CustomPainter {
+  SelectionRectPainter(this.rect, this.scale);
+  final Rect rect;
+  final double scale;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final px = 1 / scale.clamp(0.05, 50);
+    canvas.drawRect(rect, Paint()..color = selectionColor.withValues(alpha: 0.15));
+    canvas.drawRect(
+        rect,
+        Paint()
+          ..color = selectionColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 * px);
+  }
+
+  @override
+  bool shouldRepaint(SelectionRectPainter old) => old.rect != rect || old.scale != scale;
 }

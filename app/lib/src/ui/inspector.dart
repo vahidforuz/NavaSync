@@ -1,0 +1,318 @@
+// Read-only symbol inspector: filters, selection tools, low-confidence
+// navigation and the engine's data for the selected symbols. The engine has
+// no persistent correction API, so nothing here edits recognition results.
+
+import 'package:flutter/material.dart';
+
+import '../models/recognition.dart';
+import '../state/app_state.dart';
+import 'app_scope.dart';
+import 'right_sidebar.dart';
+import 'theme.dart';
+
+class InspectorPanel extends StatelessWidget {
+  const InspectorPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final theme = Theme.of(context);
+    final pr = s.current;
+    if (pr == null || pr.symbols.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          s.hasDocument
+              ? 'No recognised symbols on this page yet. Run a recognition stage (noteheads or later).'
+              : 'No document.',
+          style: theme.textTheme.bodySmall,
+        ),
+      );
+    }
+    final low = s.lowConfidenceSymbols;
+    final selected = [for (final id in s.selection) if (pr.symbol(id) != null) pr.symbol(id)!];
+    return ListView(
+      key: const ValueKey('inspector'),
+      children: [
+        _Filters(state: s, page: pr),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              TextButton.icon(
+                key: const ValueKey('insp-select-all'),
+                onPressed: s.selectAll,
+                icon: const Icon(Icons.select_all, size: 16),
+                label: Text('Select all (${s.visibleSymbols.length})'),
+              ),
+              TextButton.icon(
+                key: const ValueKey('insp-clear'),
+                onPressed: s.selection.isEmpty ? null : s.clearSelection,
+                icon: const Icon(Icons.deselect, size: 16),
+                label: const Text('Clear'),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Low confidence (< ${s.lowConfidenceThreshold.toStringAsFixed(2)}) or ambiguous: ${low.length}',
+                  style: theme.textTheme.labelMedium,
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('insp-prev-low'),
+                tooltip: 'Previous (Shift+F3)',
+                icon: const Icon(Icons.keyboard_arrow_up),
+                onPressed: low.isEmpty ? null : () => s.nextLowConfidence(backwards: true),
+              ),
+              IconButton(
+                key: const ValueKey('insp-next-low'),
+                tooltip: 'Next (F3)',
+                icon: const Icon(Icons.keyboard_arrow_down),
+                onPressed: low.isEmpty ? null : () => s.nextLowConfidence(),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Slider(
+            value: s.lowConfidenceThreshold,
+            divisions: 20,
+            label: s.lowConfidenceThreshold.toStringAsFixed(2),
+            onChanged: s.setLowConfidenceThreshold,
+          ),
+        ),
+        const Divider(),
+        if (selected.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text('Click a symbol to inspect it. Ctrl+click toggles, Shift+click adds; use the selection '
+                'tool to drag a rectangle.', style: theme.textTheme.bodySmall),
+          )
+        else if (selected.length == 1)
+          SymbolDetails(symbol: selected.first, page: pr, state: s)
+        else
+          _SelectionList(symbols: selected, state: s),
+      ],
+    );
+  }
+}
+
+class _Filters extends StatelessWidget {
+  const _Filters({required this.state, required this.page});
+  final AppState state;
+  final PageRecognition page;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final theme = Theme.of(context);
+    final kinds = {for (final x in page.symbols) x.kind}.toList()..sort((a, b) => a.index.compareTo(b.index));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Filter by type', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final k in kinds)
+                FilterChip(
+                  key: ValueKey('filter-${k.engineName}'),
+                  label: Text('${k.label} ${page.symbols.where((x) => x.kind == k).length}'),
+                  avatar: CircleAvatar(backgroundColor: symbolColor(k), radius: 5),
+                  selected: s.visibleKinds.contains(k),
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) => s.toggleKind(k, v),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text('Minimum confidence ${s.minConfidence.toStringAsFixed(2)}', style: theme.textTheme.labelMedium),
+          Slider(
+            key: const ValueKey('filter-min-confidence'),
+            value: s.minConfidence,
+            divisions: 20,
+            label: s.minConfidence.toStringAsFixed(2),
+            onChanged: s.setMinConfidence,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectionList extends StatelessWidget {
+  const _SelectionList({required this.symbols, required this.state});
+  final List<RecognizedSymbol> symbols;
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final byKind = <SymbolKind, int>{};
+    for (final x in symbols) {
+      byKind[x.kind] = (byKind[x.kind] ?? 0) + 1;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        PropertyTable(title: '${symbols.length} symbols selected', [
+          for (final e in byKind.entries) (e.key.label, '${e.value}'),
+          (
+            'Mean confidence',
+            (symbols.fold<double>(0, (a, x) => a + x.confidence) / symbols.length).toStringAsFixed(3)
+          ),
+        ]),
+        for (final x in symbols.take(200))
+          ListTile(
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            leading: CircleAvatar(backgroundColor: symbolColor(x.kind), radius: 5),
+            title: Text('${x.id} · ${x.kind.label} ${x.subtype}'),
+            trailing: Text(x.confidence.toStringAsFixed(2), style: theme.textTheme.labelSmall),
+            onTap: () {
+              state.select(x.id);
+              state.centerOn(x.boundsIn(state.primaryView.space));
+            },
+          ),
+        if (symbols.length > 200)
+          Padding(padding: const EdgeInsets.all(8), child: Text('… and ${symbols.length - 200} more')),
+      ],
+    );
+  }
+}
+
+/// Everything the engine reports about one symbol.
+class SymbolDetails extends StatelessWidget {
+  const SymbolDetails({super.key, required this.symbol, required this.page, required this.state});
+  final RecognizedSymbol symbol;
+  final PageRecognition page;
+  final AppState state;
+
+  String _r(Rect r) => 'x ${r.left.toInt()}, y ${r.top.toInt()}, ${r.width.toInt()} × ${r.height.toInt()}';
+  String _p(Offset o) => '(${o.dx.toStringAsFixed(1)}, ${o.dy.toStringAsFixed(1)})';
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final x = symbol;
+    final theme = Theme.of(context);
+    final rels = page.relationshipsOf(x.id);
+    final associated = page.associated(x.id).toList()..sort();
+    final warnings = <String>[
+      if (x.status != 'recognized') 'Recognition status: ${x.status}',
+      if (x.confidence < s.lowConfidenceThreshold) 'Confidence below ${s.lowConfidenceThreshold.toStringAsFixed(2)}',
+      if (x.staffIndex < 0) 'Not associated with a staff',
+      for (final r in rels)
+        if (r.ambiguous) 'Ambiguous ${r.kind.replaceAll('_', '–')} relationship ${r.from} → ${r.to}',
+      for (final w in page.warnings)
+        if (RegExp('\\b${RegExp.escape(x.id)}\\b').hasMatch(w)) w,
+    ];
+    Widget link(String id) {
+      final other = page.symbol(id);
+      return ActionChip(
+        key: ValueKey('assoc-$id'),
+        avatar: other == null ? null : CircleAvatar(backgroundColor: symbolColor(other.kind), radius: 5),
+        label: Text(other == null ? id : '$id ${other.kind.label.toLowerCase()}'),
+        visualDensity: VisualDensity.compact,
+        onPressed: other == null
+            ? null
+            : () {
+                s.select(id);
+                s.centerOn(other.boundsIn(s.primaryView.space));
+              },
+      );
+    }
+
+    return Column(
+      key: ValueKey('details-${x.id}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+          child: Row(
+            children: [
+              CircleAvatar(backgroundColor: symbolColor(x.kind), radius: 7),
+              const SizedBox(width: 8),
+              Text(x.id, style: theme.textTheme.titleMedium),
+              const SizedBox(width: 8),
+              Expanded(child: Text('${x.kind.label} · ${x.subtype}', style: theme.textTheme.bodyMedium)),
+              IconButton(
+                tooltip: 'Centre in view',
+                icon: const Icon(Icons.center_focus_strong, size: 18),
+                onPressed: () => s.centerOn(x.boundsIn(s.primaryView.space)),
+              ),
+            ],
+          ),
+        ),
+        PropertyTable([
+          ('Identifier', x.id),
+          ('Type', x.typeName),
+          ('Class', x.subtype.isEmpty ? '—' : x.subtype),
+          ('Status', x.status),
+          ('Confidence', x.confidence.toStringAsFixed(3)),
+          ('Page', '${x.pageIndex + 1}'),
+          ('Staff', x.staffIndex < 0 ? 'none' : '${x.staffIndex}'),
+          ('Bounds (deskewed)', _r(x.bounds)),
+          ('Centre (deskewed)', _p(x.center)),
+          ('Bounds (original)', _r(x.originalBounds)),
+          ('Centre (original)', _p(x.originalCenter)),
+          if (page.restored) ('Source', 'restored from project'),
+        ]),
+        PropertyTable(
+          title: 'Alternative classifications',
+          x.alternatives.isEmpty
+              ? [('—', 'none reported')]
+              : [for (final a in x.alternatives) (a.label, a.confidence.toStringAsFixed(3))],
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Text('Associated symbols', style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: associated.isEmpty
+              ? Text('None', style: theme.textTheme.bodySmall)
+              : Wrap(spacing: 4, runSpacing: 4, children: [for (final id in associated) link(id)]),
+        ),
+        PropertyTable(
+          title: 'Relationships',
+          rels.isEmpty
+              ? [('—', 'none')]
+              : [
+                  for (final r in rels)
+                    (
+                      r.kind.replaceAll('_', ' → '),
+                      '${r.from} → ${r.to} · ${r.confidence.toStringAsFixed(2)}${r.ambiguous ? ' · ambiguous' : ''}'
+                    ),
+                ],
+        ),
+        PropertyTable(
+          title: 'Attributes (engine)',
+          [for (final e in x.attributes.entries) (e.key, e.value == e.value.roundToDouble() ? e.value.toInt().toString() : e.value.toStringAsFixed(3))],
+        ),
+        PropertyTable(title: 'Recognition warnings', warnings.isEmpty ? [('—', 'none')] : [for (final w in warnings) ('⚠', w)]),
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Text(
+            'Read-only: the engine does not yet support persistent recognition corrections.',
+            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+          ),
+        ),
+      ],
+    );
+  }
+}
