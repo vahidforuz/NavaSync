@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/pipeline.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
+import 'overlay_painter.dart';
 
 class CentralWorkspace extends StatelessWidget {
   const CentralWorkspace({super.key});
@@ -178,6 +179,7 @@ class _PaneBody extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               RawImage(image: image, filterQuality: FilterQuality.medium, fit: BoxFit.fill),
+              ScoreOverlay(view: view),
             ],
           ),
         ),
@@ -216,6 +218,43 @@ class _Message extends StatelessWidget {
               ],
               if (action != null) ...[const SizedBox(height: 12), action!],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// GUI overlay of one pane, repainted when the zoom changes so that strokes
+/// and labels keep a constant on-screen size.
+class ScoreOverlay extends StatelessWidget {
+  const ScoreOverlay({super.key, required this.view});
+  final ScoreView view;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final page = s.current;
+    if (page == null) return const SizedBox.shrink();
+    final visible = s.visibleSymbols;
+    final selection = Set<String>.of(s.selection);
+    final associated = s.associatedWithSelection;
+    final layers = Map<OverlayLayer, bool>.of(s.overlays);
+    return IgnorePointer(
+      child: ListenableBuilder(
+        listenable: s.transform,
+        builder: (context, _) => CustomPaint(
+          key: ValueKey('overlay-${view.name}'),
+          painter: OverlayPainter(
+            page: page,
+            space: view.space,
+            layers: layers,
+            opacity: s.overlayOpacity,
+            visible: visible,
+            selection: selection,
+            associated: associated,
+            hovered: s.hovered,
+            scale: s.zoom,
           ),
         ),
       ),

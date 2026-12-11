@@ -260,7 +260,19 @@ class AppMenuBar extends StatelessWidget {
 List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) => const [];
 List<Widget> editMenu(BuildContext context, AppCommands cmd) =>
     [const MenuItemButton(onPressed: null, child: Text('Nothing to edit: recognition results are read-only'))];
-List<Widget> viewMenuExtras(BuildContext context) => const [];
+List<Widget> viewMenuExtras(BuildContext context) {
+  final s = AppScope.of(context);
+  return [
+    SubmenuButton(menuChildren: [
+      for (final l in OverlayLayer.values)
+        CheckboxMenuButton(
+          value: s.overlays[l] ?? false,
+          onChanged: (v) => s.setOverlay(l, v ?? false),
+          child: Text(l.label),
+        ),
+    ], child: const Text('Overlays')),
+  ];
+}
 List<Widget> recognitionMenuExtras(BuildContext context, AppCommands cmd) {
   final s = AppScope.of(context);
   final doc = s.hasDocument && !s.running;

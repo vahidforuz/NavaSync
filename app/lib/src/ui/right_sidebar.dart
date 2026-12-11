@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/pipeline.dart';
 import 'app_scope.dart';
+import 'overlay_controls.dart';
 
 class RightSidebar extends StatelessWidget {
   const RightSidebar({super.key});
@@ -10,11 +11,11 @@ class RightSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return const DefaultTabController(
-      length: 1,
+      length: 2,
       child: Column(
         children: [
-          TabBar(tabs: [Tab(height: 34, text: 'Properties')]),
-          Expanded(child: TabBarView(children: [PropertiesPanel()])),
+          TabBar(tabs: [Tab(height: 34, text: 'Properties'), Tab(height: 34, text: 'Overlays')]),
+          Expanded(child: TabBarView(children: [PropertiesPanel(), OverlayControls()])),
         ],
       ),
     );
