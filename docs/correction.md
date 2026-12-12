@@ -440,3 +440,44 @@ Tests:
   a re-run from deskew, export, discard and import;
 * `app/test/correction_persistence_test.dart` covers the GUI, the project
   round trip, version 1 migration and rejected re-recognition candidates.
+
+## End-to-end acceptance scenario
+
+`app/test/acceptance_correction_test.dart` runs the 20-step workflow
+through the GUI with the native engine:
+
+1. Import.
+2. Run the pipeline.
+3. Find a missed head.
+4. Enter correction mode (Ctrl+E).
+5. Select Add Notehead.
+6. Click the missed head.
+7. Confirm or adjust its box.
+8. Check the overlay.
+9. Check the engine JSON.
+10. Attach the staff and stem.
+11. Draw a missing stem.
+12. Reclassify a symbol from the context menu.
+13. Delete a symbol with the Delete key.
+14. Undo and redo with the keyboard.
+15. Save.
+16. Close and reopen.
+17. Check that the corrections are preserved.
+18. Export.
+19. Reprocess twice keeping corrections.
+20. Check that nothing is duplicated or invalid.
+
+Missed detections are real: a first run records the heads with default
+parameters, then `notehead.min_confidence` is raised so that about a fifth
+of them are not detected. The last reprocessing restores the default
+threshold, so the automatic detector finds the corrected head again; the
+user's head must remain the only one there.
+
+```bash
+cd app
+flutter test test/acceptance_correction_test.dart            # generated sample scan
+NAVASYNC_ACCEPTANCE_SCORE=/path/to/score.png \
+  flutter test test/acceptance_correction_test.dart          # any local scan
+```
+
+Each step prints an `[acceptance] step N: …` line.
