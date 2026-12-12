@@ -12,6 +12,7 @@
 #include "navasync/recognition/accidental/accidental_recognition.hpp"
 #include "navasync/recognition/barline/barline_recognition.hpp"
 #include "navasync/recognition/key/key_signature.hpp"
+#include "navasync/recognition/time/time_signature.hpp"
 #include "navasync/recognition/beam/beam_flag_detection.hpp"
 #include "navasync/recognition/clef/clef_recognition.hpp"
 #include "navasync/recognition/rest/rest_recognition.hpp"
@@ -62,6 +63,9 @@ struct RecognitionConfig {
   /// Key signatures (step 13.1): run with the accidental stage, after all
   /// stages, on the final graph.
   KeySignatureConfig key_signature;
+  /// Time signatures (step 13.2): run with the barline stage, on the final
+  /// graph.
+  TimeSignatureConfig time_signature;
 
   [[nodiscard]] Status validate() const;
   [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
@@ -107,6 +111,8 @@ struct SymbolRecognitionResult {
   /// Key signatures of the page (step 13.1); the accidentals' "context"
   /// attribute in the graph follows them.
   KeySignatureResult key_signatures;
+  /// Time signatures of the page (step 13.2); the graph is not modified.
+  TimeSignatureResult time_signatures;
   /// Noteheads re-classified from stem evidence.
   std::size_t noteheads_retyped = 0;
   /// Noteheads removed because they lie inside a recognised clef (with the

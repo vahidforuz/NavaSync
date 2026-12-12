@@ -25,6 +25,7 @@ add_library(navasync_core
   src/recognition/accidental/accidental_export.cpp
   src/recognition/barline/barline_recognition.cpp
   src/recognition/key/key_signature.cpp
+  src/recognition/time/time_signature.cpp
   src/recognition/measure/measure_reconstruction.cpp
   src/recognition/measure/measure_export.cpp
   src/recognition/symbol_recognition.cpp

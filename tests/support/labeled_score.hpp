@@ -164,6 +164,9 @@ class LabeledScoreBuilder {
   int augmentationDot(int staff, int head_x, int step);
   int staccato(int staff, int head_x, int step, bool above);
   int timeSignature(int staff, int x, int top = 4, int bottom = 4);
+  /// Common time (a "C" centred on the middle line, left edge x) or cut
+  /// time (the C crossed by a vertical stroke).
+  int commonTime(int staff, int x, bool cut = false);
   int text(cv::Point origin, const std::string& s, double scale, int thickness);
   int slur(int staff, int x0, int x1, int step, bool above);
 

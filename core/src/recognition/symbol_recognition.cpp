@@ -50,6 +50,7 @@ Status RecognitionConfig::validate() const {
   if (auto st = accidental.validate(); !st) return st;
   if (auto st = barline.validate(); !st) return st;
   if (auto st = key_signature.validate(); !st) return st;
+  if (auto st = time_signature.validate(); !st) return st;
   return okStatus();
 }
 
@@ -645,6 +646,13 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     r.key_signatures = std::move(keys).value();
     applyKeySignatureContexts(r.graph, r.key_signatures);
     collectWarnings(r, RecognitionStage::kAccidentals, r.key_signatures.warnings);
+  }
+  if (config_.stageEnabled(RecognitionStage::kBarlines)) {
+    // Time signatures from the image, placed with the barlines and notes.
+    auto times = recognizeTimeSignatures(input, r.graph, config_.time_signature);
+    if (!times) return times.error();
+    r.time_signatures = std::move(times).value();
+    collectWarnings(r, RecognitionStage::kBarlines, r.time_signatures.warnings);
   }
   r.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   NAVASYNC_LOG(kInfo, "recognition", "page " << r.page_index << ": " << r.graph.symbols().size() << " symbols, "

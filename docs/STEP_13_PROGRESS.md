@@ -78,13 +78,39 @@ Branch `feature/13-key-time-signature` (from `feature/12-barline-measure-detecti
   - mixed sharps and flats → the group ends at the first type change.
 - No JSON export, overlay, C ABI or GUI yet.
 
-## Remaining (13.2+)
-1. Time signature recognition (common/cut time, numeric).
-2. Musical context: key, time and clef per measure; carry keys across pages (`initial_fifths`).
-3. Exports, JSON, overlays.
-4. C ABI, Dart FFI, Flutter GUI.
-5. Manual signature correction.
-6. Evaluation (label key and time signatures in the generator).
+## 13.2 Time signature recognition (native C++) — done
+
+### Completed
+- Image-based recognition on the healed staff-removed image (`recognizeTimeSignatures(input, graph, config)`): staff-band connected components clustered horizontally (digits of one number merged across wider gaps unless a key-signature accidental or clef is there).
+- Numeric: two digit rows must fill the upper/lower staff halves (height 1.35–2.7 d, edges within 0.75 d of the lines). Digits split by column gaps, touching digits split at the thinnest column; each classified by normalised correlation against 120 rendered prototypes (4 Hershey fonts × 3 weights) with a hole-count check. Readings combine best/second choices; meters must be valid (numerator 1–32, denominator power of 2). 2/4, 3/4, 4/4, 5/4, 6/8, 7/8, 9/8, 12/8, 3/2, 3/16, 12/16 tested.
+- Common (C) and cut time (C + vertical stroke) by shape (left bowl, top/bottom arcs, open right side, no hole); display type kept (`numeric`/`common`/`cut`).
+- Not signatures: small numbers (fingering, tuplet, measure numbers) and text fail size/position; candidates with notes between the previous barline (or staff start) and them are rejected ("not at a measure start").
+- Roles per staff slot: initial, change, repeated, courtesy (after the last note of a system; effective at the next system, warned if not restated). Segments + `meterAt(staff, x)`; nullopt when unknown — 4/4 is never assumed. `TimeSignatureConfig::initial` carries a meter from the previous page.
+- Grand staves/systems: each staff read independently; disagreement or a missing counterpart is warned; agreement on all staves upgrades an ambiguous reading.
+- Ambiguous/unknown kept with alternatives and digit scores; rejected candidates listed with reasons.
+- Manual work: candidates over verified/user-edited symbols are rejected; the graph is never modified (overlapping automatic symbols listed as `conflicts`).
+- `associateTimeSignatures(result, measures)` sets `measure_id` / `measure_index` from `buildMeasures`.
+
+### Files
+- `core/include/navasync/recognition/time/time_signature.hpp`, `core/src/recognition/time/time_signature.cpp` (new)
+- `symbol_recognition.hpp/.cpp` (config `time_signature`, result `time_signatures`; runs with the barline stage after the final graph), `core/CMakeLists.txt`
+- `tests/unit/test_time_signature.cpp` (new), `tests/support/labeled_score.hpp/.cpp` (`commonTime()` drawer), `tests/CMakeLists.txt`
+
+### Tests (2026-12-12)
+- 18 new tests (digit classifier, 11 numeric meters, common/cut, styles 1–2 × interlines 14/20/28, change/repeated/courtesy + measure association, distractor numbers/text + mid-measure digits, grand staff, carried meter, verified symbol). Full suite 407/407 pass.
+- Bach Invention 5 (real scan, common time): the C on both staves of system 1 recognised; no false positives (before the C-shape tuning, an unrecognised eighth rest gave a false C — fixed by width/aspect limits).
+
+### Known limitations
+- Prototypes are Hershey fonts; engraved music-font digits are untested on real scans (only one real page, with a C).
+- Digits merged with neighbouring symbols (gap < 0.25 d) or broken by heavy staff-line removal can fail; additive (3+2/8) and fractional signatures are not supported.
+- Measure association is an API only; not yet called by the pipeline/exports.
+
+## Remaining (13.3+)
+1. Musical context: key, time and clef per measure; carry key/meter across pages (`initial_fifths`, `initial`); call `associateTimeSignatures` in the pipeline.
+2. Exports, JSON, overlays.
+3. C ABI, Dart FFI, Flutter GUI.
+4. Manual key/time signature correction.
+5. Evaluation (label key and time signatures in the generator / real annotations).
 
 ## Next task
-13.2: native time signature recognition in `core/src/recognition/time/`, reusing `KeySignatureResult` (a time signature follows the key signature) and the measure model. Then add `key_signature.json` / `time_signature.json` export.
+13.3: musical context reconstruction — per-measure clef/key/meter from `KeySignatureResult`, `TimeSignatureResult` and `MeasureStructure`, carried across pages, with `key_signature.json` / `time_signature.json` export.

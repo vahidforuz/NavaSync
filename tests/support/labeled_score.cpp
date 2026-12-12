@@ -803,6 +803,20 @@ int LabeledScoreBuilder::timeSignature(int staff, int x, int top, int bottom) {
   return add(g, ink);
 }
 
+int LabeledScoreBuilder::commonTime(int staff, int x, bool cut) {
+  const double dd = d(staff);
+  const cv::Point2d c(x + 0.8 * dd, stepY(staff, 4));
+  Ink ink(c, iround(3 * dd));
+  cv::ellipse(ink.m, ink.L(c), cv::Size(iround(0.7 * dd), iround(0.95 * dd)), 0, 50, 310, 255,
+              std::max(2, iround(0.26 * dd)), cv::LINE_8);
+  ink.ellipse({c.x + 0.45 * dd, c.y - 0.62 * dd}, 0.2 * dd, 0.2 * dd, 0);  // ball of the upper end
+  if (cut) ink.line({c.x + 0.1 * dd, c.y - 1.6 * dd}, {c.x + 0.1 * dd, c.y + 1.6 * dd}, std::max(2.0, 0.16 * dd));
+  GtSymbol g;
+  g.subtype = "time_signature";
+  g.staff = staff;
+  return add(g, ink);
+}
+
 int LabeledScoreBuilder::text(cv::Point origin, const std::string& str, double scale, int thickness) {
   int baseline = 0;
   const cv::Size sz = cv::getTextSize(str, cv::FONT_HERSHEY_TRIPLEX, scale, thickness, &baseline);
