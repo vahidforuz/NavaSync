@@ -13,6 +13,7 @@
 #include "navasync/correction/correction_json.hpp"
 #include "navasync/correction/local_recognition.hpp"
 #include "navasync/correction/manual_symbols.hpp"
+#include "navasync/correction/region_recognition.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "recognition_fixture.hpp"
 #include "synthetic_score.hpp"
@@ -429,4 +430,100 @@ TEST(CorrectionPipeline, AmbiguousRelationshipsCanBeResolved) {
   // Undo brings both candidates back.
   ASSERT_TRUE(ed.undo());
   EXPECT_EQ(ambiguous(ed.graph()), 2);
+}
+
+// --- substep 6: localised re-recognition ---------------------------------------------------
+
+TEST(CorrectionPipeline, RegionReRecognitionRestoresRemovedSymbols) {
+  const auto& [r, in] = page301();
+  const SymbolGraph& full = r.recognition.graph;
+  // A region around the middle of the first staff.
+  const auto& staff = in.staves.staves.front();
+  const double il = staff.interlineAt(staff.bounds.x + staff.bounds.width / 2.0);
+  const cv::Rect region(staff.bounds.x + staff.bounds.width / 3, static_cast<int>(staff.bounds.y - 3 * il),
+                        staff.bounds.width / 3, static_cast<int>(staff.bounds.height + 6 * il));
+  std::vector<SymbolId> removed;
+  for (const auto& s : full.symbols()) {
+    if (region.contains(cv::Point(static_cast<int>(s.center.x), static_cast<int>(s.center.y)))) removed.push_back(s.id);
+  }
+  ASSERT_GE(removed.size(), 8u);
+
+  // 1. Nothing removed: every candidate duplicates an existing symbol.
+  auto same = recognizeRegion(in, RecognitionConfig{}, full, region, allRecognitionStages());
+  ASSERT_TRUE(same) << same.error().describe();
+  int dup = 0;
+  for (const auto& c : same->candidates) dup += c.duplicate_of.has_value();
+  EXPECT_GE(dup, static_cast<int>(same->candidates.size()) * 95 / 100);
+
+  // 2. The region's symbols removed (with their relationships): the
+  //    candidates bring them back, relationships included.
+  CorrectionContext ctx;
+  ctx.staves = r.staves;
+  ctx.transform = r.deskew.transform;
+  CorrectionEditor ed(full, ctx);
+  {
+    std::string ops;
+    for (const auto& id : removed) ops += std::string(ops.empty() ? "" : ",") + R"({"op":"delete","id":")" + id.str() + "\"}";
+    ASSERT_TRUE(applyEditRequest(ed, R"({"operations":[)" + ops + "]}"));
+  }
+  auto cand = recognizeRegion(in, RecognitionConfig{}, ed.graph(), region, allRecognitionStages());
+  ASSERT_TRUE(cand) << cand.error().describe();
+  int matched = 0;
+  for (const auto& id : removed) {
+    const MusicalSymbol* orig = full.find(id);
+    for (const auto& c : cand->candidates) {
+      if (c.symbol.type == orig->type && iou(c.symbol.bounds, orig->bounds) > 0.5 && !c.duplicate_of) {
+        ++matched;
+        break;
+      }
+    }
+  }
+  RecordProperty("restored", std::to_string(matched) + "/" + std::to_string(removed.size()));
+  EXPECT_GE(matched, static_cast<int>(removed.size()) * 9 / 10) << matched << "/" << removed.size();
+  EXPECT_FALSE(cand->relationships.empty());
+  const std::string json = regionRecognitionToJson(*cand);
+  EXPECT_NE(json.find("\"format\":\"navasync.region_candidates/1\""), std::string::npos);
+
+  // Accepting them all (as the GUI does): adds with "detected", then the
+  // relationships through placeholders.
+  std::string ops;
+  for (std::size_t i = 0; i < cand->candidates.size(); ++i) {
+    const auto& s = cand->candidates[i].symbol;
+    ops += std::string(i ? "," : "") + R"({"op":"add","detected":true,"confidence":)" + std::to_string(s.confidence) +
+           R"(,"type":")" + std::string(toString(s.type)) + R"(","subtype":")" + s.subtype + R"(","bounds":{"x":)" +
+           std::to_string(s.bounds.x) + R"(,"y":)" + std::to_string(s.bounds.y) + R"(,"width":)" +
+           std::to_string(s.bounds.width) + R"(,"height":)" + std::to_string(s.bounds.height) + R"(},"staff_index":)" +
+           std::to_string(s.staff_index) + R"(,"allow_duplicate":true})";
+  }
+  for (const auto& rel : cand->relationships) {
+    auto end = [](const RegionEnd& e) { return e.candidate ? "$" + std::to_string(*e.candidate) : e.existing.str(); };
+    ops += R"(,{"op":"relate","from":")" + end(rel.from) + R"(","to":")" + end(rel.to) + R"(","kind":")" +
+           std::string(toString(rel.kind)) + "\"}";
+  }
+  auto res = applyEditRequest(ed, R"({"label":"Re-recognize region","operations":[)" + ops + "]}");
+  ASSERT_TRUE(res) << res.error().describe();
+  int automatic = 0;
+  for (const auto& id : res->added) {
+    const MusicalSymbol* s = ed.graph().find(id);
+    automatic += s->origin == SymbolOrigin::kAutomatic && !s->user_edited && s->confidence > 0;
+  }
+  EXPECT_EQ(automatic, static_cast<int>(res->added.size()));
+  for (const auto& i : validateGraph(ed.graph(), static_cast<int>(ctx.staves.staves.size()))) {
+    EXPECT_NE(i.severity, GraphIssue::Severity::kError) << i.message;
+  }
+
+  // 3. Verified symbols are protected, and only the requested kinds come back.
+  CorrectionEditor ed2(full, ctx);
+  const SymbolId head = *std::find_if(removed.begin(), removed.end(), [](const SymbolId& id) { return id.type == SymbolType::kNotehead; });
+  ASSERT_TRUE(applyEditRequest(ed2, R"({"operations":[{"op":"update","id":")" + head.str() + R"(","verified":true}]})"));
+  auto prot = recognizeRegion(in, RecognitionConfig{}, ed2.graph(), region, {RecognitionStage::kNoteheads});
+  ASSERT_TRUE(prot);
+  bool sawProtected = false;
+  for (const auto& c : prot->candidates) {
+    EXPECT_EQ(c.symbol.type, SymbolType::kNotehead);
+    if (c.duplicate_of == head) sawProtected = c.is_protected;
+  }
+  EXPECT_TRUE(sawProtected);
+  EXPECT_FALSE(recognizeRegion(in, RecognitionConfig{}, full, cv::Rect(-50, -50, 10, 10), allRecognitionStages()));
+  EXPECT_FALSE(recognizeRegion(in, RecognitionConfig{}, full, region, {}));
 }

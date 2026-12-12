@@ -122,7 +122,10 @@ class CorrectionDraft {
   /// user_edited, no confidence). The type must be a symbol kind; `bounds`,
   /// `center` and the original coordinates must be set (see placeSymbol).
   /// Refuses probable duplicates (findDuplicates) unless `allow_duplicate`.
-  Result<SymbolId> add(MusicalSymbol symbol, bool allow_duplicate = false);
+  /// With `detected`, the symbol comes from re-running a recogniser and was
+  /// accepted by the user: it keeps origin automatic and its confidence
+  /// (it still gets a new id above kManualIdBase).
+  Result<SymbolId> add(MusicalSymbol symbol, bool allow_duplicate = false, bool detected = false);
   /// Replaces the symbol with the same id (type and id cannot change; to
   /// change the type, delete and add). Marks it user_edited.
   Status update(MusicalSymbol symbol);

@@ -9,6 +9,7 @@
 #include "navasync/common/logging.hpp"
 #include "navasync/correction/correction_json.hpp"
 #include "navasync/correction/manual_symbols.hpp"
+#include "navasync/correction/region_recognition.hpp"
 #include "navasync/io/json_reader.hpp"
 #include "navasync/io/json_writer.hpp"
 #include "navasync/navasync_c.h"
@@ -895,6 +896,49 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     auto r = proposeFlag(input, graph, stem, point, req["count"].asInt(1));
     if (!r) return r.error();
     return proposalToJson(*r);
+  }
+  if (action == "region") {
+    // Re-recognition of a region: candidates to accept or reject.
+    const JsonValue& b = req["bounds"];
+    const double w = b["width"].asNumber(0), h = b["height"].asNumber(0);
+    if (!(w > 0 && h > 0)) return makeError(ErrorCode::kInvalidArgument, "bounds need a positive size");
+    CoordinateSpace sp = CoordinateSpace::kProcessed;
+    if (req.has("space") && !parseCoordinateSpace(req["space"].asString(), sp)) {
+      return makeError(ErrorCode::kInvalidArgument, "space must be \"original\" or \"processed\"");
+    }
+    const double x = b["x"].asNumber(), y = b["y"].asNumber();
+    cv::Rect region(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), static_cast<int>(std::ceil(w)),
+                    static_cast<int>(std::ceil(h)));
+    if (sp == CoordinateSpace::kOriginal) {
+      // A region keeps covering what the user framed: the deskewed box of
+      // its four mapped corners.
+      double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+      for (const Point p : {Point(x, y), Point(x + w, y), Point(x, y + h), Point(x + w, y + h)}) {
+        const Point q = input.transform.toTarget(p);
+        x0 = std::min(x0, q.x);
+        y0 = std::min(y0, q.y);
+        x1 = std::max(x1, q.x);
+        y1 = std::max(y1, q.y);
+      }
+      region = cv::Rect(static_cast<int>(std::floor(x0)), static_cast<int>(std::floor(y0)),
+                        static_cast<int>(std::ceil(x1 - x0)), static_cast<int>(std::ceil(y1 - y0)));
+    }
+    std::vector<RecognitionStage> stages;
+    if (!req.has("stages")) stages = allRecognitionStages();
+    for (const auto& v : req["stages"].items()) {
+      RecognitionStage st{};
+      if (v.asString() == "all") {
+        stages = allRecognitionStages();
+        break;
+      }
+      if (!parseRecognitionStage(v.asString(), st)) {
+        return makeError(ErrorCode::kInvalidArgument, "unknown recognition stage '" + v.asString() + "'");
+      }
+      stages.push_back(st);
+    }
+    auto r = recognizeRegion(input, config, graph, region, stages);
+    if (!r) return r.error();
+    return regionRecognitionToJson(*r);
   }
   if (action == "links") {
     auto id = SymbolId::parse(req["id"].asString());

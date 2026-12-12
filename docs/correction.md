@@ -37,7 +37,9 @@ Each tool has a tooltip, and the toolbar shows the active tool's
 instructions. **Escape** first abandons the operation in progress, then
 returns to the Select tool, then clears the selection. Single-letter keys
 work only in correction mode and never while a text field has focus. Tools
-of a later implementation step are shown disabled. Letter keys: V select,
+of a later implementation step are shown disabled. Tool options (snap to
+ink, beam from selected stems, stages to re-recognise) and the current hint
+appear in a second row under the tools. Letter keys: V select,
 H pan, N notehead, S stem, B beam, F flag, C clef, R rest.
 
 ## Provenance and visualisation
@@ -299,6 +301,46 @@ Assist request for suggestions: `{"action": "links", "id": "N12"}` →
 `navasync.link_suggestions/1` (`links` with from, to, kind, reason and
 distance in staff spaces; `staff_index`, `staff_alternatives`). Edit
 operation: `{"op": "resolve", "from": "N12", "to": "S4"}`.
+
+## Re-recognising a region
+
+With the *Re-recognize region* tool, choose the kinds of symbols in the
+options row (noteheads, stems, beams and flags, clefs, rests; all by
+default), then drag a rectangle. The engine (`recognizeRegion`) runs every
+existing recognition stage on the region, enlarged by three staff spaces of
+context, using the page's staff-removed images (stems need noteheads, beams
+need stems). It returns the detections of the chosen kinds whose centre lies
+in the region. A region drawn on the original page is converted to the
+deskewed box of its four mapped corners. Nothing changes until the user
+applies.
+
+The candidates appear on the page (accepted: cyan, rejected: grey,
+protected: red) and in a panel:
+
+* new detections are accepted by default;
+* a detection matching an existing symbol is not accepted by default.
+  Accepting it lets the detection replace that symbol's geometry and class,
+  keeping its id;
+* a detection matching a *verified* symbol is protected and can only be
+  rejected.
+
+*Apply* (Enter) makes one transaction. New detections are added with
+automatic provenance, their recogniser confidence and a new id (`add` with
+`"detected": true`). Matches the user accepted update their symbol. The
+recognisers' relationships are created whenever one end is a newly added
+detection; the other end may be an existing symbol that a detection
+matched. Escape discards the candidates. Assist request:
+`{"action": "region", "bounds": {...}, "space": "original", "stages":
+["noteheads", "stems"]}` → `navasync.region_candidates/1`.
+
+## History
+
+Every operation is one command (a transaction of primitive changes). Undo
+reverts it entirely; a refused transaction changes nothing and is not
+recorded. A new change clears the redo stack. Each page has its own history.
+The toolbar's history menu lists the transactions with their times; choosing
+one returns to the state right after it (*Undo all corrections of this page*
+returns to the automatic result).
 
 Undo is Ctrl/Cmd+Z; redo is Ctrl/Cmd+Shift+Z or Ctrl+Y (correction mode
 only, not in text fields).

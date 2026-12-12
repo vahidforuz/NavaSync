@@ -233,7 +233,7 @@ void CorrectionDraft::record(GraphChange change) {
   changes_.push_back(std::move(change));
 }
 
-Result<SymbolId> CorrectionDraft::add(MusicalSymbol s, bool allow_duplicate) {
+Result<SymbolId> CorrectionDraft::add(MusicalSymbol s, bool allow_duplicate, bool detected) {
   if (!isSymbolKind(s.type)) return makeError(ErrorCode::kInvalidArgument, "unsupported symbol type for addition");
   if (s.bounds.width <= 0 || s.bounds.height <= 0) {
     return makeError(ErrorCode::kInvalidArgument, "the symbol needs a non-empty bounding box");
@@ -253,10 +253,16 @@ Result<SymbolId> CorrectionDraft::add(MusicalSymbol s, bool allow_duplicate) {
   }
   s.id = editor_->allocateId(s.type);
   s.page_index = editor_->context_.page_index;
-  s.origin = SymbolOrigin::kManual;
-  s.user_edited = true;
-  s.confidence = 0.0;  // no recognition confidence for manual symbols
-  s.alternatives.clear();
+  if (detected) {
+    s.origin = SymbolOrigin::kAutomatic;
+    s.user_edited = false;
+    s.confidence = std::clamp(s.confidence, 0.0, 1.0);
+  } else {
+    s.origin = SymbolOrigin::kManual;
+    s.user_edited = true;
+    s.confidence = 0.0;  // no recognition confidence for manual symbols
+    s.alternatives.clear();
+  }
   record(GraphChange{std::nullopt, s, std::nullopt, false});
   return s.id;
 }

@@ -135,6 +135,10 @@ class AppState extends ChangeNotifier {
   LinkSuggestionsInfo? linkSuggestions;
   (String, String)? _pendingLink;
 
+  /// Re-recognize region: the stages to run, and the candidates found.
+  Set<String> regionStages = {...regionStageNames.keys};
+  RegionCandidates? regionResult;
+
   /// Lets helpers outside this class (correction operations) notify.
   void changed() => notifyListeners();
   final Map<int, ui.Image> thumbnails = {};
@@ -738,6 +742,7 @@ class AppState extends ChangeNotifier {
     correctionMessage = null;
     draft = null;
     linkSource = null;
+    regionResult = null;
     addLog(LogLevel.info, 'app', m == InteractionMode.correction ? 'Correction mode on' : 'Correction mode off');
     notifyListeners();
   }
@@ -745,9 +750,10 @@ class AppState extends ChangeNotifier {
   /// Escape in correction mode: abandons the operation in progress, then
   /// returns to the selection tool, then clears the selection.
   void cancelCorrectionOperation() {
-    if (draft != null || linkSource != null) {
+    if (draft != null || linkSource != null || regionResult != null) {
       draft = null;
       linkSource = null;
+      regionResult = null;
       correctionMessage = null;
     } else if (correctionMessage != null) {
       correctionMessage = null;
@@ -765,6 +771,7 @@ class AppState extends ChangeNotifier {
     correctionMessage = null;
     draft = null;
     linkSource = null;
+    regionResult = null;
     notifyListeners();
   }
 

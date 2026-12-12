@@ -32,6 +32,7 @@ add_library(navasync_core
   src/correction/symbol_editor.cpp
   src/correction/local_recognition.cpp
   src/correction/manual_symbols.cpp
+  src/correction/region_recognition.cpp
   src/correction/correction_json.cpp
   src/pipeline/omr_pipeline.cpp
   src/pipeline/page_json.cpp

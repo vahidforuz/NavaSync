@@ -202,3 +202,85 @@ class DraftPanel extends StatelessWidget {
     );
   }
 }
+
+/// Candidates of a region re-recognition: accept or reject each, then apply.
+class RegionPanel extends StatelessWidget {
+  const RegionPanel({super.key, this.maxHeight = 600});
+  final double maxHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final r = s.regionResult;
+    if (r == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final accepted = r.candidates.where((c) => c.accepted).length;
+    String status(RegionCandidateInfo c) {
+      if (c.isProtected) return 'matches verified ${c.duplicateOf}: kept';
+      if (c.duplicateOf != null) return c.accepted ? 'replaces ${c.duplicateOf}' : 'matches ${c.duplicateOf}';
+      return 'new';
+    }
+
+    return Card(
+      key: const ValueKey('region-panel'),
+      elevation: 6,
+      child: Container(
+        width: 400,
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Re-recognised region — ${r.candidates.length} candidate(s)', style: theme.textTheme.titleSmall),
+          Text(
+            'Stages: ${r.stages.map((x) => regionStageNames[x] ?? x).join(', ')}. New detections are accepted by '
+            'default; a match can replace the existing symbol; verified symbols are never replaced.',
+            style: theme.textTheme.bodySmall,
+          ),
+          Wrap(spacing: 4, children: [
+            TextButton(
+                key: const ValueKey('rr-accept-new'),
+                onPressed: () => s.acceptAllNewCandidates(),
+                child: const Text('Accept all new')),
+            TextButton(
+                key: const ValueKey('rr-reject-all'),
+                onPressed: () => s.acceptAllNewCandidates(accepted: false),
+                child: const Text('Reject all')),
+          ]),
+          Flexible(
+            child: ListView(shrinkWrap: true, children: [
+              if (r.candidates.isEmpty) Text('Nothing was recognised here.', style: theme.textTheme.bodySmall),
+              for (final c in r.candidates)
+                CheckboxListTile(
+                  key: ValueKey('rr-cand-${c.key}'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: c.accepted,
+                  onChanged: c.isProtected ? null : (v) => s.setCandidateAccepted(c, v ?? false),
+                  title: Text(
+                    '${c.symbol.kind.label} ${c.symbol.subtype} · ${c.symbol.confidence.toStringAsFixed(2)}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  subtitle: Text(status(c), style: theme.textTheme.bodySmall),
+                  secondary: IconButton(
+                    tooltip: 'Show',
+                    icon: const Icon(Icons.center_focus_strong, size: 16),
+                    onPressed: () => s.centerOn(c.symbol.boundsIn(s.primaryView.space)),
+                  ),
+                ),
+            ]),
+          ),
+          const SizedBox(height: 4),
+          Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+            TextButton(key: const ValueKey('rr-cancel'), onPressed: s.cancelCorrectionOperation, child: const Text('Cancel (Esc)')),
+            FilledButton(
+              key: const ValueKey('rr-apply'),
+              onPressed: accepted == 0 ? null : () => s.applyRegionCandidates(),
+              child: Text('Apply $accepted (Enter)'),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}

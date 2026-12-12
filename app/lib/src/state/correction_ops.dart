@@ -294,6 +294,144 @@ extension CorrectionOps on AppState {
     return ok;
   }
 
+  // --- region re-recognition ----------------------------------------------------
+
+  void setRegionStage(String stage, bool on) {
+    if (on) {
+      regionStages.add(stage);
+    } else {
+      regionStages.remove(stage);
+    }
+    notifyListeners();
+  }
+
+  /// Runs the recognisers again on [rect] (drawn in [space]) with
+  /// surrounding context; the detections become candidates to review.
+  Future<void> recognizeRegion(Rect rect, CoordinateSpace space) async {
+    final e = _engine;
+    if (e == null || !canCorrect || correctionBusy) return;
+    if (regionStages.isEmpty) {
+      _feedback('Choose at least one kind of symbol to recognise.', error: true);
+      notifyListeners();
+      return;
+    }
+    correctionBusy = true;
+    regionResult = null;
+    draft = null;
+    _feedback('Recognising the region…');
+    notifyListeners();
+    try {
+      final j = await e.assist(currentPage, {
+        'action': 'region',
+        'bounds': _box(rect),
+        'space': _space(space),
+        'stages': regionStages.toList(),
+      });
+      final r = RegionCandidates.fromJson(j);
+      regionResult = r;
+      _feedback(r.candidates.isEmpty
+          ? 'Nothing recognised in the region.'
+          : '${r.candidates.length} candidate(s): ${r.newCount} new, ${r.candidates.length - r.newCount} matching existing symbols.');
+    } on EngineException catch (ex) {
+      _feedback('Re-recognition failed: ${ex.message}', error: true);
+    } finally {
+      correctionBusy = false;
+      notifyListeners();
+    }
+  }
+
+  void setCandidateAccepted(RegionCandidateInfo c, bool accepted) {
+    if (c.isProtected && accepted) return;
+    c.accepted = accepted;
+    notifyListeners();
+  }
+
+  void acceptAllNewCandidates({bool accepted = true}) {
+    for (final c in regionResult?.candidates ?? const <RegionCandidateInfo>[]) {
+      c.accepted = accepted && c.duplicateOf == null;
+    }
+    notifyListeners();
+  }
+
+  /// Applies the accepted candidates as one transaction: new detections are
+  /// added (automatic origin, recogniser confidence), accepted duplicates
+  /// replace the existing symbol's geometry and class (same id), and the
+  /// recognisers' relationships touching an added symbol are created.
+  bool applyRegionCandidates() {
+    final r = regionResult;
+    if (r == null) return false;
+    final ops = <Map<String, dynamic>>[];
+    final placeholder = <String, String>{};
+    for (final c in r.candidates) {
+      if (!c.accepted || c.duplicateOf != null) continue;
+      final x = c.symbol;
+      placeholder[c.key] = '\$${ops.length}';
+      ops.add({
+        'op': 'add',
+        'detected': true,
+        'confidence': x.confidence,
+        'type': x.kind.engineName,
+        'subtype': x.subtype,
+        'bounds': _box(x.bounds),
+        'space': 'processed',
+        'staff_index': x.staffIndex < 0 ? null : x.staffIndex,
+        'allow_duplicate': true,
+        'attributes': {
+          for (final e in x.attributes.entries)
+            if (!derivedAttributes.contains(e.key)) e.key: e.value,
+        },
+      });
+    }
+    var replaced = 0;
+    for (final c in r.candidates) {
+      if (!c.replaces || c.isProtected) continue;
+      final x = c.symbol;
+      ++replaced;
+      ops.add({
+        'op': 'update',
+        'id': c.duplicateOf,
+        'subtype': x.subtype,
+        'bounds': _box(x.bounds),
+        'space': 'processed',
+        'staff_index': x.staffIndex < 0 ? null : x.staffIndex,
+      });
+    }
+    String? end(String k) {
+      if (placeholder[k] case final String p) return p;
+      final c = r.byKey(k);
+      if (c == null) return k; // an existing symbol
+      return c.duplicateOf; // the existing symbol it duplicates (or dropped)
+    }
+
+    final added = placeholder.length;
+    for (final (from, to, kind) in r.relationships) {
+      final a = end(from), b = end(to);
+      if (a == null || b == null || (!a.startsWith(r'$') && !b.startsWith(r'$'))) continue;
+      ops.add({'op': 'relate', 'from': a, 'to': b, 'kind': kind});
+    }
+    if (added == 0 && replaced == 0) {
+      _feedback('No candidate accepted: nothing changed.');
+      regionResult = null;
+      notifyListeners();
+      return false;
+    }
+    final ok = applyCorrection(
+            'Re-recognize region ($added added${replaced > 0 ? ', $replaced replaced' : ''})', ops) !=
+        null;
+    if (ok) regionResult = null;
+    notifyListeners();
+    return ok;
+  }
+
+  // --- history -------------------------------------------------------------------
+
+  /// Undoes the [count] most recent transactions.
+  void undoSteps(int count) {
+    for (var i = 0; i < count && corrections.canUndo; i++) {
+      undoCorrection();
+    }
+  }
+
   /// Asks the side panel to show the inspector (context menu "Edit").
   void showInspector() {
     inspectorRequests++;

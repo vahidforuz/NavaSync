@@ -49,8 +49,62 @@ class CorrectionToolbar extends StatelessWidget {
       [CorrectionTool.recognizeRegion],
     ];
     final c = s.corrections;
-    return Container(
-      key: const ValueKey('correction-toolbar'),
+    final optionsRow = Container(
+      key: const ValueKey('correction-options'),
+      height: 36,
+      color: scheme.tertiaryContainer.withValues(alpha: 0.25),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+                if (s.correctionTool == CorrectionTool.addStem) ...[
+                FilterChip(
+                  key: const ValueKey('snap-to-ink'),
+                  label: const Text('Snap to ink'),
+                  visualDensity: VisualDensity.compact,
+                  selected: s.snapToInk,
+                  onSelected: (v) {
+                    s.snapToInk = v;
+                    s.changed();
+                  },
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (s.correctionTool == CorrectionTool.recognizeRegion) ...[
+                for (final e in regionStageNames.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: FilterChip(
+                      key: ValueKey('rr-stage-${e.key}'),
+                      label: Text(e.value),
+                      visualDensity: VisualDensity.compact,
+                      selected: s.regionStages.contains(e.key),
+                      onSelected: (v) => s.setRegionStage(e.key, v),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+              ],
+              if (s.correctionTool == CorrectionTool.addBeam) ...[
+                FilledButton.tonal(
+                  key: const ValueKey('beam-from-stems'),
+                  onPressed: s.selectedStems.isEmpty || s.correctionBusy ? null : s.assistBeamFromSelection,
+                  child: Text('Beam the selected stems (${s.selectedStems.length})'),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Text(
+                s.correctionMessage ?? s.correctionTool.hint,
+                key: const ValueKey('ct-hint'),
+                style: theme.textTheme.bodySmall,
+              ),
+            ]),
+          ),
+        ),
+      ]),
+    );
+    final toolsRow = Container(
       height: 42,
       color: scheme.tertiaryContainer.withValues(alpha: 0.45),
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -87,36 +141,35 @@ class CorrectionToolbar extends StatelessWidget {
                     onPressed: editable && c.canRedo ? s.redoCorrection : null,
                   ),
                 ),
-                const SizedBox(width: 12),
-                if (s.correctionTool == CorrectionTool.addStem) ...[
-                  FilterChip(
-                    key: const ValueKey('snap-to-ink'),
-                    label: const Text('Snap to ink'),
-                    visualDensity: VisualDensity.compact,
-                    selected: s.snapToInk,
-                    onSelected: (v) {
-                      s.snapToInk = v;
-                      s.changed();
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                if (s.correctionTool == CorrectionTool.addBeam) ...[
-                  FilledButton.tonal(
-                    key: const ValueKey('beam-from-stems'),
-                    onPressed: s.selectedStems.isEmpty || s.correctionBusy ? null : s.assistBeamFromSelection,
-                    child: Text('Beam the selected stems (${s.selectedStems.length})'),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  child: Text(
-                    s.correctionMessage ?? s.correctionTool.hint,
-                    key: const ValueKey('ct-hint'),
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall,
-                  ),
+                PopupMenuButton<int>(
+                  key: const ValueKey('ct-history'),
+                  tooltip: 'Correction history',
+                  enabled: c.history.isNotEmpty || c.canRedo,
+                  icon: const Icon(Icons.history, size: 19),
+                  itemBuilder: (_) => [
+                    if (c.canRedo)
+                      PopupMenuItem<int>(enabled: false, height: 30, child: Text('Redo: ${c.redoLabel ?? ''}')),
+                    for (final (i, (label, time)) in c.history.reversed.indexed)
+                      PopupMenuItem<int>(
+                        key: ValueKey('hist-$i'),
+                        value: i,
+                        height: 34,
+                        child: Text(
+                          '${i == 0 ? '● ' : ''}$label  ·  ${time.hour.toString().padLeft(2, '0')}:'
+                          '${time.minute.toString().padLeft(2, '0')}:${time.second.toString().padLeft(2, '0')}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    if (c.history.isNotEmpty)
+                      PopupMenuItem<int>(
+                        key: const ValueKey('hist-all'),
+                        value: c.history.length,
+                        height: 34,
+                        child: const Text('Undo all corrections of this page'),
+                      ),
+                  ],
+                  // Entry i (0 = latest): go back to the state right after it.
+                  onSelected: (i) => s.undoSteps(i),
                 ),
               ]),
             ),
@@ -129,6 +182,11 @@ class CorrectionToolbar extends StatelessWidget {
           ),
         ],
       ),
+    );
+    return Column(
+      key: const ValueKey('correction-toolbar'),
+      mainAxisSize: MainAxisSize.min,
+      children: [toolsRow, optionsRow],
     );
   }
 }

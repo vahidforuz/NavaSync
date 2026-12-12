@@ -122,6 +122,7 @@ const Set<CorrectionTool> availableCorrectionTools = {
   CorrectionTool.delete,
   CorrectionTool.link,
   CorrectionTool.unlink,
+  CorrectionTool.recognizeRegion,
 };
 
 /// A validation issue of the corrected symbol graph (engine).
@@ -229,6 +230,62 @@ class DraftLink {
         'to': newIsFrom ? other : r'$0',
         'kind': kind,
       };
+}
+
+/// Recognition stages offered for region re-recognition (engine names).
+const regionStageNames = {
+  'noteheads': 'Noteheads',
+  'stems': 'Stems',
+  'beams_flags': 'Beams and flags',
+  'clefs': 'Clefs',
+  'rests': 'Rests',
+};
+
+/// One detection of a region re-recognition.
+class RegionCandidateInfo {
+  RegionCandidateInfo(this.key, this.symbol, this.duplicateOf, this.isProtected)
+      // New detections are accepted by default; duplicates are not (the
+      // user may let one replace the existing symbol); protected ones can
+      // only be rejected.
+      : accepted = duplicateOf == null;
+  final String key; // "c0", "c1", ...
+  final RecognizedSymbol symbol;
+  final String? duplicateOf;
+  final bool isProtected;
+  bool accepted;
+
+  bool get replaces => accepted && duplicateOf != null;
+}
+
+/// navasync.region_candidates/1.
+class RegionCandidates {
+  RegionCandidates(this.region, this.stages, this.candidates, this.relationships);
+  factory RegionCandidates.fromJson(Map<String, dynamic> j) {
+    final r = j['region'] as Map<String, dynamic>;
+    return RegionCandidates(
+      Rect.fromLTWH((r['x'] as num).toDouble(), (r['y'] as num).toDouble(), (r['width'] as num).toDouble(),
+          (r['height'] as num).toDouble()),
+      [for (final x in (j['stages'] as List<dynamic>? ?? const [])) x as String],
+      [
+        for (final c in (j['candidates'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          RegionCandidateInfo(c['key'] as String, RecognizedSymbol.fromJson(c['symbol'] as Map<String, dynamic>),
+              c['duplicate_of'] as String?, c['protected'] as bool? ?? false),
+      ],
+      [
+        for (final x in (j['relationships'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          (x['from'] as String, x['to'] as String, x['kind'] as String),
+      ],
+    );
+  }
+
+  /// Region on the processed page.
+  final Rect region;
+  final List<String> stages;
+  final List<RegionCandidateInfo> candidates;
+  final List<(String, String, String)> relationships;
+
+  RegionCandidateInfo? byKey(String key) => candidates.where((c) => c.key == key).firstOrNull;
+  int get newCount => candidates.where((c) => c.duplicateOf == null).length;
 }
 
 /// Relationship suggestions of one symbol (navasync.link_suggestions/1).

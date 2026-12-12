@@ -352,6 +352,13 @@ TEST_F(CApi, AssistedStemsBeamsFlagsClefsAndRests) {
   const std::string links = takeString(ns_session_assist(s_, 0, R"({"action":"links","id":"N1"})"));
   EXPECT_NE(links.find("\"format\":\"navasync.link_suggestions/1\""), std::string::npos) << lastError();
   EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"links","id":"N99999"})"), nullptr);
+  const std::string region = takeString(ns_session_assist(
+      s_, 0, R"({"action":"region","bounds":{"x":400,"y":150,"width":300,"height":200},"space":"original","stages":["noteheads","stems"]})"));
+  EXPECT_NE(region.find("\"format\":\"navasync.region_candidates/1\""), std::string::npos) << lastError();
+  EXPECT_NE(region.find("\"stages\":[\"noteheads\",\"stems\"]"), std::string::npos) << region;
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"region","bounds":{"x":1,"y":1,"width":50,"height":50},"stages":["pitch"]})"),
+            nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"region","bounds":{"x":1,"y":1,"width":0,"height":5}})"), nullptr);
   EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"links"})"), nullptr);
   EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"beam"})"), nullptr);
   EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"beam","stems":["N1"]})"), nullptr);

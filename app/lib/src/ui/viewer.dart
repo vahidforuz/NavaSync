@@ -46,7 +46,9 @@ class CentralWorkspace extends StatelessWidget {
       builder: (context, box) => Stack(children: [
         Row(children: panes),
         if (s.draft != null)
-          Positioned(left: 12, bottom: 12, child: DraftPanel(maxHeight: (box.maxHeight - 24).clamp(120, 640))),
+          Positioned(left: 12, bottom: 12, child: DraftPanel(maxHeight: (box.maxHeight - 24).clamp(120, 640)))
+        else if (s.regionResult != null)
+          Positioned(left: 12, bottom: 12, child: RegionPanel(maxHeight: (box.maxHeight - 24).clamp(120, 640))),
       ]),
     );
   }

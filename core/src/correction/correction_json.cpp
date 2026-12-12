@@ -154,7 +154,9 @@ Result<CommitResult> applyEditRequest(CorrectionEditor& editor, std::string_view
       if (auto st = readAttributes(op["attributes"], s); !st) return st.error();
       deriveAttributes(s, ctx.staves, explicitKeys(op["attributes"]));
       s.verified = op["verified"].asBool(false);
-      auto id = draft.add(std::move(s), op["allow_duplicate"].asBool(false));
+      const bool detected = op["detected"].asBool(false);
+      if (detected) s.confidence = op["confidence"].asNumber(0.0);
+      auto id = draft.add(std::move(s), op["allow_duplicate"].asBool(false), detected);
       if (!id) return id.error();
       added.push_back(*id);
     } else if (kind == "update") {

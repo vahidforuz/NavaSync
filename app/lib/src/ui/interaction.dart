@@ -109,6 +109,7 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
   bool get _shift => HardwareKeyboard.instance.isShiftPressed;
 
   static bool _drawsBox(CorrectionTool? t) => const {
+        CorrectionTool.recognizeRegion,
         CorrectionTool.addNotehead,
         CorrectionTool.addStem,
         CorrectionTool.addBeam,
@@ -290,6 +291,18 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
             line: _gesture == _Gesture.rubber && _drawsLine(tool) && _down != null && _last != null ? (_down!, _last!) : null,
             draft: draftRect,
             handles: handleRect,
+            candidates: [
+              if (s.regionResult case final RegionCandidates rr)
+                for (final c in rr.candidates)
+                  (c.symbol.boundsIn(space), c.isProtected ? 2 : (c.accepted ? 0 : 1)),
+            ],
+            region: switch (s.regionResult) {
+              final RegionCandidates rr => space == CoordinateSpace.original && geometry != null
+                  ? Rect.fromCenter(
+                      center: geometry.toSpace(rr.region.center, space), width: rr.region.width, height: rr.region.height)
+                  : rr.region,
+              null => null,
+            },
             linkSource: s.linkSource == null ? null : s.current?.symbol(s.linkSource!)?.boundsIn(space),
             ghosts: moveDelta == null
                 ? const []
@@ -348,6 +361,12 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
           s.showCorrectionHint('Drag a box around the ${tool == CorrectionTool.addClef ? 'clef' : 'rest'}.');
         } else {
           s.drawDraft(tool == CorrectionTool.addClef ? SymbolKind.clef : SymbolKind.rest, drag, space);
+        }
+      case CorrectionTool.recognizeRegion:
+        if (drag == null) {
+          s.showCorrectionHint('Drag a rectangle around the region to recognise again.');
+        } else {
+          s.recognizeRegion(drag, space);
         }
       case CorrectionTool.link || CorrectionTool.unlink:
         final id = s.symbolAt(up, space, tolerance: 3 / s.zoom);
@@ -472,6 +491,8 @@ class _InteractionPainter extends CustomPainter {
     required this.draft,
     required this.handles,
     required this.linkSource,
+    required this.candidates,
+    required this.region,
     required this.ghosts,
     required this.duplicates,
     required this.scale,
@@ -480,6 +501,10 @@ class _InteractionPainter extends CustomPainter {
   final (Offset, Offset)? line;
   final Rect? handles;
   final Rect? linkSource;
+
+  /// Region candidates: 0 accepted, 1 rejected, 2 protected.
+  final List<(Rect, int)> candidates;
+  final Rect? region;
   final List<Rect> ghosts;
   final Rect? draft;
   final List<Rect> duplicates;
@@ -511,6 +536,20 @@ class _InteractionPainter extends CustomPainter {
       ..color = CorrectionStatus.modified.color;
     for (final g in ghosts) {
       canvas.drawRect(g, ghost);
+    }
+    if (region case final Rect reg) {
+      SelectionRectPainter(reg, scale).paint(canvas, size);
+    }
+    for (final (r, state) in candidates) {
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (state == 0 ? 2.5 : 1.5) * px
+        ..color = switch (state) {
+          0 => const Color(0xFF00ACC1),
+          1 => const Color(0xFF9E9E9E),
+          _ => CorrectionStatus.lowConfidence.color,
+        };
+      canvas.drawRect(r.inflate(2 * px), paint);
     }
     if (linkSource case final Rect l) {
       canvas.drawRect(
@@ -567,6 +606,16 @@ class _InteractionPainter extends CustomPainter {
       old.draft != draft ||
       old.handles != handles ||
       old.linkSource != linkSource ||
+      old.region != region ||
+      old.candidates.length != candidates.length ||
+      !_sameCandidates(old.candidates, candidates) ||
       old.ghosts.length != ghosts.length ||
       (ghosts.isNotEmpty && old.ghosts.first != ghosts.first) || old.scale != scale || old.duplicates.length != duplicates.length;
+}
+
+bool _sameCandidates(List<(Rect, int)> a, List<(Rect, int)> b) {
+  for (var i = 0; i < a.length && i < b.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
