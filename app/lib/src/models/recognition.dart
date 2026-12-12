@@ -25,6 +25,7 @@ enum SymbolKind {
   flag('flag', 'Flag'),
   clef('clef', 'Clef'),
   rest('rest', 'Rest'),
+  accidental('accidental', 'Accidental'),
   other('unknown', 'Other');
 
   const SymbolKind(this.engineName, this.label);
@@ -41,6 +42,7 @@ enum SymbolKind {
         SymbolKind.beam || SymbolKind.flag => Stage.beamsFlags,
         SymbolKind.clef => Stage.clefs,
         SymbolKind.rest => Stage.rests,
+        SymbolKind.accidental => Stage.accidentals,
         SymbolKind.other => null,
       };
 }
@@ -140,19 +142,67 @@ class RecognizedSymbol {
 }
 
 class SymbolRelationship {
-  const SymbolRelationship(this.from, this.to, this.kind, this.confidence, this.ambiguous);
+  const SymbolRelationship(this.from, this.to, this.kind, this.confidence, this.ambiguous, {this.manual = false});
   factory SymbolRelationship.fromJson(Map<String, dynamic> j) => SymbolRelationship(
         j['from'] as String,
         j['to'] as String,
         j['kind'] as String? ?? '',
         (j['confidence'] as num?)?.toDouble() ?? 0,
         j['ambiguous'] as bool? ?? false,
+        manual: j['manual'] as bool? ?? false,
       );
   final String from;
   final String to;
-  final String kind; // notehead_stem | beam_stem | flag_stem | clef_staff
+  final String kind; // notehead_stem | beam_stem | flag_stem | clef_staff | accidental_notehead
   final double confidence;
   final bool ambiguous;
+
+  /// Created or confirmed by a user.
+  final bool manual;
+}
+
+/// Accidental classes (subtypes of [SymbolKind.accidental]) with their
+/// alteration in semitones.
+const accidentalTypes = ['sharp', 'flat', 'natural', 'double_sharp', 'double_flat'];
+int? accidentalSemitones(String type) => switch (type) {
+      'sharp' => 1,
+      'flat' => -1,
+      'natural' => 0,
+      'double_sharp' => 2,
+      'double_flat' => -2,
+      _ => null,
+    };
+
+/// Preliminary context of an accidental (attribute "context"): a local
+/// alteration, a potential key-signature member, or undecided.
+enum AccidentalContext {
+  local(0, 'Local accidental'),
+  keySignature(1, 'Potential key signature'),
+  unknown(2, 'Unknown');
+
+  const AccidentalContext(this.code, this.label);
+  final int code;
+  final String label;
+
+  static AccidentalContext of(RecognizedSymbol s) => switch ((s.attributes['context'] ?? 0).round()) {
+        1 => AccidentalContext.keySignature,
+        2 => AccidentalContext.unknown,
+        _ => AccidentalContext.local,
+      };
+}
+
+/// Association state of an accidental with a notehead (derived from the
+/// relationships like the engine's accidentalAssociationStatus()).
+enum AccidentalAssociation {
+  unassociated('unassociated', 'Unassociated'),
+  associated('associated', 'Associated'),
+  ambiguous('ambiguous', 'Ambiguous'),
+  keySignature('key_signature', 'Potential key signature'),
+  manual('manually_associated', 'Manually associated');
+
+  const AccidentalAssociation(this.engineName, this.label);
+  final String engineName;
+  final String label;
 }
 
 /// One staff line as sampled by the engine (processed coordinates).
@@ -333,6 +383,84 @@ class PageRecognition {
 
   List<SymbolRelationship> relationshipsOf(String id) =>
       [for (final r in relationships) if (r.from == id || r.to == id) r];
+
+  /// Notehead links of accidental [id] (firm first).
+  List<SymbolRelationship> accidentalLinks(String id) => [
+        for (final r in relationships)
+          if (r.kind == 'accidental_notehead' && r.from == id && !r.ambiguous) r,
+        for (final r in relationships)
+          if (r.kind == 'accidental_notehead' && r.from == id && r.ambiguous) r,
+      ];
+
+  /// The notehead accidental [id] is firmly associated with, if any.
+  String? accidentalNotehead(String id) {
+    for (final r in relationships) {
+      if (r.kind == 'accidental_notehead' && r.from == id && !r.ambiguous) return r.to;
+    }
+    return null;
+  }
+
+  /// The accidental altering notehead [id], if any.
+  String? noteheadAccidental(String id) {
+    for (final r in relationships) {
+      if (r.kind == 'accidental_notehead' && r.to == id && !r.ambiguous) return r.from;
+    }
+    return null;
+  }
+
+  /// Interpretation warnings of an accidental (the engine's
+  /// accidentalWarnings(), computed here so that they follow corrections and
+  /// also exist for results restored from a project file).
+  List<String> accidentalWarnings(RecognizedSymbol a) {
+    final out = <String>[];
+    final links = [for (final r in relationships) if (r.kind == 'accidental_notehead' && r.from == a.id) r];
+    final ctx = AccidentalContext.of(a);
+    if (accidentalSemitones(a.subtype) == null) out.add('class not determined');
+    if (a.status == 'ambiguous' && !a.verified) {
+      out.add(a.alternatives.isEmpty
+          ? 'classification ambiguous'
+          : 'classification ambiguous with ${a.alternatives.first.label}');
+    }
+    if (ctx == AccidentalContext.keySignature && links.isNotEmpty) {
+      out.add('marked as a potential key signature accidental but associated with a notehead');
+    }
+    if (ctx == AccidentalContext.unknown) out.add('may belong to a key signature: context undecided');
+    if (ctx != AccidentalContext.keySignature && links.isEmpty) out.add('no associated notehead');
+    if (links.length > 1 || links.any((r) => r.ambiguous)) out.add('association ambiguous: several noteheads fit');
+    if ((a.attributes['key_signature_score'] ?? 0) >= 0.45 && ctx == AccidentalContext.local && !a.userEdited) {
+      out.add('near the start of the staff: check it is not part of the key signature');
+    }
+    final il = a.attributes['interline'] ?? 0;
+    for (final r in links) {
+      final h = symbol(r.to);
+      if (h == null || il <= 0) continue;
+      final gap = (h.bounds.left - a.bounds.right) / il;
+      final dy = ((a.attributes['reference_y'] ?? a.center.dy) - h.center.dy).abs() / il;
+      if (gap < -0.35 || gap > 6.0 || dy > 0.9) {
+        out.add('associated notehead ${h.id} is not to its right at the same height');
+      }
+    }
+    return out;
+  }
+
+  AccidentalAssociation accidentalAssociation(RecognizedSymbol acc) {
+    var links = 0;
+    var ambiguous = false, manual = false;
+    for (final r in relationships) {
+      if (r.kind != 'accidental_notehead' || r.from != acc.id) continue;
+      links++;
+      ambiguous = ambiguous || r.ambiguous;
+      manual = manual || r.manual;
+    }
+    if (links == 0) {
+      return AccidentalContext.of(acc) == AccidentalContext.keySignature
+          ? AccidentalAssociation.keySignature
+          : AccidentalAssociation.unassociated;
+    }
+    if (manual && links == 1) return AccidentalAssociation.manual;
+    if (ambiguous || links > 1) return AccidentalAssociation.ambiguous;
+    return AccidentalAssociation.associated;
+  }
 
   /// Symbols connected to [id] through relationships, up to [depth] hops
   /// (notehead → stem → beam/flag with the default depth of 2).

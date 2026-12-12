@@ -26,7 +26,10 @@ namespace navasync {
 ///  * rests: line_step for whole (hanging) and half (sitting) rests;
 ///  * clefs: shape, reference_step, reference_line, measured_step, change;
 ///  * flags: count (from the class);
-///  * stems: length_interlines, width_px.
+///  * stems: length_interlines, width_px;
+///  * accidentals: semitones (from the class), staff_step and reference_x/y
+///    (the pitch reference point: centre, or the bowl of a flat), interline;
+///    context/courtesy/parenthesized default to local/0/0 when absent.
 void deriveAttributes(MusicalSymbol& s, const StaffDetectionResult& staves, const std::set<std::string>& keep = {});
 
 /// Points stored as attributes (stem ends, beam ends: keys "*_x"/"*_y")
@@ -84,6 +87,21 @@ struct LinkSuggestions {
   StaffAssociation staff;
 };
 Result<LinkSuggestions> suggestLinks(const StaffDetectionResult& staves, const SymbolGraph& graph, const SymbolId& id);
+
+/// Single-click assisted accidental detection around `point` (deskewed):
+/// runs recognition up to the accidental stage in a window sized from the
+/// local staff spacing and picks the accidental at the point; otherwise a
+/// rejected candidate, otherwise the ink under the point classified by the
+/// accidental classifier, otherwise a default-sized box. The noteheads the
+/// accidental probably alters are suggested as accidental–notehead links.
+Result<SymbolProposal> proposeAccidental(const RecognitionInput& input, const RecognitionConfig& config,
+                                         const SymbolGraph& current, Point point);
+
+/// Noteheads of `graph` that an accidental (class from `accidental.subtype`,
+/// geometry from its box) plausibly alters, best first: the best one and
+/// those scoring nearly as well (`ambiguity` × best).
+std::vector<ProposedLink> accidentalLinkSuggestions(const SymbolGraph& graph, const MusicalSymbol& accidental,
+                                                    double interline, double ambiguity = 0.8);
 
 /// Free (beam/flag) end and head end of a stem, from its attributes, else
 /// its class (up: free end at the top).

@@ -45,7 +45,7 @@ void main() {
     addTearDown(e.dispose);
     await e.open(fx.singlePage);
     expect(e.pageCount, 1);
-    await e.run(0, Stage.rests, RunMode.upTo);
+    await e.run(0, Stage.last, RunMode.upTo);
     for (final s in Stage.values) {
       expect(e.stageState(0, s), StageState.completed, reason: s.label);
     }

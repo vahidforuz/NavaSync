@@ -32,6 +32,7 @@ const char* stageName(int stage) {
     case NS_STAGE_BEAMS_FLAGS: return "beams_flags";
     case NS_STAGE_CLEFS: return "clefs";
     case NS_STAGE_RESTS: return "rests";
+    case NS_STAGE_ACCIDENTALS: return "accidentals";
     default: return "unknown";
   }
 }
@@ -76,6 +77,7 @@ int requiredStageForView(int view) {
     case NS_VIEW_BEAMS_FLAGS: return NS_STAGE_BEAMS_FLAGS;
     case NS_VIEW_CLEFS: return NS_STAGE_CLEFS;
     case NS_VIEW_RESTS: return NS_STAGE_RESTS;
+    case NS_VIEW_ACCIDENTALS: return NS_STAGE_ACCIDENTALS;
     case NS_VIEW_ALL_SYMBOLS: return NS_STAGE_NOTEHEADS;
     default: return -1;
   }
@@ -688,6 +690,15 @@ Result<std::string> Session::json(int page, int kind) const {
       return correctionStatusToJson(fresh);
     }
     case NS_JSON_CORRECTION_SET: return correctionSetToJson(currentCorrections(d));
+    case NS_JSON_ACCIDENTALS:
+    case NS_JSON_ACCIDENTAL_ASSOCIATIONS:
+    case NS_JSON_ACCIDENTAL_REPORT: {
+      if (!completed(NS_STAGE_ACCIDENTALS)) return stateError("accidental results need the 'accidentals' stage");
+      const SymbolRecognitionResult rec = effectiveRecognition(d);
+      if (kind == NS_JSON_ACCIDENTALS) return recognizedAccidentalsToJson(rec);
+      if (kind == NS_JSON_ACCIDENTAL_ASSOCIATIONS) return accidentalAssociationsToJson(rec);
+      return accidentalReportToJson(rec);
+    }
     default: return makeError(ErrorCode::kInvalidArgument, "unknown JSON kind");
   }
 }
@@ -734,6 +745,7 @@ Result<cv::Mat> Session::image(int page, int view) const {
     case NS_VIEW_BEAMS_FLAGS: m = drawBeamFlagOverlay(bg, recognition); break;
     case NS_VIEW_CLEFS: m = drawClefOverlay(bg, recognition); break;
     case NS_VIEW_RESTS: m = drawRestOverlay(bg, recognition); break;
+    case NS_VIEW_ACCIDENTALS: m = drawAccidentalOverlay(bg, recognition); break;
     case NS_VIEW_ALL_SYMBOLS:
       if (recognitionStage == 0) return stateError("no recognition result");
       m = drawSymbolOverlay(bg, recognition);
@@ -922,6 +934,13 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     auto p = pointOf(req["point"]);
     if (!p) return p.error();
     auto r = proposeNotehead(input, config, graph, *p);
+    if (!r) return r.error();
+    return proposalToJson(*r);
+  }
+  if (action == "accidental") {
+    auto p = pointOf(req["point"]);
+    if (!p) return p.error();
+    auto r = proposeAccidental(input, config, graph, *p);
     if (!r) return r.error();
     return proposalToJson(*r);
   }

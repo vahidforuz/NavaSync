@@ -349,6 +349,10 @@ int main(int argc, char** argv) {
           case RecognitionStage::kRests:
             std::cout << ", rests " << r.recognition.rests.rests.size();
             break;
+          case RecognitionStage::kAccidentals:
+            std::cout << ", accidentals " << r.recognition.accidentals.accidentals.size() << " ("
+                      << r.recognition.accidentals.associations.size() << " notehead links)";
+            break;
         }
       }
       std::cout << ", relationships " << r.recognition.graph.relationships().size() << std::setprecision(0) << ", "

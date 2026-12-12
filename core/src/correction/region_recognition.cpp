@@ -22,6 +22,7 @@ bool stageWanted(const std::vector<RecognitionStage>& stages, SymbolType t) {
     case SymbolType::kFlag: return has(RecognitionStage::kBeamsFlags);
     case SymbolType::kClef: return has(RecognitionStage::kClefs);
     case SymbolType::kRest: return has(RecognitionStage::kRests);
+    case SymbolType::kAccidental: return has(RecognitionStage::kAccidentals);
     default: return false;
   }
 }

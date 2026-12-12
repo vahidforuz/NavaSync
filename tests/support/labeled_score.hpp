@@ -22,7 +22,7 @@
 
 namespace navasync::test {
 
-enum class GtKind { kNotehead, kStem, kBeam, kFlag, kClef, kRest, kOther };
+enum class GtKind { kNotehead, kStem, kBeam, kFlag, kClef, kRest, kAccidental, kOther };
 
 struct GtSymbol {
   int id = -1;
@@ -30,13 +30,15 @@ struct GtSymbol {
   /// notehead: filled | half | whole; stem: up | down; beam: "beam";
   /// flag: "flag"; clef: treble | bass | alto | tenor | soprano |
   /// french_violin | baritone_f; rest: whole | half | quarter | eighth |
-  /// sixteenth | thirty_second; other: barline | sharp | flat | natural |
-  /// ledger | time_signature | text | slur | brace.
+  /// sixteenth | thirty_second; accidental: sharp | flat | natural |
+  /// double_sharp | double_flat; other: barline | ledger | time_signature |
+  /// text | slur | brace | parenthesis.
   std::string subtype;
   cv::Rect box;
   cv::Point2d center;
   int staff = -1;
-  /// notehead → {stem}; stem → {noteheads}; beam → {stems}; flag → {stem}.
+  /// notehead → {stem}; stem → {noteheads}; beam → {stems}; flag → {stem};
+  /// accidental → {notehead} (empty for key signature accidentals).
   std::vector<int> links;
   /// beam: level counted from the stem tip (1 = outermost); flag: number of flags.
   int level = 0;
@@ -48,6 +50,9 @@ struct GtSymbol {
   cv::Point2d p0, p1;
   /// clef: drawn at reduced (cue / clef-change) size.
   bool small = false;
+  /// accidental: part of a key signature; enclosed in parentheses.
+  bool key_signature = false;
+  bool courtesy = false;
 };
 
 /// Glyph proportions in interlines.
@@ -121,11 +126,25 @@ class LabeledScoreBuilder {
   /// Clef with its conventional reference line; scale < 1 for clef changes.
   int clef(int staff, int x, const std::string& type, double scale = 1.0);
 
-  // Distractors (GtKind::kOther).
-  int barline(int staff, int x, int width = 0, int span_staves = 1);
+  // Accidentals (GtKind::kAccidental), centred on x at the given step.
   int sharp(int staff, int x, int step);
   int flat(int staff, int x, int step);
   int natural(int staff, int x, int step);
+  int doubleSharp(int staff, int x, int step);
+  int doubleFlat(int staff, int x, int step);
+  /// Any of the five by name ("sharp", ..., "double_flat").
+  int accidental(int staff, int x, int step, const std::string& type);
+  /// Records that accidental `acc` alters notehead `head` (ground truth).
+  void linkAccidental(int acc, int head);
+  /// Marks an accidental as part of a key signature.
+  void markKeySignature(int acc);
+  /// Parentheses around an accidental (courtesy accidental).
+  void parenthesize(int acc);
+  /// Notehead ids of a chord/note returned by chord() (stem id or head id).
+  [[nodiscard]] std::vector<int> headsOf(int chord_or_head) const;
+
+  // Distractors (GtKind::kOther).
+  int barline(int staff, int x, int width = 0, int span_staves = 1);
   int timeSignature(int staff, int x, int top = 4, int bottom = 4);
   int text(cv::Point origin, const std::string& s, double scale, int thickness);
   int slur(int staff, int x0, int x1, int step, bool above);

@@ -39,7 +39,7 @@ extension CorrectionOps on AppState {
       notifyListeners();
       return false;
     }
-    final ok = await runStages(RunPlan([page], Stage.rests, RunMode.upTo,
+    final ok = await runStages(RunPlan([page], Stage.last, RunMode.upTo,
         'Reprocess page ${page + 1} from ${from.label}, keeping corrections'));
     _overlayRevision[page] = (_overlayRevision[page] ?? 0) + 1;
     _loadCorrectionInfo(page);
@@ -254,7 +254,8 @@ extension CorrectionOps on AppState {
   }
 
   /// Applies the inspector's edits of one symbol as one transaction.
-  bool editSymbol(String id, {String? subtype, bool setStaff = false, int? staff, Rect? bounds, bool? verified}) {
+  bool editSymbol(String id,
+      {String? subtype, bool setStaff = false, int? staff, Rect? bounds, bool? verified, Map<String, double>? attributes}) {
     return applyCorrection('Edit $id', [
           {
             'op': 'update',
@@ -264,6 +265,7 @@ extension CorrectionOps on AppState {
             if (bounds != null) 'bounds': _box(bounds),
             if (bounds != null) 'space': 'processed',
             'verified': ?verified,
+            if (attributes != null && attributes.isNotEmpty) 'attributes': attributes,
           }
         ], selectAdded: false) !=
         null;
@@ -275,9 +277,13 @@ extension CorrectionOps on AppState {
   Set<String> get unresolvedSymbols => corrections.unresolved;
 
   /// (from, to) of a relationship between [a] and [b]: noteheads, beams and
-  /// flags point to stems.
-  (String, String) _relationOrder(String a, String b) =>
-      current?.symbol(a)?.kind == SymbolKind.stem ? (b, a) : (a, b);
+  /// flags point to stems; accidentals point to noteheads.
+  (String, String) _relationOrder(String a, String b) {
+    final ka = current?.symbol(a)?.kind, kb = current?.symbol(b)?.kind;
+    if (ka == SymbolKind.stem) return (b, a);
+    if (ka == SymbolKind.notehead && kb == SymbolKind.accidental) return (b, a);
+    return (a, b);
+  }
 
   /// Links two symbols (kind inferred by the engine). With [replace], a
   /// conflicting relationship (a flag's other stem, a notehead's other stem)
@@ -531,6 +537,12 @@ extension CorrectionOps on AppState {
   /// coordinates of [space]). The proposal becomes the draft.
   Future<void> assistNotehead(Offset point, CoordinateSpace space) => _propose(
       {'action': 'notehead', 'point': _pt(point), 'space': _space(space)}, 'Looking for a notehead…');
+
+  /// Single-click assisted accidental detection at [point]: the accidental
+  /// recogniser runs on a window around it; the proposal (class, box, staff,
+  /// suggested notehead) becomes the draft.
+  Future<void> assistAccidental(Offset point, CoordinateSpace space) => _propose(
+      {'action': 'accidental', 'point': _pt(point), 'space': _space(space)}, 'Looking for an accidental…');
 
   /// A stem along the line [a]–[b] (a click when they coincide), snapped to
   /// the ink when [snapToInk].

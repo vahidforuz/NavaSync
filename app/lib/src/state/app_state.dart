@@ -33,6 +33,7 @@ enum OverlayLayer {
   flags('Flags'),
   clefs('Clefs'),
   rests('Rests'),
+  accidentals('Accidentals'),
   relationships('Relationships'),
   labels('Symbol identifiers'),
   confidence('Confidence scores');
@@ -47,6 +48,7 @@ enum OverlayLayer {
         SymbolKind.flag => OverlayLayer.flags,
         SymbolKind.clef => OverlayLayer.clefs,
         SymbolKind.rest => OverlayLayer.rests,
+        SymbolKind.accidental => OverlayLayer.accidentals,
         SymbolKind.other => null,
       };
 }
@@ -161,7 +163,7 @@ class AppState extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.system;
   bool leftVisible = true, rightVisible = true, bottomVisible = true;
   double leftWidth = 260, rightWidth = 320, bottomHeight = 190;
-  Stage selectedStage = Stage.rests;
+  Stage selectedStage = Stage.last;
 
   // --- selection & filters -----------------------------------------------------
   final Set<String> selection = {};
@@ -597,7 +599,8 @@ class AppState extends ChangeNotifier {
     return runStages(RunPlan([currentPage], stage, mode, '$what (page ${currentPage + 1})'));
   }
 
-  Future<bool> runAllPages([Stage stage = Stage.rests]) => runStages(RunPlan(
+  Future<bool> runAllPages([Stage? stage]) => _runAllPages(stage ?? Stage.last);
+  Future<bool> _runAllPages(Stage stage) => runStages(RunPlan(
       [for (var i = 0; i < pageCount; i++) i], stage, RunMode.upTo, 'Run up to ${stage.label} (all $pageCount pages)'));
 
   /// Discards results from [from] onwards (page -1 = all pages).
@@ -662,7 +665,7 @@ class AppState extends ChangeNotifier {
     if (changed.isEmpty) return;
     e.resetParameters();
     _loadParameters();
-    var first = Stage.rests;
+    var first = Stage.last;
     for (final c in changed) {
       if (c.stage.id < first.id) first = c.stage;
     }

@@ -28,12 +28,15 @@ enum CorrectionTool {
   addFlag('Add flag', 'F', 'Click the free end of a stem whose flag is missing.'),
   addClef('Add clef', 'C', 'Drag a box around a missed clef.'),
   addRest('Add rest', 'R', 'Drag a box around a missed rest.'),
+  addAccidental('Add accidental', 'A',
+      'Click a missed accidental to detect it there, or drag a box around it to place it manually.'),
   move('Move symbol', null, 'Drag a symbol to move it.'),
   resize('Resize symbol', null,
       'Select a symbol, then drag one of its corners or edges.'),
   delete('Delete symbol', null,
       'Click a symbol to delete its recognition record (the image is not changed).'),
-  link('Link symbols', null, 'Click two symbols to connect them (notehead–stem, beam–stem, flag–stem).'),
+  link('Link symbols', null,
+      'Click two symbols to connect them (notehead–stem, beam–stem, flag–stem, accidental–notehead).'),
   unlink('Unlink symbols', null, 'Click two connected symbols to remove their relationship.'),
   recognizeRegion('Re-recognize region', null,
       'Drag a rectangle: recognition runs only there and proposes the symbols it finds.');
@@ -53,6 +56,7 @@ enum CorrectionTool {
         addFlag => Icons.flag_outlined,
         addClef => Icons.music_note_outlined,
         addRest => Icons.pause_outlined,
+        addAccidental => Icons.tag,
         move => Icons.open_with,
         resize => Icons.aspect_ratio,
         delete => Icons.delete_outline,
@@ -71,7 +75,8 @@ enum CorrectionTool {
   MouseCursor get cursor => switch (this) {
         select => SystemMouseCursors.basic,
         pan => SystemMouseCursors.grab,
-        addNotehead || addStem || addBeam || addFlag || addClef || addRest => SystemMouseCursors.precise,
+        addNotehead || addStem || addBeam || addFlag || addClef || addRest || addAccidental =>
+          SystemMouseCursors.precise,
         move => SystemMouseCursors.move,
         resize => SystemMouseCursors.resizeUpLeftDownRight,
         delete => SystemMouseCursors.click,
@@ -91,6 +96,7 @@ enum CorrectionTool {
         'F' => LogicalKeyboardKey.keyF,
         'C' => LogicalKeyboardKey.keyC,
         'R' => LogicalKeyboardKey.keyR,
+        'A' => LogicalKeyboardKey.keyA,
         _ => null,
       };
 }
@@ -136,6 +142,7 @@ const Set<CorrectionTool> availableCorrectionTools = {
   CorrectionTool.addFlag,
   CorrectionTool.addClef,
   CorrectionTool.addRest,
+  CorrectionTool.addAccidental,
   CorrectionTool.move,
   CorrectionTool.resize,
   CorrectionTool.delete,
@@ -245,6 +252,11 @@ class CorrectionInfo {
     'flag_on_several_stems',
     'beam_unattached',
     'ambiguous_relationship',
+    'accidental_without_notehead',
+    'accidental_on_several_noteheads',
+    'accidental_association_implausible',
+    'key_signature_accidental_linked',
+    'notehead_with_several_accidentals',
   };
 
   /// Symbols with unresolved or ambiguous relationships.
@@ -280,6 +292,7 @@ const regionStageNames = {
   'beams_flags': 'Beams and flags',
   'clefs': 'Clefs',
   'rests': 'Rests',
+  'accidentals': 'Accidentals',
 };
 
 /// One detection of a region re-recognition.
@@ -368,6 +381,10 @@ const derivedAttributes = {
   'count',
   'length_interlines',
   'width_px',
+  'semitones',
+  'reference_x',
+  'reference_y',
+  'interline',
 };
 
 /// A symbol being added: proposed by the engine (assisted detection) or
@@ -488,5 +505,6 @@ List<String> subtypesOf(SymbolKind kind) => switch (kind) {
       SymbolKind.flag => const ['single', 'double', 'triple', 'quadruple'],
       SymbolKind.clef => const ['treble', 'bass', 'alto', 'tenor'],
       SymbolKind.rest => const ['whole', 'half', 'quarter', 'eighth', 'sixteenth', 'thirty_second'],
+      SymbolKind.accidental => accidentalTypes,
       SymbolKind.other => const [],
     };

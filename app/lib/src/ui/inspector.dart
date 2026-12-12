@@ -200,6 +200,43 @@ class _SelectionList extends StatelessWidget {
   }
 }
 
+/// Accidental-specific properties: alteration, preliminary context and the
+/// notehead association (status, notehead, provenance).
+Widget _accidentalTableFor(PageRecognition page, RecognizedSymbol x, Widget Function(String id) link) {
+  final semitones = accidentalSemitones(x.subtype);
+  final status = page.accidentalAssociation(x);
+  final head = page.accidentalNotehead(x.id);
+  final alternatives = [
+    for (final r in page.accidentalLinks(x.id))
+      if (r.ambiguous) r.to,
+  ];
+  final ks = x.attributes['key_signature_score'];
+  return Builder(builder: (context) {
+    final theme = Theme.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      PropertyTable(title: 'Accidental', [
+        ('Accidental type', x.subtype.isEmpty ? 'undetermined' : x.subtype.replaceAll('_', ' ')),
+        ('Alteration', semitones == null ? '—' : '${semitones > 0 ? '+' : ''}$semitones semitone${semitones.abs() == 1 ? '' : 's'}'),
+        ('Classification score', x.hasConfidence ? x.confidence.toStringAsFixed(3) : 'none (manual)'),
+        ('Context', AccidentalContext.of(x).label),
+        if (ks != null) ('Key signature evidence', ks.toStringAsFixed(2)),
+        ('Courtesy', (x.attributes['courtesy'] ?? 0) != 0 ? 'yes' : 'no'),
+        ('Association', status.label),
+        ('Notehead', head ?? (alternatives.isEmpty ? 'none' : 'undecided')),
+      ]),
+      if (head != null || alternatives.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(head != null ? 'Alters' : 'Candidates', style: theme.textTheme.labelSmall),
+            if (head != null) link(head),
+            for (final a in alternatives) link(a),
+          ]),
+        ),
+    ]);
+  });
+}
+
 /// Everything the engine reports about one symbol.
 class SymbolDetails extends StatelessWidget {
   const SymbolDetails({super.key, required this.symbol, required this.page, required this.state});
@@ -208,6 +245,7 @@ class SymbolDetails extends StatelessWidget {
   final AppState state;
 
   String _r(Rect r) => 'x ${r.left.toInt()}, y ${r.top.toInt()}, ${r.width.toInt()} × ${r.height.toInt()}';
+  Widget _accidentalTable(RecognizedSymbol x, Widget Function(String id) link) => _accidentalTableFor(page, x, link);
   String _p(Offset o) => '(${o.dx.toStringAsFixed(1)}, ${o.dy.toStringAsFixed(1)})';
 
   @override
@@ -229,6 +267,9 @@ class SymbolDetails extends StatelessWidget {
         if (r.ambiguous) 'Ambiguous ${r.kind.replaceAll('_', '–')} relationship ${r.from} → ${r.to}',
       for (final w in page.warnings)
         if (RegExp('\\b${RegExp.escape(x.id)}\\b').hasMatch(w)) w,
+      if (x.kind == SymbolKind.accidental)
+        for (final w in page.accidentalWarnings(x))
+          if (!s.corrections.issuesOf(x.id).any((i) => i.message == w)) 'Accidental: $w',
     ];
     Widget link(String id) {
       final other = page.symbol(id);
@@ -284,6 +325,7 @@ class SymbolDetails extends StatelessWidget {
           ('Centre (original)', _p(x.originalCenter)),
           if (page.restored) ('Source', 'restored from project'),
         ]),
+        if (x.kind == SymbolKind.accidental) _accidentalTable(x, link),
         PropertyTable(
           title: 'Alternative classifications',
           x.alternatives.isEmpty

@@ -1,0 +1,41 @@
+{
+  "format": "navasync.accidental_truth/1",
+  "image": "BachInvention5.jpg",
+  "piece": "J. S. Bach, Invention 5 in E-flat major, BWV 776 (public domain engraving, photographed page)",
+  "annotation": "Manual annotation for Step 11 evaluation, made by inspecting the photograph at full resolution. Centres in image pixels (1936 x 2592), accurate to about 5 px. Local accidentals only; key signatures are counted separately.",
+  "key_signature": {
+    "type": "flat",
+    "members_per_staff": 3,
+    "staves": 12,
+    "zones": [
+      {"comment": "first system (indented)", "y_min": 0, "y_max": 650, "x_max": 340},
+      {"comment": "other systems", "y_min": 650, "y_max": 2592, "x_max": 185}
+    ]
+  },
+  "local_accidentals": [
+    {"measure": 5,  "staff": "upper", "type": "natural", "x": 1705, "y": 721},
+    {"measure": 4,  "staff": "lower", "type": "natural", "x": 1113, "y": 898},
+    {"measure": 5,  "staff": "lower", "type": "natural", "x": 1449, "y": 955},
+    {"measure": 6,  "staff": "upper", "type": "natural", "x": 552,  "y": 1090},
+    {"measure": 7,  "staff": "upper", "type": "natural", "x": 851,  "y": 1094},
+    {"measure": 7,  "staff": "upper", "type": "flat",    "x": 1131, "y": 1088},
+    {"measure": 9,  "staff": "upper", "type": "flat",    "x": 469,  "y": 1459},
+    {"measure": 10, "staff": "upper", "type": "natural", "x": 975,  "y": 1470},
+    {"measure": 9,  "staff": "lower", "type": "flat",    "x": 553,  "y": 1575},
+    {"measure": 11, "staff": "lower", "type": "natural", "x": 1447, "y": 1617},
+    {"measure": 11, "staff": "lower", "type": "flat",    "x": 1564, "y": 1608},
+    {"measure": 13, "staff": "upper", "type": "natural", "x": 1098, "y": 1800},
+    {"measure": 13, "staff": "upper", "type": "natural", "x": 1143, "y": 1811},
+    {"measure": 14, "staff": "upper", "type": "flat",    "x": 1412, "y": 1794},
+    {"measure": 14, "staff": "upper", "type": "flat",    "x": 1460, "y": 1806},
+    {"measure": 12, "staff": "lower", "type": "natural", "x": 306,  "y": 2012},
+    {"measure": 14, "staff": "lower", "type": "natural", "x": 1635, "y": 1997},
+    {"measure": 15, "staff": "upper", "type": "natural", "x": 196,  "y": 2180},
+    {"measure": 16, "staff": "upper", "type": "natural", "x": 855,  "y": 2251},
+    {"measure": 15, "staff": "lower", "type": "natural", "x": 265,  "y": 2355},
+    {"measure": 16, "staff": "lower", "type": "flat",    "x": 1171, "y": 2312},
+    {"measure": 17, "staff": "lower", "type": "flat",    "x": 1374, "y": 2315},
+    {"measure": 17, "staff": "lower", "type": "natural", "x": 1687, "y": 2311},
+    {"measure": 17, "staff": "lower", "type": "natural", "x": 1731, "y": 2312}
+  ]
+}

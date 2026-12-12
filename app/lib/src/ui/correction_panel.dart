@@ -121,6 +121,41 @@ class DraftPanel extends StatelessWidget {
                   ),
                 ),
               ]),
+            if (d.kind == SymbolKind.accidental) ...[
+              Row(children: [
+                SizedBox(width: 82, child: Text('Context', style: theme.textTheme.labelMedium)),
+                Expanded(
+                  child: DropdownButton<int>(
+                    key: const ValueKey('draft-accidental-context'),
+                    isDense: true,
+                    isExpanded: true,
+                    value: (d.attributes['context'] ?? 0).round().clamp(0, 2),
+                    items: [
+                      for (final c in AccidentalContext.values) DropdownMenuItem(value: c.code, child: Text(c.label)),
+                    ],
+                    onChanged: (v) => s.updateDraft((x) {
+                      x.attributes['context'] = (v ?? 0).toDouble();
+                      // A key-signature member alters no single notehead.
+                      if (v == AccidentalContext.keySignature.code) {
+                        for (final l in x.links) {
+                          if (l.kind == 'accidental_notehead') l.enabled = false;
+                        }
+                      }
+                    }),
+                  ),
+                ),
+              ]),
+              CheckboxListTile(
+                key: const ValueKey('draft-accidental-courtesy'),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: (d.attributes['courtesy'] ?? 0) != 0,
+                title: Text('Courtesy (cautionary) accidental', style: theme.textTheme.bodySmall),
+                onChanged: (v) => s.updateDraft((x) => x.attributes['courtesy'] = v ?? false ? 1 : 0),
+              ),
+            ],
             if (d.links.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text('Relationships to create', style: theme.textTheme.labelMedium),
@@ -136,7 +171,7 @@ class DraftPanel extends StatelessWidget {
                   subtitle: l.reason.isEmpty ? null : Text(l.reason, style: theme.textTheme.bodySmall),
                   onChanged: (v) => s.updateDraft((_) => l.enabled = v ?? false),
                 ),
-            ] else if (const {SymbolKind.stem, SymbolKind.beam, SymbolKind.flag}.contains(d.kind))
+            ] else if (const {SymbolKind.stem, SymbolKind.beam, SymbolKind.flag, SymbolKind.accidental}.contains(d.kind))
               Text('No relationship suggested: link it later if needed.',
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
             Padding(

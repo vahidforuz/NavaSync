@@ -309,6 +309,143 @@ time signature) are removed (`noteheads_removed_on_strokes` in the report).
 The clef recogniser additionally requires a G clef to rise above the top
 staff line (half-note chords with ledger lines were taken for G clefs).
 
+## Accidental recognition (step 11)
+
+Sources: `recognition/accidental/accidental_recognition.{hpp,cpp}` (recogniser,
+classifier, association) and `accidental_export.cpp` (JSON, overlay,
+warnings). The algorithms were written for NavaSync. Audiveris (AGPL-3.0) was
+consulted only as a description of the problem, and no code, templates or
+parameters were taken from it.
+
+```text
+AccidentalRecognizer::recognize(input, noteheads, stems, clefs, occupied boxes)
+  images
+    1. staff-free page healed across the removed lines, plus a "repaired"
+       copy: within each staff line's band, thin vertically isolated runs
+       left by staff removal (≤ 1.6 × line thickness) are cut, so that
+       neighbouring key-signature glyphs do not merge
+    2. ink of recognised symbols removed (stems, beams, flags, clefs, rests,
+       noteheads). Exception: "suspect" noteheads (no stem, or a stem
+       shorter than 2.6 d shared with no other head) stay, because the bowl
+       of a flat or the box of a natural is often taken for a head.
+  candidates (per connected component near a staff, ≤ 4 d away)
+    3. size gate 0.6–4.0 d tall, 0.3–2.4 d wide; components touching the
+       clef zone (< 3 d after the staff start), hanging from a stem's free
+       end (flag remnants) or covered by occupied boxes are rejected
+    4. fragments split by staff removal are grouped (a sorted sweep over x,
+       merged when they overlap horizontally and are vertically close)
+    5. accidentals touching noteheads: components that are oversized or
+       contain a notehead centre are opened with a 0.62 d × 0.45 d ellipse.
+       Opened blobs at least 0.95 d wide (heads) are dilated and subtracted,
+       and the remainder becomes new candidates
+       (`source: split_from_noteheads`, accepted only at score ≥ 0.6)
+    6. stubs of staff/ledger lines on the left and right of a glyph (single
+       thin runs centred on a line position, ≤ 0.5 d per side) are trimmed;
+       both the trimmed and untrimmed glyph are classified and the better
+       one is kept
+  classification (local interline d)
+    7. structural features: vertical strokes (count, length, slant),
+       thick horizontal/slanted bars, stroke crossings, X-shaped diagonals,
+       the bowl of a flat (ink below the middle on the right, upper right
+       empty), corner emptiness (top right / bottom left), symmetry, ink
+       runs in the lower rows (two bowls → double flat), density, aspect
+    8. per-class gates (multiplicative, e.g. a sharp needs both opposite
+       corners filled, a natural one of them empty, a flat an empty upper
+       right) times soft evidence (geometric mean)
+    9. template matching against prototypes drawn procedurally (two stroke
+       weights per class): the glyph is resized to the prototype, and the
+       score is the overlap within one pixel tolerance × agreement of the
+       aspect ratios
+   10. score = structural^0.65 × template^0.35 (`template_weight`);
+       best below `min_confidence` → rejected (kept in the report with the
+       reason); the second class within `ambiguity_margin` → status
+       `ambiguous` with that alternative
+   11. duplicates: of detections whose boxes overlap by more than 30 % of
+       the smaller box, the higher score is kept
+  courtesy accidentals
+   12. thin components (≤ 0.5 d wide, 0.55–1.6 × the accidental's height)
+       right beside an accidental at its height whose middle rows bulge
+       outwards (parentheses) mark it as `parenthesized` and `courtesy`
+       (`detect_parentheses`)
+  preliminary context (no key is computed; that is step 13)
+   13. per staff, accidentals after the initial clef (or after the space a
+       missing clef would take, 3.5 d), spaced ≤ 1.8 d apart, of one kind
+       (sharps or flats, naturals for cancellations), whose staff steps
+       follow the standard order for the clef (an octave shift allowed)
+       → context `key_signature`; glyphs that break the pattern with a note
+       right after them are local; undecided groups → `unknown`
+  notehead association (not "nearest head")
+   14. candidate pairs: the head to the right (gap −0.35 … 3.2 d), the
+       accidental's reference point (centre; the bowl of a flat) within
+       0.45 d of the head centre vertically; another head at that height
+       between them blocks the pair. Widths of other accidentals standing
+       between them (staggered chord columns) do not count as distance.
+   15. score = bell(dy) × bell(effective gap); greedy one-to-one
+       assignment by score (an accidental alters one head, a head takes one
+       accidental); other heads scoring ≥ 0.8 × the best stay as ambiguous
+       alternatives; key-signature accidentals are never associated
+   16. noteheads lying inside an accepted accidental (its bowl or box) are
+       removed from the graph (`noteheads_inside` in the report)
+```
+
+Graph: `accidental` symbols (id prefix `A`) with subtype `sharp`, `flat`,
+`natural`, `double_sharp` or `double_flat`. Attributes:
+
+* `semitones` (+1, −1, 0, +2, −2), `staff_step`, `reference_x` and
+  `reference_y`, `interline`;
+* `context` (0 local, 1 potential key signature, 2 unknown) and
+  `key_signature_score`;
+* `courtesy` and `parenthesized`.
+
+Relationships `accidental_notehead` (accidental → notehead; `ambiguous` for
+alternatives, `manual` for user links).
+
+The association status is derived from the graph:
+
+* `unassociated`: no link;
+* `associated`: one automatic link;
+* `ambiguous`: several links or an ambiguous one;
+* `potential_key_signature`: key-signature context and no link;
+* `manually_associated`: one manual link.
+
+The status is recomputed after every correction. Pitches are not computed
+here. Key signatures, measures and the propagation of accidentals through a
+measure belong to steps 12–15.
+
+Parameters (`accidental.*`, CLI `--param`):
+
+* sizes: `min_height`, `max_height`, `min_width`, `max_width`,
+  `max_staff_distance`;
+* classification: `min_confidence`, `ambiguity_margin`, `template_weight`;
+* association: `max_association_gap`, `max_association_dy`,
+  `association_ambiguity`;
+* key signatures: `key_signature_reach`, `key_signature_spacing`;
+* switches: `detect_parentheses`, `keep_rejected`.
+
+Exports, per page in `recognition/`:
+
+* `recognized_accidentals.json` (`navasync.accidentals/1`): each accidental
+  with type, semitones, score, alternatives, staff, staff step, context,
+  courtesy, association status, notehead, source and warnings;
+* `accidental_associations.json` (`navasync.accidental_associations/1`);
+* `accidental_recognition_report.json`: counts per type, context and
+  status, rejected candidates with reasons, timing;
+* overlay `11_accidentals.png`:
+  * accidentals coloured by role (local magenta, potential key signature
+    indigo, unassociated orange);
+  * arrows to the associated noteheads, dashed when ambiguous;
+  * rejected candidates in grey.
+
+Known limitations (measured, see [evaluation.md](evaluation.md)):
+
+* Accidentals that touch noteheads or beams in blurred photographs are often
+  missed. Step 5 can only separate a glyph whose notehead part is
+  recognisably round.
+* Degraded key signatures (merged or broken glyphs) are partly missed, or
+  found but not labelled as a key signature.
+* At a 12 px interline, double flats in heavy or narrow fonts are sometimes
+  read as flats. The synthetic test allows this (documented in the test).
+
 ## Evaluation
 
 See [evaluation.md](evaluation.md) for the held-out evaluation tool and
@@ -333,6 +470,8 @@ Per page, `recognition/` receives:
 | `08_beams_flags.png` | beams by level, flags with count, beam groups (`--debug` / `--overlays`) |
 | `09_clefs.png` | clefs with type, reference line and change flag (`--debug` / `--overlays`) |
 | `10_rests.png` | rests with type and confidence; rejected candidates grey (`--debug` / `--overlays`) |
+| `recognized_accidentals.json`, `accidental_associations.json`, `accidental_recognition_report.json` | accidentals, notehead associations, stage report (when step 11 ran) |
+| `11_accidentals.png` | accidentals by role with notehead arrows (`--debug` / `--overlays`) |
 | `all_detected_symbols.png` | every symbol and relationship (`--debug` / `--overlays`) |
 
 CLI: `--no-recognition`, `--stages LIST`, `--min-confidence X`,

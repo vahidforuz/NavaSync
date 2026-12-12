@@ -86,6 +86,7 @@ std::string_view toString(RelationshipKind kind) noexcept {
     case RelationshipKind::kBeamStem: return "beam_stem";
     case RelationshipKind::kFlagStem: return "flag_stem";
     case RelationshipKind::kClefStaff: return "clef_staff";
+    case RelationshipKind::kAccidentalNotehead: return "accidental_notehead";
   }
   return "unknown";
 }

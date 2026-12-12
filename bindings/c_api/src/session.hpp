@@ -26,7 +26,7 @@
 
 namespace navasync::capi {
 
-constexpr int kStageCount = 10;
+constexpr int kStageCount = 11;
 
 struct StageRecord {
   int state = 0;  // NS_STATE_*
@@ -37,7 +37,7 @@ struct StageRecord {
 };
 
 struct PageData {
-  std::array<StageRecord, kStageCount + 1> stages{};  // index 1..10
+  std::array<StageRecord, kStageCount + 1> stages{};  // index 1..11
   std::uint64_t generation = 0;
   // Stage outputs (valid when the stage is COMPLETED).
   std::optional<Page> page;
@@ -45,7 +45,7 @@ struct PageData {
   DeskewResult deskew;
   StaffDetectionResult staves;
   StaffRemovalResult removal;
-  /// Recognition result produced by running stage s (6..10): the engine
+  /// Recognition result produced by running stage s (6..11): the engine
   /// runs every recognition stage up to s, so each entry is self-contained.
   std::array<SymbolRecognitionResult, kStageCount + 1> recognition{};
   /// Manual corrections of the current recognition result (created on the

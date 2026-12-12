@@ -135,6 +135,7 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         CorrectionTool.addBeam,
         CorrectionTool.addClef,
         CorrectionTool.addRest,
+        CorrectionTool.addAccidental,
       }.contains(t);
 
   /// Tools whose drag is a line (from the press to the release point).
@@ -376,6 +377,12 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         }
       case CorrectionTool.addFlag:
         s.assistFlag(point: up, space: space);
+      case CorrectionTool.addAccidental:
+        if (drag == null) {
+          s.assistAccidental(up, space);
+        } else {
+          s.drawDraft(SymbolKind.accidental, drag, space);
+        }
       case CorrectionTool.addClef || CorrectionTool.addRest:
         if (drag == null) {
           s.showCorrectionHint('Drag a box around the ${tool == CorrectionTool.addClef ? 'clef' : 'rest'}.');

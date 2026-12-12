@@ -1,7 +1,7 @@
 # Phase-2 recognition evaluation
 
 This page documents how phase-2 symbol recognition (noteheads, stems,
-beams, flags, clefs, rests and their associations) is measured, and the
+beams, flags, clefs, rests, accidentals and their associations) is measured, and the
 numbers measured on 2026-12-10. **All numbers come from synthetic pages
 drawn by the project's own generator. They show how the algorithms behave
 in their design domain. They are not an estimate of accuracy on real
@@ -134,6 +134,112 @@ reported in the wrong place: 2 of 85 noteheads matched. The other five
 pages at 26 px score P = R = 1.000 for noteheads. This is a phase-1
 failure, not a recognition failure. It is reported here rather than
 excluded.
+
+## Step 11: accidentals (measured 2026-12-12)
+
+The generator labels every accidental with its class, box, staff, notehead
+and role (local or key-signature member). The evaluation adds:
+
+* the `accidental` class;
+* accidental–staff association;
+* whether true key-signature members are labelled as such;
+* whether local accidentals are not taken for a key signature;
+* accidental–notehead links;
+* the time of the accidental stage.
+
+Accidentals match ground truth within 0.6 d of the centre, with IoU ≥ 0.4.
+
+**Tuning disclosure.**
+
+* The classifier and the association were tuned on:
+  * the unit-test pages (`test_accidental_recognition.cpp`, random seeds
+    501–503);
+  * the Bach page below.
+* The evaluation seeds were also run repeatedly during development to
+  check for regressions.
+* The synthetic numbers are therefore not from strictly unseen pages, and
+  the Bach numbers are development numbers, not a held-out estimate.
+
+| run | TP | FP | FN | precision | recall | F1 | type accuracy | mean IoU | stage ms (mean / median / p95) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| clean, seeds 1001–1024 | 259 | 1 | 0 | 0.996 | 1.000 | 0.998 | 1.000 | 0.990 | 43.3 / 42.6 / 80.5 |
+| noisy, seeds 3001–3024 | 262 | 1 | 1 | 0.996 | 0.996 | 0.996 | 1.000 | 0.991 | 49.6 / 48.3 / 90.0 |
+
+| association | clean | noisy |
+|---|---:|---:|
+| accidental–notehead (correct head) | 121 / 121 | 145 / 146 |
+| accidental–staff | 259 / 259 | 262 / 262 |
+| key-signature members labelled key signature | 131 / 132 | 111 / 112 |
+| local accidentals not taken for key signature | 127 / 127 | 148 / 150 |
+
+Peak resident memory of the evaluation process: 130.9 MiB clean and
+136.6 MiB noisy.
+
+With the step-11 code, the other classes on the clean grid measure:
+
+| class | TP | FP | FN |
+|---|---:|---:|---:|
+| notehead | 1987 | 23 | 104 |
+| stem | 1666 | 0 | 55 |
+| beam | 512 | 12 | 6 |
+| flag | 234 | 4 | 18 |
+| clef | 179 | 4 | 0 |
+| rest | 278 | 0 | 0 |
+
+Their associations all stay at 1.000. Mean time per page is 178.9 ms for
+phase 1 and 145.2 ms for recognition, which now includes accidentals.
+
+### Real page: Bach, Invention 5 (BWV 776)
+
+`example/BachInvention5.jpg` is a photographed public-domain engraving
+(1936 × 2592 px, interline 17 px). `example/BachInvention5.accidentals.json`
+is a manual annotation made for this step:
+
+* 24 local accidentals (17 naturals, 7 flats) with measure, staff, class
+  and centre;
+* the key signature: three flats on each of the 12 staves, 36 members.
+
+Local accidentals match within one interline. Detections inside the
+annotated key-signature zones are counted separately.
+
+```bash
+build/default/tests/navasync-evaluate --real example/BachInvention5.jpg \
+    --truth example/BachInvention5.accidentals.json
+build/default/tools/navasync-cli example/BachInvention5.jpg -o out --overlays
+```
+
+| local accidentals | value |
+|---|---:|
+| annotated | 24 |
+| detected (TP) | 15 |
+| false positives | 0 |
+| missed | 9 |
+| precision / recall / F1 | 1.000 / 0.625 / 0.769 |
+| class correct (of TP) | 12 / 15 (natural → flat 2, natural → sharp 1) |
+| not taken for key signature (of TP) | 15 / 15 |
+| linked to a notehead (of TP) | 10 / 15 |
+
+The annotation does not record which notehead each accidental alters. The
+last row therefore counts accidentals that received *some* link, and the
+correctness of that head was not measured on this page.
+
+| key signature | value |
+|---|---:|
+| annotated members | 36 |
+| detections in the key zones | 8 (all flats) |
+| of which labelled key signature | 6 |
+
+Timing on this page:
+
+* whole-page pipeline: 1.6 s;
+* accidental stage: 184–217 ms over the runs;
+* peak resident memory: 209 MiB (evaluator), 247 MiB (CLI with overlays).
+
+Most of the 9 missed accidentals touch beams or noteheads in the blurred
+lower half of the photograph. Most key-signature flats after the first
+system are degraded by staff removal and are not recovered. These numbers
+show that real-photo recall, especially for key signatures, is the main
+open weakness of step 11.
 
 ## Reading the numbers
 

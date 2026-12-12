@@ -17,6 +17,7 @@ std::string_view toString(RecognitionStage stage) noexcept {
     case RecognitionStage::kBeamsFlags: return "beams_flags";
     case RecognitionStage::kClefs: return "clefs";
     case RecognitionStage::kRests: return "rests";
+    case RecognitionStage::kAccidentals: return "accidentals";
   }
   return "unknown";
 }
@@ -33,7 +34,7 @@ bool parseRecognitionStage(std::string_view name, RecognitionStage& stage) {
 
 std::vector<RecognitionStage> allRecognitionStages() {
   return {RecognitionStage::kNoteheads, RecognitionStage::kStems, RecognitionStage::kBeamsFlags,
-          RecognitionStage::kClefs, RecognitionStage::kRests};
+          RecognitionStage::kClefs, RecognitionStage::kRests, RecognitionStage::kAccidentals};
 }
 
 // --- configuration --------------------------------------------------------------
@@ -44,6 +45,7 @@ Status RecognitionConfig::validate() const {
   if (auto st = beam.validate(); !st) return st;
   if (auto st = clef.validate(); !st) return st;
   if (auto st = rest.validate(); !st) return st;
+  if (auto st = accidental.validate(); !st) return st;
   return okStatus();
 }
 
@@ -55,12 +57,13 @@ bool RecognitionConfig::stageEnabled(RecognitionStage stage) const {
     case RecognitionStage::kBeamsFlags: return beams_flags && stems && noteheads;
     case RecognitionStage::kClefs: return clefs;
     case RecognitionStage::kRests: return rests;
+    case RecognitionStage::kAccidentals: return accidentals;
   }
   return false;
 }
 
 void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) {
-  noteheads = stems = beams_flags = clefs = rests = false;
+  noteheads = stems = beams_flags = clefs = rests = accidentals = false;
   for (RecognitionStage s : stages) {
     switch (s) {
       case RecognitionStage::kNoteheads: noteheads = true; break;
@@ -68,6 +71,7 @@ void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) 
       case RecognitionStage::kBeamsFlags: beams_flags = stems = noteheads = true; break;
       case RecognitionStage::kClefs: clefs = true; break;
       case RecognitionStage::kRests: rests = true; break;
+      case RecognitionStage::kAccidentals: accidentals = stems = noteheads = true; break;
     }
   }
 }
@@ -170,6 +174,21 @@ const std::vector<Parameter>& parameters() {
       NAVASYNC_NUM("rest.min_confidence", rest.min_confidence),
       NAVASYNC_NUM("rest.ambiguity_margin", rest.ambiguity_margin),
       NAVASYNC_FLAG("rest.keep_rejected", rest.keep_rejected),
+      NAVASYNC_NUM("accidental.min_height", accidental.min_height),
+      NAVASYNC_NUM("accidental.max_height", accidental.max_height),
+      NAVASYNC_NUM("accidental.min_width", accidental.min_width),
+      NAVASYNC_NUM("accidental.max_width", accidental.max_width),
+      NAVASYNC_NUM("accidental.max_staff_distance", accidental.max_staff_distance),
+      NAVASYNC_NUM("accidental.min_confidence", accidental.min_confidence),
+      NAVASYNC_NUM("accidental.ambiguity_margin", accidental.ambiguity_margin),
+      NAVASYNC_NUM("accidental.template_weight", accidental.template_weight),
+      NAVASYNC_NUM("accidental.max_association_gap", accidental.max_association_gap),
+      NAVASYNC_NUM("accidental.max_association_dy", accidental.max_association_dy),
+      NAVASYNC_NUM("accidental.association_ambiguity", accidental.association_ambiguity),
+      NAVASYNC_NUM("accidental.key_signature_reach", accidental.key_signature_reach),
+      NAVASYNC_NUM("accidental.key_signature_spacing", accidental.key_signature_spacing),
+      NAVASYNC_FLAG("accidental.detect_parentheses", accidental.detect_parentheses),
+      NAVASYNC_FLAG("accidental.keep_rejected", accidental.keep_rejected),
   };
   return table;
 }
@@ -358,6 +377,30 @@ MusicalSymbol toSymbol(const Rest& rest) {
   return s;
 }
 
+MusicalSymbol toSymbol(const Accidental& a, const StaffDetectionResult& staves) {
+  MusicalSymbol s;
+  s.id = a.id;
+  s.type = SymbolType::kAccidental;
+  s.subtype = std::string(toString(a.type));
+  s.page_index = a.page_index;
+  s.staff_index = a.staff_index;
+  s.bounds = a.bounds;
+  s.center = a.center;
+  s.confidence = a.confidence;
+  s.status = a.type == AccidentalType::kUnknown ? RecognitionStatus::kUnresolved : a.status;
+  s.alternatives = a.alternatives;
+  s.attributes = {{"semitones", static_cast<double>(semitoneAlteration(a.type))},
+                  {"staff_step", a.staff_step},
+                  {"reference_x", a.reference.x},
+                  {"reference_y", a.reference.y},
+                  {"interline", interlineNear(staves, a.center, 20.0)},
+                  {"context", static_cast<double>(static_cast<int>(a.context))},
+                  {"key_signature_score", a.key_signature_score},
+                  {"courtesy", a.courtesy ? 1.0 : 0.0},
+                  {"parenthesized", a.parenthesized ? 1.0 : 0.0}};
+  return s;
+}
+
 /// Boxes of everything recognised so far (rests ignore that ink).
 std::vector<BoundingBox> occupiedBoxes(const SymbolRecognitionResult& r) {
   std::vector<BoundingBox> boxes;
@@ -446,6 +489,12 @@ void buildGraph(SymbolRecognitionResult& r, const RecognitionInput& input) {
   }
   for (const auto& c : r.clefs.clefs) r.graph.add(toSymbol(c));
   for (const auto& rest : r.rests.rests) r.graph.add(toSymbol(rest));
+  for (const auto& a : r.accidentals.accidentals) r.graph.add(toSymbol(a, input.staves));
+  for (const auto& a : r.accidentals.associations) {
+    if (r.graph.find(a.notehead)) {
+      r.graph.relate({a.accidental, a.notehead, RelationshipKind::kAccidentalNotehead, a.confidence, a.ambiguous});
+    }
+  }
   r.graph.mapToOriginal(input.transform);
 }
 
@@ -519,6 +568,34 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     if (!rs) return prefix(RecognitionStage::kRests, rs.error());
     r.rests = std::move(rs).value();
     collectWarnings(r, RecognitionStage::kRests, r.rests.warnings);
+  }
+
+  if (config_.stageEnabled(RecognitionStage::kAccidentals)) {
+    std::vector<BoundingBox> occupied;
+    for (const auto& b : r.beams_flags.beams) {
+      // The beam's band, as short boxes along its centre line (a slanted
+      // beam's box covers the space below it, where accidentals may be).
+      const double len = std::max(1.0, b.right.x - b.left.x);
+      const double seg = std::max(2.0, 0.5 * std::max(1.0, r.interline));
+      const int half = static_cast<int>(std::ceil(b.thickness / 2.0)) + 1;
+      for (double x = b.left.x; x < b.right.x; x += seg) {
+        const double x1 = std::min(b.right.x, x + seg);
+        const double y0 = b.left.y + (x - b.left.x) / len * (b.right.y - b.left.y);
+        const double y1 = b.left.y + (x1 - b.left.x) / len * (b.right.y - b.left.y);
+        const int top = static_cast<int>(std::floor(std::min(y0, y1))) - half;
+        const int bottom = static_cast<int>(std::ceil(std::max(y0, y1))) + half;
+        occupied.emplace_back(static_cast<int>(std::floor(x)), top, static_cast<int>(std::ceil(x1 - x)) + 1, bottom - top + 1);
+      }
+    }
+    for (const auto& f : r.beams_flags.flags) occupied.push_back(f.bounds);
+    for (const auto& rest : r.rests.rests) occupied.push_back(rest.bounds);
+    auto ac = timed(r, RecognitionStage::kAccidentals, [&] {
+      return AccidentalRecognizer(config_.accidental).recognize(input, r.noteheads, r.stems, r.clefs, occupied);
+    });
+    if (!ac) return prefix(RecognitionStage::kAccidentals, ac.error());
+    r.accidentals = std::move(ac).value();
+    r.noteheads_in_accidentals = removeNoteheads(r, r.accidentals.noteheads_inside);
+    collectWarnings(r, RecognitionStage::kAccidentals, r.accidentals.warnings);
   }
 
   buildGraph(r, input);

@@ -93,10 +93,16 @@ TEST(RecognitionPipeline, StemsAndAssociationsOnACompletePage) {
     }
   }
   EXPECT_GE(found, 0.97 * links) << found << "/" << links;
-  // Every relationship joins two symbols of the graph, ending at a stem.
+  // Every relationship joins two symbols of the graph, ending at a stem
+  // (accidentals point at the notehead they alter).
   for (const auto& rel : g.relationships()) {
     ASSERT_NE(g.find(rel.from), nullptr);
     ASSERT_NE(g.find(rel.to), nullptr);
+    if (rel.kind == RelationshipKind::kAccidentalNotehead) {
+      EXPECT_EQ(g.find(rel.from)->type, SymbolType::kAccidental);
+      EXPECT_EQ(g.find(rel.to)->type, SymbolType::kNotehead);
+      continue;
+    }
     EXPECT_EQ(g.find(rel.to)->type, SymbolType::kStem);
     const SymbolType from = g.find(rel.from)->type;
     EXPECT_EQ(from, rel.kind == RelationshipKind::kNoteheadStem ? SymbolType::kNotehead
@@ -156,8 +162,8 @@ TEST(RecognitionPipeline, CompletePhase2Page) {
       }
     }
     // Every stage ran and was timed.
-    EXPECT_EQ(r.recognition.stages_run.size(), 5u);
-    EXPECT_EQ(r.recognition.timings.size(), 5u);
+    EXPECT_EQ(r.recognition.stages_run.size(), allRecognitionStages().size());
+    EXPECT_EQ(r.recognition.timings.size(), allRecognitionStages().size());
   }
 }
 

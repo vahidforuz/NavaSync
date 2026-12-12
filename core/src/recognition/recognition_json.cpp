@@ -87,6 +87,7 @@ std::string symbolRelationshipsToJson(const SymbolRecognitionResult& r, int inde
     w.field("kind", std::string(toString(rel.kind)));
     w.field("confidence", rel.confidence, 3);
     w.field("ambiguous", rel.ambiguous);
+    w.field("manual", rel.manual);
     w.endObject();
   }
   w.endArray();
@@ -296,6 +297,33 @@ std::string recognitionReportToJson(const SymbolRecognitionResult& r, int indent
     for (const auto& [k, v] : reasons) w.field(k, static_cast<std::uint64_t>(v));
     w.endObject();
     w.field("elapsed_ms", rs.elapsed_ms, 1);
+    w.endObject();
+  }
+
+  if (std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kAccidentals) != r.stages_run.end()) {
+    const auto& ac = r.accidentals;
+    std::map<std::string, std::size_t> reasons, types, contexts;
+    for (const auto& c : ac.candidates) {
+      if (!c.accepted) ++reasons[c.rejection];
+    }
+    for (const auto& a : ac.accidentals) {
+      ++types[std::string(toString(a.type))];
+      ++contexts[std::string(toString(a.context))];
+    }
+    w.key("accidentals").beginObject();
+    w.field("detected", static_cast<std::uint64_t>(ac.accidentals.size()));
+    w.key("types").beginObject();
+    for (const auto& [k, v] : types) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.key("contexts").beginObject();
+    for (const auto& [k, v] : contexts) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("notehead_associations", static_cast<std::uint64_t>(ac.associations.size()));
+    w.field("noteheads_removed_inside_accidentals", static_cast<std::uint64_t>(r.noteheads_in_accidentals));
+    w.key("rejected_candidates").beginObject();
+    for (const auto& [k, v] : reasons) w.field(k, static_cast<std::uint64_t>(v));
+    w.endObject();
+    w.field("elapsed_ms", ac.elapsed_ms, 1);
     w.endObject();
   }
 

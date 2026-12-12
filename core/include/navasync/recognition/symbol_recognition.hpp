@@ -9,6 +9,7 @@
 
 #include "navasync/common/result.hpp"
 #include "navasync/models/symbol.hpp"
+#include "navasync/recognition/accidental/accidental_recognition.hpp"
 #include "navasync/recognition/beam/beam_flag_detection.hpp"
 #include "navasync/recognition/clef/clef_recognition.hpp"
 #include "navasync/recognition/rest/rest_recognition.hpp"
@@ -25,9 +26,11 @@ enum class RecognitionStage : int {
   kBeamsFlags = 2,  // requires stems
   kClefs = 3,
   kRests = 4,  // ignores ink recognised by the earlier stages
+  kAccidentals = 5,  // requires noteheads and stems (association, ignored ink)
 };
 std::string_view toString(RecognitionStage stage) noexcept;
-/// Parse "noteheads", "stems", "beams_flags", "clefs", "rests"; false if unknown.
+/// Parse "noteheads", "stems", "beams_flags", "clefs", "rests", "accidentals";
+/// false if unknown.
 bool parseRecognitionStage(std::string_view name, RecognitionStage& stage);
 /// All stages in pipeline order.
 std::vector<RecognitionStage> allRecognitionStages();
@@ -42,12 +45,14 @@ struct RecognitionConfig {
   bool beams_flags = true;
   bool clefs = true;
   bool rests = true;
+  bool accidentals = true;
 
   NoteheadDetectionConfig notehead;
   StemDetectionConfig stem;
   BeamFlagDetectionConfig beam;
   ClefRecognitionConfig clef;
   RestRecognitionConfig rest;
+  AccidentalRecognitionConfig accidental;
 
   [[nodiscard]] Status validate() const;
   [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
@@ -86,6 +91,7 @@ struct SymbolRecognitionResult {
   BeamFlagDetectionResult beams_flags;
   ClefRecognitionResult clefs;
   RestRecognitionResult rests;
+  AccidentalRecognitionResult accidentals;
   /// Noteheads re-classified from stem evidence.
   std::size_t noteheads_retyped = 0;
   /// Noteheads removed because they lie inside a recognised clef (with the
@@ -97,6 +103,9 @@ struct SymbolRecognitionResult {
   /// closed part of a digit such as "4"; a note's stem leaves its head in
   /// one direction).
   std::size_t noteheads_on_strokes = 0;
+  /// Noteheads removed because they lie inside a recognised accidental (a
+  /// flat's bowl or a natural's centre).
+  std::size_t noteheads_in_accidentals = 0;
 
   /// Common representation of every recognised symbol and relationship
   /// (deskewed coordinates plus original-page coordinates).
@@ -160,6 +169,26 @@ Result<cv::Mat> drawBeamFlagOverlay(const OverlayBackground& background, const S
 Result<cv::Mat> drawClefOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
 /// Rests: box with type, confidence and (whole/half) the touching line.
 Result<cv::Mat> drawRestOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
+/// Accidentals (from the symbol graph, so manual corrections show): box
+/// coloured by context (local / potential key signature / unknown), class,
+/// id and score, a line to each associated notehead (dashed when ambiguous,
+/// thick when manual), unassociated local accidentals in red.
+Result<cv::Mat> drawAccidentalOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
+
+// --- accidental exports (step 11) ------------------------------------------------
+
+/// `navasync.accidentals/1`: every accidental of the graph (corrections
+/// included) with class, alteration, staff, notehead, association status,
+/// context, provenance, verification, alternatives and warnings.
+std::string recognizedAccidentalsToJson(const SymbolRecognitionResult& result, int indent = 2);
+/// `navasync.accidental_associations/1`: accidental → notehead links with
+/// their geometry and status.
+std::string accidentalAssociationsToJson(const SymbolRecognitionResult& result, int indent = 2);
+/// `navasync.accidental_report/1`: counts per class, context and status,
+/// candidate rejections, removed noteheads, timings and warnings.
+std::string accidentalReportToJson(const SymbolRecognitionResult& result, int indent = 2);
+/// Interpretation warnings of one accidental symbol of the graph.
+std::vector<std::string> accidentalWarnings(const SymbolGraph& graph, const MusicalSymbol& accidental);
 /// Every symbol of the graph, coloured by type, with its relationships.
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
 

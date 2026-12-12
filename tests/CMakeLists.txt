@@ -33,6 +33,7 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_beam_flag_detection.cpp
   unit/test_clef_recognition.cpp
   unit/test_rest_recognition.cpp
+  unit/test_accidental_recognition.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests
@@ -43,6 +44,7 @@ navasync_add_test_suite(navasync_integration_tests
   integration/test_end_to_end.cpp
   integration/test_recognition_pipeline.cpp
   integration/test_correction_pipeline.cpp
+  integration/test_accidental_pipeline.cpp
 )
 
 # The end-to-end tests also run the command line tool when it is built.

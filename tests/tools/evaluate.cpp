@@ -10,6 +10,13 @@
 // Usage: navasync-evaluate [--first-seed N] [--pages-per-config N]
 //                          [--spacings 12,16,20,26] [--styles 0,1,2]
 //                          [--noise] [--json out.json]
+//        navasync-evaluate --real IMAGE --truth ANNOTATION.json
+//
+// --real evaluates the accidental stage on a real page against a manual
+// annotation (format navasync.accidental_truth/1, e.g.
+// example/BachInvention5.accidentals.json): local accidentals are matched by
+// centre distance (at most one interline); detections inside the annotated
+// key-signature zones are counted as key-signature members.
 
 #include <sys/resource.h>
 
@@ -24,6 +31,9 @@
 #include <vector>
 
 #include "fixtures.hpp"
+#include "navasync/document/document.hpp"
+#include "navasync/io/json_reader.hpp"
+#include "navasync/pipeline/omr_pipeline.hpp"
 #include "navasync/recognition/symbol_recognition.hpp"
 #include "recognition_fixture.hpp"
 
@@ -44,7 +54,7 @@ struct Ratio {
 struct Totals {
   std::map<std::string, DetectionScore> classes;
   std::map<std::string, Ratio> associations;
-  std::vector<double> phase1_ms, recognition_ms;
+  std::vector<double> phase1_ms, recognition_ms, accidental_ms;
   int pages = 0;
 };
 
@@ -93,6 +103,8 @@ void evaluatePage(const LabeledScore& s, const SymbolRecognitionResult& r, Total
   const auto flags = matchObjects(flagTruth, flagDet, 0.8 * d, 0.3);
   const auto clefs = matchObjects(clefTruth, detectedOf(g, SymbolType::kClef), d, 0.4);
   const auto rests = matchObjects(restTruth, detectedOf(g, SymbolType::kRest), 0.6 * d, 0.4);
+  const auto accidentals = matchObjects(truthOf(s, GtKind::kAccidental), detectedOf(g, SymbolType::kAccidental), 0.6 * d, 0.4);
+  t.classes["accidental"] += accidentals;
   t.classes["notehead"] += heads;
   t.classes["stem"] += stems;
   t.classes["beam"] += beams;
@@ -102,7 +114,7 @@ void evaluatePage(const LabeledScore& s, const SymbolRecognitionResult& r, Total
 
   // Associations: ground-truth links whose two ends were both detected.
   std::map<int, SymbolId> found;  // ground-truth id -> detected id
-  for (const auto* sc : {&heads, &stems, &beams, &flags, &clefs, &rests}) {
+  for (const auto* sc : {&heads, &stems, &beams, &flags, &clefs, &rests, &accidentals}) {
     for (auto [ti, di] : sc->matches) found[ti] = det(g, di).id;
   }
   auto linkCheck = [&](const DetectionScore& sc, const char* name) {
@@ -135,6 +147,26 @@ void evaluatePage(const LabeledScore& s, const SymbolRecognitionResult& r, Total
   for (auto [ti, di] : heads.matches) {
     t.associations["notehead-staff"].add(det(g, di).staff_index == s.at(ti).staff);
   }
+  for (auto [ti, di] : accidentals.matches) {
+    const auto& truth = s.at(ti);
+    const auto& acc = det(g, di);
+    t.associations["accidental-staff"].add(acc.staff_index == truth.staff);
+    const bool key = accidentalContextOf(acc) == AccidentalContext::kKeySignature;
+    t.associations[truth.key_signature ? "accidental-key-signature (true members found)"
+                                       : "accidental-local (not taken for key signature)"]
+        .add(truth.key_signature == key);
+    // The linked notehead (first link) when both ends were detected; an
+    // ambiguous relationship does not count as correct.
+    if (truth.links.empty()) continue;
+    auto it = found.find(truth.links.front());
+    if (it == found.end()) continue;
+    bool ok = false;
+    for (const auto& rel : g.relationshipsOf(acc.id)) {
+      ok = ok || (rel.kind == RelationshipKind::kAccidentalNotehead && rel.from == acc.id && rel.to == it->second &&
+                  !rel.ambiguous);
+    }
+    t.associations["accidental-notehead"].add(ok);
+  }
 }
 
 double percentile(std::vector<double> v, double p) {
@@ -149,6 +181,127 @@ double mean(const std::vector<double>& v) {
   return v.empty() ? 0 : s / v.size();
 }
 
+int evaluateReal(const std::string& imagePath, const std::string& truthPath) {
+  std::ifstream in(truthPath);
+  if (!in) {
+    std::cerr << "cannot read " << truthPath << "\n";
+    return 1;
+  }
+  std::stringstream text;
+  text << in.rdbuf();
+  auto truth = parseJson(text.str());
+  if (!truth) {
+    std::cerr << truthPath << ": " << truth.error().describe() << "\n";
+    return 1;
+  }
+  auto doc = DocumentImporter().open(imagePath);
+  if (!doc) {
+    std::cerr << imagePath << ": " << doc.error().describe() << "\n";
+    return 1;
+  }
+  auto page = doc->loadPage(0);
+  if (!page) {
+    std::cerr << imagePath << ": " << page.error().describe() << "\n";
+    return 1;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  auto result = OmrPipeline().processPage(*page);
+  const auto t1 = std::chrono::steady_clock::now();
+  if (!result) {
+    std::cerr << imagePath << ": " << result.error().describe() << "\n";
+    return 1;
+  }
+  const SymbolGraph& g = result->recognition.graph;
+  const double d = result->staves.global_interline;
+  double accidentalMs = 0;
+  for (const auto& st : result->recognition.timings) {
+    if (st.stage == "accidentals") accidentalMs = st.elapsed_ms;
+  }
+  const auto& ks = (*truth)["key_signature"];
+  auto inKeyZone = [&](const cv::Point2d& c) {
+    for (const auto& z : ks["zones"].items()) {
+      if (c.y >= z["y_min"].asNumber() && c.y < z["y_max"].asNumber() && c.x <= z["x_max"].asNumber()) return true;
+    }
+    return false;
+  };
+  struct Truth {
+    cv::Point2d c;
+    std::string type;
+    int measure;
+  };
+  std::vector<Truth> local;
+  for (const auto& a : (*truth)["local_accidentals"].items()) {
+    local.push_back({{a["x"].asNumber(), a["y"].asNumber()}, a["type"].asString(), static_cast<int>(a["measure"].asNumber())});
+  }
+  std::vector<const MusicalSymbol*> dets = g.ofType(SymbolType::kAccidental);
+  // Greedy one-to-one matching by centre distance.
+  std::vector<std::tuple<double, std::size_t, std::size_t>> pairs;
+  for (std::size_t t = 0; t < local.size(); ++t) {
+    for (std::size_t k = 0; k < dets.size(); ++k) {
+      const double dist = cv::norm(local[t].c - cv::Point2d(dets[k]->center.x, dets[k]->center.y));
+      if (dist <= d) pairs.emplace_back(dist, t, k);
+    }
+  }
+  std::sort(pairs.begin(), pairs.end());
+  std::vector<int> truthMatch(local.size(), -1), detMatch(dets.size(), -1);
+  for (auto [dist, t, k] : pairs) {
+    if (truthMatch[t] >= 0 || detMatch[k] >= 0) continue;
+    truthMatch[t] = static_cast<int>(k);
+    detMatch[k] = static_cast<int>(t);
+  }
+  int tp = 0, correctType = 0, keyMembers = 0, keyFlats = 0, keyLabelled = 0, fp = 0, associated = 0, localContext = 0;
+  std::map<std::string, int> confusion;
+  for (std::size_t t = 0; t < local.size(); ++t) {
+    if (truthMatch[t] < 0) {
+      std::cout << "missed: measure " << local[t].measure << " " << local[t].type << " at (" << local[t].c.x << ", "
+                << local[t].c.y << ")\n";
+      continue;
+    }
+    const MusicalSymbol& a = *dets[static_cast<std::size_t>(truthMatch[t])];
+    ++tp;
+    if (a.subtype == local[t].type) ++correctType;
+    else ++confusion[local[t].type + " -> " + a.subtype];
+    if (accidentalContextOf(a) != AccidentalContext::kKeySignature) ++localContext;
+    if (accidentalAssociationStatus(g, a) == AccidentalAssociation::kAssociated) ++associated;
+  }
+  for (std::size_t k = 0; k < dets.size(); ++k) {
+    if (detMatch[k] >= 0) continue;
+    const MusicalSymbol& a = *dets[k];
+    if (inKeyZone({a.center.x, a.center.y})) {
+      ++keyMembers;
+      keyFlats += a.subtype == ks["type"].asString() ? 1 : 0;
+      keyLabelled += accidentalContextOf(a) == AccidentalContext::kKeySignature ? 1 : 0;
+      continue;
+    }
+    ++fp;
+    std::cout << "false positive: " << a.id.str() << " " << a.subtype << " at " << a.bounds << "\n";
+  }
+  const int fn = static_cast<int>(local.size()) - tp;
+  const double precision = tp + fp ? static_cast<double>(tp) / (tp + fp) : 1.0;
+  const double recall = local.empty() ? 1.0 : static_cast<double>(tp) / local.size();
+  const double f1 = precision + recall > 0 ? 2 * precision * recall / (precision + recall) : 0.0;
+  const int keyTotal = static_cast<int>(ks["members_per_staff"].asNumber() * ks["staves"].asNumber());
+  rusage usage{};
+  getrusage(RUSAGE_SELF, &usage);
+  std::cout << std::fixed << std::setprecision(3) << "\n" << imagePath << " (interline " << d << " px)\n\n";
+  std::cout << "| local accidentals | value |\n|---|---:|\n";
+  std::cout << "| annotated | " << local.size() << " |\n| detected (TP) | " << tp << " |\n| false positives | " << fp
+            << " |\n| missed (FN) | " << fn << " |\n| precision | " << precision << " |\n| recall | " << recall
+            << " |\n| F1 | " << f1 << " |\n| type accuracy (of TP) | "
+            << (tp ? static_cast<double>(correctType) / tp : 1.0) << " |\n| not taken for key signature (of TP) | "
+            << localContext << " / " << tp << " |\n| associated with a notehead (of TP) | " << associated << " / " << tp
+            << " |\n";
+  for (const auto& [k, v] : confusion) std::cout << "| confusion " << k << " | " << v << " |\n";
+  std::cout << "\n| key signature | value |\n|---|---:|\n| annotated members | " << keyTotal
+            << " |\n| detections in key zones | " << keyMembers << " |\n| of which classified "
+            << ks["type"].asString() << " | " << keyFlats << " |\n| of which labelled key signature | " << keyLabelled
+            << " |\n";
+  std::cout << std::setprecision(1) << "\n| time | ms |\n|---|---:|\n| whole page pipeline | "
+            << std::chrono::duration<double, std::milli>(t1 - t0).count() << " |\n| accidental stage | " << accidentalMs
+            << " |\n\npeak resident memory of the process: " << usage.ru_maxrss / 1024.0 << " MiB\n";
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -156,7 +309,7 @@ int main(int argc, char** argv) {
   int perConfig = 2;
   std::vector<int> spacings{12, 16, 20, 26}, styles{0, 1, 2};
   bool noise = false;
-  std::string json;
+  std::string json, realImage, realTruth;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto next = [&]() -> std::string {
@@ -172,11 +325,21 @@ int main(int argc, char** argv) {
     else if (a == "--styles") styles = parseList(next());
     else if (a == "--noise") noise = true;
     else if (a == "--json") json = next();
+    else if (a == "--real") realImage = next();
+    else if (a == "--truth") realTruth = next();
     else {
       std::cerr << "usage: navasync-evaluate [--first-seed N] [--pages-per-config N] [--spacings a,b] "
-                   "[--styles a,b] [--noise] [--json file]\n";
+                   "[--styles a,b] [--noise] [--json file]\n"
+                   "       navasync-evaluate --real IMAGE --truth ANNOTATION.json\n";
       return a == "--help" || a == "-h" ? 0 : 2;
     }
+  }
+  if (!realImage.empty() || !realTruth.empty()) {
+    if (realImage.empty() || realTruth.empty()) {
+      std::cerr << "--real and --truth go together\n";
+      return 2;
+    }
+    return evaluateReal(realImage, realTruth);
   }
   if (firstSeed <= 4) std::cerr << "warning: seeds 1-4 were used for tuning\n";
 
@@ -206,6 +369,9 @@ int main(int argc, char** argv) {
         }
         t.phase1_ms.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
         t.recognition_ms.push_back(std::chrono::duration<double, std::milli>(t2 - t1).count());
+        for (const auto& st : rec->timings) {
+          if (st.stage == "accidentals") t.accidental_ms.push_back(st.elapsed_ms);
+        }
         evaluatePage(s, *rec, t);
         ++t.pages;
       }
@@ -237,6 +403,8 @@ int main(int argc, char** argv) {
             << percentile(t.phase1_ms, 0.95) << " |\n";
   std::cout << "| recognition | " << mean(t.recognition_ms) << " | " << percentile(t.recognition_ms, 0.5) << " | "
             << percentile(t.recognition_ms, 0.95) << " |\n";
+  std::cout << "| accidental stage | " << mean(t.accidental_ms) << " | " << percentile(t.accidental_ms, 0.5) << " | "
+            << percentile(t.accidental_ms, 0.95) << " |\n";
   std::cout << "\npeak resident memory of the process: " << peakMb << " MiB\n";
 
   if (!json.empty()) {
@@ -260,7 +428,8 @@ int main(int argc, char** argv) {
     }
     out << "\n  },\n  \"time_ms\": {\"phase1_mean\": " << mean(t.phase1_ms)
         << ", \"recognition_mean\": " << mean(t.recognition_ms)
-        << ", \"recognition_p95\": " << percentile(t.recognition_ms, 0.95) << "},\n  \"peak_rss_mib\": " << peakMb
+        << ", \"recognition_p95\": " << percentile(t.recognition_ms, 0.95)
+        << ", \"accidental_stage_mean\": " << mean(t.accidental_ms) << "},\n  \"peak_rss_mib\": " << peakMb
         << "\n}\n";
   }
   return 0;

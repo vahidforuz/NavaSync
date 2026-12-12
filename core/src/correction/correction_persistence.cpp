@@ -54,7 +54,12 @@ CorrectionSet exportCorrections(const CorrectionEditor& editor) {
   }
   const auto before = relationSet(autoG), after = relationSet(cur);
   for (const auto& r : after) {
-    if (!before.contains(r)) set.relationships_added.push_back(r);
+    const auto it = before.find(r);
+    // New, or an automatic relationship the user confirmed (re-created or
+    // resolved from an ambiguous one): the manual version is recorded.
+    if (it == before.end() || (r.manual && (!it->manual || it->ambiguous != r.ambiguous))) {
+      set.relationships_added.push_back(r);
+    }
   }
   for (const auto& r : before) {
     if (!after.contains(r)) set.relationships_removed.push_back(r);
@@ -86,7 +91,7 @@ void writeRelationships(JsonWriter& w, std::string_view key, const std::vector<S
   for (const auto& r : rels) {
     w.beginObject();
     w.field("from", r.from.str()).field("to", r.to.str()).field("kind", std::string(toString(r.kind)));
-    w.field("confidence", r.confidence, 3).field("ambiguous", r.ambiguous);
+    w.field("confidence", r.confidence, 3).field("ambiguous", r.ambiguous).field("manual", r.manual);
     w.endObject();
   }
   w.endArray();
@@ -165,6 +170,9 @@ Status readRelationships(const JsonValue& v, std::vector<SymbolRelationship>& ou
     r.to = *to;
     r.confidence = x["confidence"].asNumber(1.0);
     r.ambiguous = x["ambiguous"].asBool(false);
+    // Sets written before step 11 have no flag: every added relationship
+    // was the user's.
+    r.manual = x["manual"].asBool(true);
     out.push_back(r);
   }
   return okStatus();
@@ -295,7 +303,16 @@ class Reconciler {
                                    {from.value_or(r.from), to.value_or(r.to)}));
         continue;
       }
-      if (draft_.graph().hasRelationship(*from, *to, r.kind)) continue;
+      if (draft_.graph().hasRelationship(*from, *to, r.kind)) {
+        // Already there; a user-confirmed relationship replaces the
+        // automatic (or ambiguous) one so that it stays marked as manual.
+        bool same = !r.manual;
+        for (const auto& x : draft_.graph().relationshipsOf(*from)) {
+          if (x.from == *from && x.to == *to && x.kind == r.kind && x.manual && x.ambiguous == r.ambiguous) same = true;
+        }
+        if (same) continue;
+        (void)draft_.unrelate(*from, *to, r.kind);
+      }
       SymbolRelationship rel = r;
       rel.from = *from;
       rel.to = *to;

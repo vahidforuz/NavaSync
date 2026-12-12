@@ -53,6 +53,7 @@ cv::Scalar symbolColor(const MusicalSymbol& s) {
     case SymbolType::kFlag: return {0, 130, 130};
     case SymbolType::kClef: return {150, 0, 120};
     case SymbolType::kRest: return {0, 90, 200};
+    case SymbolType::kAccidental: return {200, 110, 0};
     default: return {90, 90, 90};
   }
 }

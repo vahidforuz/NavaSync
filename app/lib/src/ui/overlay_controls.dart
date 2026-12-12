@@ -18,6 +18,7 @@ class OverlayControls extends StatelessWidget {
         OverlayLayer.flags => symbolColor(SymbolKind.flag),
         OverlayLayer.clefs => symbolColor(SymbolKind.clef),
         OverlayLayer.rests => symbolColor(SymbolKind.rest),
+        OverlayLayer.accidentals => symbolColor(SymbolKind.accidental),
         OverlayLayer.relationships => const Color(0xFF6D4C41),
         _ => null,
       };
@@ -75,6 +76,8 @@ class OverlayControls extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: Text(
             'Dashed boxes: ambiguous or unresolved symbols. Dashed links: ambiguous relationships. '
+            'Accidentals: magenta when local, indigo when a potential key signature, orange without a notehead; '
+            'an arrow points to the notehead an accidental alters. '
             'Overlays use the engine\'s deskewed coordinates on processed views and its original-page '
             'coordinates (inverse deskew transform) on the original, greyscale and binarised views.',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),

@@ -40,7 +40,7 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 2  /* 2: manual correction */
+#define NS_ABI_VERSION 3  /* 2: manual correction; 3: accidental recognition (stage 11) */
 
 typedef int32_t ns_status;
 enum {
@@ -66,7 +66,8 @@ enum {
   NS_STAGE_BEAMS_FLAGS = 8,
   NS_STAGE_CLEFS = 9,
   NS_STAGE_RESTS = 10,
-  NS_STAGE_COUNT = 10
+  NS_STAGE_ACCIDENTALS = 11, /* accidentals, notehead association, key signature context */
+  NS_STAGE_COUNT = 11
 };
 
 /* Execution state of a stage on one page. */
@@ -106,7 +107,8 @@ enum {
   NS_VIEW_CLEFS = 13,
   NS_VIEW_RESTS = 14,
   NS_VIEW_ALL_SYMBOLS = 15,
-  NS_VIEW_COUNT = 16
+  NS_VIEW_ACCIDENTALS = 16,      /* accidentals with their notehead links */
+  NS_VIEW_COUNT = 17
 };
 
 /* JSON documents that ns_session_json can return. */
@@ -120,8 +122,13 @@ enum {
   NS_JSON_REPORT = 6,         /* navasync.recognition_report/1 */
   NS_JSON_CORRECTIONS = 7,    /* navasync.corrections/1: undo/redo state, history, provenance
                                  counts, validation issues and review notes (needs a recognition stage) */
-  NS_JSON_CORRECTION_SET = 8  /* navasync.correction_set/1: the page's corrections as a difference
+  NS_JSON_CORRECTION_SET = 8, /* navasync.correction_set/1: the page's corrections as a difference
                                  from the automatic result (also while they wait for a re-run) */
+  NS_JSON_ACCIDENTALS = 9,     /* navasync.accidentals/1: accidentals with class, staff, notehead,
+                                  association status, context, provenance and warnings (needs stage 11;
+                                  corrections included) */
+  NS_JSON_ACCIDENTAL_ASSOCIATIONS = 10, /* navasync.accidental_associations/1 */
+  NS_JSON_ACCIDENTAL_REPORT = 11        /* navasync.accidental_report/1 */
 };
 
 /* RGBA image, 8 bits per channel, rows of `stride` bytes. */
@@ -223,7 +230,15 @@ NS_API ns_status ns_session_redo(ns_session* session, int32_t page, char** label
 NS_API ns_status ns_session_import_corrections(ns_session* session, int32_t page, const char* correction_set_json);
 NS_API ns_status ns_session_discard_corrections(ns_session* session, int32_t page);
 /* Proposals computed from the page images without changing anything, e.g.
-   {"action":"notehead","point":[x,y],"space":"original"} -> navasync.proposal/1.
+   {"action":"notehead","point":[x,y],"space":"original"} -> navasync.proposal/1,
+   {"action":"accidental","point":[x,y]} (localized accidental detection with
+   suggested notehead links) -> navasync.proposal/1.
+   Accidentals are corrected with ns_session_edit like every symbol: "add"
+   (type "accidental", subtype sharp|flat|natural|double_sharp|double_flat),
+   "update" (subtype, bounds, staff_index, verified, attributes "context"
+   0 local / 1 key signature / 2 unknown, "courtesy" 0/1), "delete", and
+   "relate"/"unrelate" with kind "accidental_notehead" (from the accidental
+   to the notehead; "replace": true moves an existing association).
    Returns JSON (caller frees) or NULL (see ns_last_error). */
 NS_API char* ns_session_assist(ns_session* session, int32_t page, const char* request_json);
 

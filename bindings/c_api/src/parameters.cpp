@@ -109,6 +109,7 @@ int recognitionStage(const std::string& name) {
   if (name.rfind("stem.", 0) == 0) return NS_STAGE_STEMS;
   if (name.rfind("beam.", 0) == 0) return NS_STAGE_BEAMS_FLAGS;
   if (name.rfind("clef.", 0) == 0) return NS_STAGE_CLEFS;
+  if (name.rfind("accidental.", 0) == 0) return NS_STAGE_ACCIDENTALS;
   return NS_STAGE_RESTS;
 }
 

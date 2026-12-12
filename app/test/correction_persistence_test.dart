@@ -35,7 +35,7 @@ void main() {
     final s = h.state;
     await h.run(() => s.openDocument(fx.singlePage));
     await h.idle();
-    await h.run(() => s.runCurrentPage(Stage.rests, RunMode.upTo));
+    await h.run(() => s.runCurrentPage(Stage.last, RunMode.upTo));
     await h.idle();
     await h.waitFor(() => find.byKey(const ValueKey('interaction-original')).evaluate().isNotEmpty, what: 'page');
     s.setMode(InteractionMode.correction);
@@ -180,7 +180,7 @@ void main() {
     expect(warnings, isEmpty);
     expect(s.current!.restored, isTrue);
     expect(s.correctionSetOf(0), isNull);
-    await h.run(() => s.runCurrentPage(Stage.rests, RunMode.upTo));
+    await h.run(() => s.runCurrentPage(Stage.last, RunMode.upTo));
     await h.idle();
 
     // Delete a detection, then re-recognise its region: it is offered as

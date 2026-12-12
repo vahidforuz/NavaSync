@@ -145,7 +145,7 @@ class AppCommands {
 
   Future<void> runPage() async {
     if (!s.hasDocument || s.running) return;
-    await s.runCurrentPage(Stage.rests, RunMode.upTo);
+    await s.runCurrentPage(Stage.last, RunMode.upTo);
   }
 
   void stop() => s.cancelRun();

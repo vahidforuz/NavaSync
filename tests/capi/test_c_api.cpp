@@ -16,6 +16,7 @@
 #include "fixtures.hpp"
 #include "navasync/io/json_reader.hpp"
 #include "navasync/navasync_c.h"
+#include "labeled_score.hpp"
 #include "synthetic_score.hpp"
 
 namespace fs = std::filesystem;
@@ -95,10 +96,14 @@ TEST_F(CApi, RunAllStagesAndReadResults) {
   openScore();
   ASSERT_EQ(ns_session_page_count(s_), 1);
   EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_NOT_STARTED);
-  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK) << lastError();
-  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_RESTS; ++st) {
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_ACCIDENTALS, NS_RUN_UP_TO), NS_OK) << lastError();
+  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_ACCIDENTALS; ++st) {
     EXPECT_EQ(ns_session_stage_state(s_, 0, st), NS_STATE_COMPLETED) << st;
   }
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_ACCIDENTALS)).find("navasync.accidentals/1"), std::string::npos);
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_ACCIDENTAL_ASSOCIATIONS)).find("accidental_associations"),
+            std::string::npos);
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_ACCIDENTAL_REPORT)).find("accidental_report"), std::string::npos);
   const std::string status = takeString(ns_session_json(s_, 0, NS_JSON_STATUS));
   EXPECT_NE(status.find("\"processed_size\""), std::string::npos);
   const std::string symbols = takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS));
@@ -444,4 +449,118 @@ TEST_F(CApi, CorrectionsSurviveReprocessing) {
   check("imported");
   EXPECT_EQ(ns_session_import_corrections(s_, 0, "{\"format\":\"other\"}"), NS_ERR_INVALID_ARGUMENT);
   EXPECT_EQ(ns_session_import_corrections(s_, 0, nullptr), NS_ERR_INVALID_ARGUMENT);
+}
+
+TEST_F(CApi, AccidentalStageViewAssistAndCorrections) {
+  // A labelled page with accidentals of every class.
+  navasync::test::RandomPageOptions options;
+  options.page.seed = 321;
+  options.page.spacing = 18;
+  options.page.thickness = 2;
+  options.page.staves = 4;
+  options.page.width = 18 * 70;
+  options.page.first_staff_top = 18 * 8;
+  options.page.height = options.page.first_staff_top + 4 * 11 * 18 + 6 * 18;
+  options.page.margin_left = options.page.margin_right = 18 * 4;
+  const auto page = navasync::test::composeRandomPage(options);
+  const fs::path file = dir_ / "accidentals.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  // Before stage 11 the accidental results are not available.
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_ACCIDENTALS), nullptr);
+  ns_image img{};
+  EXPECT_NE(ns_session_image(s_, 0, NS_VIEW_ACCIDENTALS, 400, &img), NS_OK);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_ACCIDENTALS, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_ACCIDENTALS), NS_STATE_COMPLETED);
+  ASSERT_EQ(ns_session_image(s_, 0, NS_VIEW_ACCIDENTALS, 400, &img), NS_OK) << lastError();
+  EXPECT_GT(img.width, 0);
+  ns_image_free(&img);
+
+  auto accidentals = [&] {
+    auto v = navasync::parseJson(takeString(ns_session_json(s_, 0, NS_JSON_ACCIDENTALS)));
+    EXPECT_TRUE(static_cast<bool>(v));
+    return v ? (*v)["accidentals"].items() : navasync::JsonValue::Array{};
+  };
+  const auto automatic = accidentals();
+  ASSERT_GE(automatic.size(), page.of(navasync::test::GtKind::kAccidental).size() * 9 / 10);
+  // An associated local accidental.
+  std::string acc, head;
+  for (const auto& a : automatic) {
+    if (a["association_status"].asString() == "associated") {
+      acc = a["id"].asString();
+      head = a["notehead_id"].asString();
+      break;
+    }
+  }
+  ASSERT_FALSE(acc.empty());
+  ASSERT_FALSE(head.empty());
+
+  // Assisted detection at a ground-truth accidental.
+  const auto* gt = page.of(navasync::test::GtKind::kAccidental).front();
+  const std::string req = R"({"action":"accidental","point":[)" + std::to_string(gt->center.x) + "," +
+                          std::to_string(gt->center.y) + R"(],"space":"original"})";
+  const std::string proposal = takeString(ns_session_assist(s_, 0, req.c_str()));
+  EXPECT_NE(proposal.find("\"format\":\"navasync.proposal/1\""), std::string::npos) << lastError();
+  EXPECT_NE(proposal.find("\"type\":\"accidental\""), std::string::npos) << proposal;
+  EXPECT_NE(proposal.find("\"duplicates\":[\""), std::string::npos) << "the detection exists already: " << proposal;
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"accidental"})"), nullptr);
+
+  // Class change and manual unassociation through the edit request.
+  auto find = [&](const std::string& id) -> std::optional<navasync::JsonValue> {
+    for (const auto& a : accidentals()) {
+      if (a["id"].asString() == id) return a;
+    }
+    return std::nullopt;
+  };
+  const std::string before = find(acc)->operator[]("type").asString();
+  const std::string other = before == "natural" ? "sharp" : "natural";
+  ASSERT_EQ(ns_session_edit(s_, 0, (R"({"label":"Accidental","operations":[{"op":"update","id":")" + acc +
+                                    R"(","subtype":")" + other + R"(","verified":true},{"op":"unrelate","from":")" +
+                                    acc + R"(","to":")" + head + R"(","kind":"accidental_notehead"}]})").c_str(),
+                            nullptr),
+            NS_OK)
+      << lastError();
+  auto edited = find(acc);
+  ASSERT_TRUE(edited.has_value());
+  EXPECT_EQ((*edited)["type"].asString(), other);
+  EXPECT_EQ((*edited)["association_status"].asString(), "unassociated");
+  EXPECT_TRUE((*edited)["manually_verified"].asBool());
+  // Manual association again.
+  ASSERT_EQ(ns_session_edit(s_, 0, (R"({"operations":[{"op":"relate","from":")" + acc + R"(","to":")" + head +
+                                    R"("}]})").c_str(),
+                            nullptr),
+            NS_OK)
+      << lastError();
+  EXPECT_EQ((*find(acc))["association_status"].asString(), "manually_associated");
+  // Undo / redo.
+  char* label = nullptr;
+  ASSERT_EQ(ns_session_undo(s_, 0, &label), NS_OK);
+  ns_string_free(label);
+  EXPECT_EQ((*find(acc))["association_status"].asString(), "unassociated");
+  ASSERT_EQ(ns_session_redo(s_, 0, nullptr), NS_OK);
+  EXPECT_EQ((*find(acc))["association_status"].asString(), "manually_associated");
+
+  // A parameter change invalidates stage 11 only; the corrections survive the re-run.
+  ASSERT_EQ(ns_session_set_parameter(s_, "accidental.min_confidence", "0.5"), NS_OK) << lastError();
+  EXPECT_NE(ns_session_stage_state(s_, 0, NS_STAGE_ACCIDENTALS), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_RESTS), NS_STATE_COMPLETED);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_ACCIDENTALS, NS_RUN_UP_TO), NS_OK) << lastError();
+  std::optional<navasync::JsonValue> again;
+  for (const auto& a : accidentals()) {
+    if (a["type"].asString() == other && a["association_status"].asString() == "manually_associated") again = a;
+  }
+  ASSERT_TRUE(again.has_value()) << "the corrected accidental after the re-run";
+  EXPECT_TRUE((*again)["manually_verified"].asBool());
+  EXPECT_EQ(ns_session_set_parameter(s_, "accidental.min_confidence", "7"), NS_ERR_INVALID_ARGUMENT);
+
+  // Export: the three accidental files and the overlay.
+  const fs::path out = fs::path(::testing::TempDir()) / "navasync_acc_export";
+  fs::remove_all(out);
+  ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 0, 1), NS_OK) << lastError();
+  EXPECT_TRUE(fs::exists(out / "recognition" / "recognized_accidentals.json"));
+  EXPECT_TRUE(fs::exists(out / "recognition" / "accidental_associations.json"));
+  EXPECT_TRUE(fs::exists(out / "recognition" / "accidental_recognition_report.json"));
+  EXPECT_TRUE(fs::exists(out / "recognition" / "11_accidentals.png"));
+  fs::remove_all(out);
 }

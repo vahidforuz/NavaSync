@@ -27,6 +27,7 @@ The correction toolbar holds these tools:
 | Add stem | S | crosshair | |
 | Add beam | B | crosshair | |
 | Add flag, clef, rest | — | crosshair | |
+| Add accidental | A | crosshair | click (assisted detection) or drag a box |
 | Move, Resize | — | move / resize arrows | |
 | Delete | — | hand | |
 | Link, Unlink | — | alias arrow | |
@@ -40,7 +41,7 @@ work only in correction mode and never while a text field has focus. Tools
 of a later implementation step are shown disabled. Tool options (snap to
 ink, beam from selected stems, stages to re-recognise) and the current hint
 appear in a second row under the tools. Letter keys: V select,
-H pan, N notehead, S stem, B beam, F flag, C clef, R rest.
+H pan, N notehead, S stem, B beam, F flag, C clef, R rest, A accidental.
 
 ## Provenance and visualisation
 
@@ -88,7 +89,7 @@ and reprocessing* below). Results restored from a project are read-only
 until the page is processed again; the corrections are kept when that
 happens.
 
-### C API (ABI version 2)
+### C API (ABI version 3)
 
 | Function | Purpose |
 |----------|---------|
@@ -223,6 +224,73 @@ coordinates, page, staff, `origin: manual`, no confidence, and the
 attributes the recognisers produce. Transactions that would add validation
 errors (for example an incompatible relationship) are refused.
 
+## Accidentals (step 11)
+
+* **Add accidental (A).** Click a missed accidental. The engine runs the
+  recognisers up to step 11 in a window of 8 × 8 staff spaces centred on
+  the click. The surrounding noteheads and stems give the same context as
+  a full run, with the same images, staff geometry and classifier as the
+  automatic stage. The detection nearest the click is kept: it must contain
+  the click or lie within 1.2 staff spaces of it. Assist request:
+  `{"action": "accidental", "point": [x, y], "space": "original"}`. The
+  proposal holds:
+  * the class (sharp, flat, natural, double sharp or double flat), the
+    fitted box and the staff;
+  * the notehead it would alter, suggested as an `accidental_notehead`
+    link;
+  * any existing accidental it would duplicate.
+
+  The detector score is shown but not stored: a manual accidental has no
+  confidence. If nothing is found, the reply says so. Dragging a box instead
+  is the fallback: the engine describes the box (class suggested by the
+  classifier, staff, duplicates). The draft panel also lets the user set the
+  context (local, potential key signature, unknown) and the courtesy flag.
+  Choosing *potential key signature* unticks the notehead link.
+* **Modify.** In the inspector (correction mode), the class, staff, box,
+  context, courtesy flag and verification can be edited. Each Apply is one
+  transaction. A new class re-derives `semitones` and the reference point;
+  the user's context and courtesy values are kept on reprocessing. Move and
+  Resize work as for other symbols.
+* **Associate.** The link tool connects an accidental and a notehead in
+  either click order; the relationship always goes accidental → notehead
+  and is marked `manual`. The rules:
+  * An accidental alters at most one notehead, and a notehead takes at most
+    one accidental. A conflicting firm link is replaced only after
+    confirmation (`replace`). Without it, the edit is refused with
+    `conflict:`.
+  * Ambiguous alternatives of the same accidental are removed when the user
+    chooses one.
+  * *Keep this one* (`resolve`) works on ambiguous candidates as for other
+    kinds.
+  * Unlink, or the remove button in the inspector, leaves the accidental
+    unassociated.
+* **Association status** comes from the graph, both in the engine
+  (`accidentalAssociationStatus`) and in the GUI:
+  * `potential key signature`: context is key signature and there are no
+    links;
+  * `unassociated`: no links otherwise;
+  * `manually associated`: one manual link;
+  * `ambiguous`: several links or an ambiguous one;
+  * `associated`: otherwise.
+* **Validation warnings.**
+  * `accidental_unclassified`
+  * `key_signature_accidental_linked` (a key-signature accidental linked to
+    a notehead)
+  * `accidental_without_notehead` (a local accidental)
+  * `accidental_on_several_noteheads`
+  * `accidental_association_implausible` (the notehead is not to the right
+    at the same height)
+  * `notehead_with_several_accidentals`
+
+  The relationship warnings are listed with the unresolved relationships,
+  and the symbol gets a dashed frame.
+* **Reprocessing.**
+  * Deleted accidentals stay rejected.
+  * Manual links are restored with their `manual` flag, including when
+    the automatic result has the same link without it.
+  * When the notehead of a manual link is no longer found, the link is
+    dropped. A review note (`review_relationship`) flags the accidental for checking.
+
 ## Modifying, deleting and verifying symbols
 
 Selection works as in inspection mode: click, Ctrl+click (toggle),
@@ -264,7 +332,8 @@ change.
 ## Relationships and graph validation
 
 Relationship kinds: notehead–stem, beam–stem and flag–stem (always from the
-notehead, beam or flag to the stem). Staff association is a property of
+notehead, beam or flag to the stem), and accidental–notehead (from the
+accidental; see *Accidentals* above). Staff association is a property of
 each symbol (clefs and rests included), not a relationship.
 
 * **Link tool.** Click two symbols in any order; the engine infers the kind

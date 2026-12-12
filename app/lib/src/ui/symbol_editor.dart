@@ -23,6 +23,10 @@ class _SymbolEditorState extends State<SymbolEditor> {
   late String _subtype;
   late int? _staff;
   late bool _verified;
+  // Accidentals: preliminary context (0 local, 1 key signature, 2 unknown)
+  // and the courtesy flag.
+  late int _context;
+  late bool _courtesy;
   final _x = TextEditingController(), _y = TextEditingController();
   final _w = TextEditingController(), _h = TextEditingController();
   String? _error;
@@ -38,7 +42,8 @@ class _SymbolEditorState extends State<SymbolEditor> {
     super.didUpdateWidget(old);
     // Another symbol, or the engine changed this one (undo, drag, menu).
     final a = old.symbol, b = widget.symbol;
-    if (a.id != b.id || a.subtype != b.subtype || a.staffIndex != b.staffIndex || a.bounds != b.bounds || a.verified != b.verified) {
+    if (a.id != b.id || a.subtype != b.subtype || a.staffIndex != b.staffIndex || a.bounds != b.bounds || a.verified != b.verified ||
+        a.attributes['context'] != b.attributes['context'] || a.attributes['courtesy'] != b.attributes['courtesy']) {
       _load();
     }
   }
@@ -56,6 +61,8 @@ class _SymbolEditorState extends State<SymbolEditor> {
     _subtype = x.subtype;
     _staff = x.staffIndex < 0 ? null : x.staffIndex;
     _verified = x.verified;
+    _context = (x.attributes['context'] ?? 0).round();
+    _courtesy = (x.attributes['courtesy'] ?? 0) != 0;
     _x.text = '${x.bounds.left.round()}';
     _y.text = '${x.bounds.top.round()}';
     _w.text = '${x.bounds.width.round()}';
@@ -83,7 +90,17 @@ class _SymbolEditorState extends State<SymbolEditor> {
     return _subtype != x.subtype ||
         _staff != (x.staffIndex < 0 ? null : x.staffIndex) ||
         _verified != x.verified ||
+        _accidentalChanges.isNotEmpty ||
         _boundsChanged;
+  }
+
+  Map<String, double> get _accidentalChanges {
+    final x = widget.symbol;
+    if (x.kind != SymbolKind.accidental) return const {};
+    return {
+      if (_context != (x.attributes['context'] ?? 0).round()) 'context': _context.toDouble(),
+      if (_courtesy != ((x.attributes['courtesy'] ?? 0) != 0)) 'courtesy': _courtesy ? 1 : 0,
+    };
   }
 
   void _apply() {
@@ -99,6 +116,7 @@ class _SymbolEditorState extends State<SymbolEditor> {
       staff: _staff,
       bounds: _boundsChanged ? _bounds : null,
       verified: _verified != x.verified ? _verified : null,
+      attributes: _accidentalChanges,
     );
     setState(() => _error = ok ? null : widget.state.correctionMessage);
   }
@@ -171,6 +189,28 @@ class _SymbolEditorState extends State<SymbolEditor> {
             onChanged: editable ? (v) => setState(() => _staff = v) : null,
           ),
         ),
+        if (x.kind == SymbolKind.accidental) ...[
+          row(
+            'Context',
+            DropdownButton<int>(
+              key: const ValueKey('edit-accidental-context'),
+              isDense: true,
+              isExpanded: true,
+              value: _context.clamp(0, 2),
+              items: [for (final c in AccidentalContext.values) DropdownMenuItem(value: c.code, child: Text(c.label))],
+              onChanged: editable ? (v) => setState(() => _context = v ?? _context) : null,
+            ),
+          ),
+          CheckboxListTile(
+            key: const ValueKey('edit-accidental-courtesy'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Courtesy (cautionary) accidental'),
+            value: _courtesy,
+            onChanged: editable ? (v) => setState(() => _courtesy = v ?? false) : null,
+          ),
+        ],
         const SizedBox(height: 6),
         Text('Box on the processed (deskewed) page, pixels', style: theme.textTheme.labelSmall),
         const SizedBox(height: 4),

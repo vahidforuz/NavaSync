@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -117,6 +118,21 @@ void deriveAttributes(MusicalSymbol& s, const StaffDetectionResult& staves, cons
       set("length_interlines", il > 0 ? s.bounds.height / il : 0.0);
       set("width_px", s.bounds.width);
       break;
+    case SymbolType::kAccidental: {
+      AccidentalType t = AccidentalType::kUnknown;
+      (void)parseAccidentalType(s.subtype, t);
+      set("semitones", semitoneAlteration(t));
+      const Point ref = accidentalReferencePoint(t, s.bounds);
+      set("reference_x", ref.x);
+      set("reference_y", ref.y);
+      set("interline", il);
+      if (staff) set("staff_step", staff->stepAt(ref.y, ref.x));
+      else erase("staff_step");
+      if (!hasSymbolAttribute(s, "context")) set("context", static_cast<double>(static_cast<int>(AccidentalContext::kLocal)));
+      if (!hasSymbolAttribute(s, "courtesy")) set("courtesy", 0.0);
+      if (!hasSymbolAttribute(s, "parenthesized")) set("parenthesized", 0.0);
+      break;
+    }
     default:
       break;
   }
@@ -647,6 +663,18 @@ Result<LinkSuggestions> suggestLinks(const StaffDetectionResult& staves, const S
         break;
     }
   }
+  if (x->type == SymbolType::kAccidental) {
+    for (const auto& l : accidentalLinkSuggestions(graph, *x, il, 0.5)) {
+      if (const MusicalSymbol* o = graph.find(l.other)) add(*o, l.kind, true, l.distance, "the notehead is right of the accidental at its height");
+    }
+  } else if (x->type == SymbolType::kNotehead) {
+    // Accidentals that would alter this head.
+    for (const auto* a : graph.ofType(SymbolType::kAccidental)) {
+      for (const auto& l : accidentalLinkSuggestions(graph, *a, interlineNear(staves, a->center, 20.0), 0.5)) {
+        if (l.other == x->id) add(*a, l.kind, false, l.distance, "the accidental is left of the head at its height");
+      }
+    }
+  }
   std::sort(out.links.begin(), out.links.end(), [](const auto& a, const auto& b) { return a.distance < b.distance; });
   return out;
 }
@@ -694,10 +722,178 @@ Result<SymbolProposal> describeSymbol(const RecognitionInput& in, const Recognit
       p.message += " Not recognised automatically: choose its class.";
     }
   }
+  if (sym.type == SymbolType::kAccidental) {
+    const double il = interlineNear(in.staves, sym.center, 20.0);
+    if (sym.subtype.empty()) {
+      // Classify the ink inside the box (staff lines removed, gaps healed).
+      const cv::Mat healed = in.staff_mask.empty() ? in.staff_removed : healStaffGaps(in.staff_removed, in.staff_mask);
+      const cv::Rect box = sym.bounds & cv::Rect(0, 0, healed.cols, healed.rows);
+      const AccidentalClassification c = classifyAccidentalGlyph(healed(box), il, config.accidental.template_weight);
+      if (c.type != AccidentalType::kUnknown && c.score >= 0.3) {
+        sym.subtype = std::string(toString(c.type));
+        p.method = "detector";
+        p.detector_confidence = c.score;
+        p.message = "The accidental classifier reads this box as " + sym.subtype + ".";
+      } else {
+        sym.subtype = "sharp";
+        p.message += " Not recognised automatically: choose its class.";
+      }
+    }
+    deriveAttributes(sym, in.staves);
+    p.links = accidentalLinkSuggestions(graph, sym, il);
+  }
   deriveAttributes(sym, in.staves);
   p.duplicates = findDuplicates(graph, sym.type, sym.bounds);
   p.symbol = std::move(sym);
   return p;
+}
+
+std::vector<ProposedLink> accidentalLinkSuggestions(const SymbolGraph& graph, const MusicalSymbol& acc, double il,
+                                                    double ambiguity) {
+  AccidentalType t = AccidentalType::kUnknown;
+  (void)parseAccidentalType(acc.subtype, t);
+  if (t == AccidentalType::kUnknown) t = AccidentalType::kSharp;
+  AccidentalRecognitionConfig cfg;
+  // A little more tolerant than the automatic association (the user decides).
+  cfg.max_association_dy = 0.6;
+  cfg.max_association_gap = 4.0;
+  std::vector<std::pair<double, const MusicalSymbol*>> scored;
+  for (const auto* h : graph.ofType(SymbolType::kNotehead)) {
+    if (h->page_index != acc.page_index) continue;
+    double gap = 0, dy = 0;
+    const double s = accidentalHeadScore(t, acc.bounds, h->bounds, h->center, il, cfg, &gap, &dy);
+    if (s <= 0.02) continue;
+    // A head at this height between the accidental and h takes it.
+    bool blocked = false;
+    for (const auto* o : graph.ofType(SymbolType::kNotehead)) {
+      if (o == h) continue;
+      if (o->bounds.x >= acc.bounds.br().x - 0.2 * il && o->bounds.br().x <= h->bounds.x + 0.1 * il &&
+          std::abs(o->center.y - h->center.y) < 0.5 * il) {
+        blocked = true;
+      }
+    }
+    if (!blocked) scored.emplace_back(s, h);
+  }
+  std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  std::vector<ProposedLink> out;
+  for (const auto& [s, h] : scored) {
+    if (s < ambiguity * scored.front().first) break;
+    out.push_back({h->id, RelationshipKind::kAccidentalNotehead, true, "the notehead is right of the accidental at its height",
+                   1.0 - s});
+  }
+  return out;
+}
+
+Result<SymbolProposal> proposeAccidental(const RecognitionInput& in, const RecognitionConfig& config,
+                                         const SymbolGraph& current, Point p) {
+  if (auto st = in.validate(); !st) return st.error();
+  const cv::Size size = in.binary.size();
+  if (p.x < 0 || p.y < 0 || p.x >= size.width || p.y >= size.height) {
+    return makeError(ErrorCode::kInvalidArgument, "the point lies outside the page");
+  }
+  const double il = interlineNear(in.staves, p, 20.0);
+  auto around = [&](Point c, double hw, double hh) {
+    const cv::Rect r(static_cast<int>(std::floor(c.x - hw)), static_cast<int>(std::floor(c.y - hh)),
+                     static_cast<int>(std::ceil(2 * hw)), static_cast<int>(std::ceil(2 * hh)));
+    return r & cv::Rect(0, 0, size.width, size.height);
+  };
+  SymbolProposal out;
+  MusicalSymbol& s = out.symbol;
+  s.type = SymbolType::kAccidental;
+  s.page_index = in.page_index;
+  s.origin = SymbolOrigin::kManual;
+
+  // 1. The recognisers up to the accidental stage in a window (the noteheads
+  //    and stems around give the same context as a full run).
+  const cv::Rect window = around(p, 4.0 * il, 4.0 * il);
+  RecognitionConfig rc = config;
+  rc.enabled = true;
+  auto r = recognizeWindow(in, rc, window, {RecognitionStage::kAccidentals});
+  if (!r) return r.error();
+  const cv::Point ip(static_cast<int>(p.x), static_cast<int>(p.y));
+  const Accidental* best = nullptr;
+  double bestD = std::numeric_limits<double>::max();
+  for (const auto& a : r->accidentals.accidentals) {
+    const double d = std::hypot(a.center.x - p.x, a.center.y - p.y);
+    if ((a.bounds.contains(ip) || d < 1.2 * il) && d < bestD) {
+      best = &a;
+      bestD = d;
+    }
+  }
+  if (best) {
+    s.bounds = best->bounds;
+    s.subtype = std::string(toString(best->type));
+    s.alternatives = best->alternatives;
+    out.method = "detector";
+    out.detector_confidence = best->confidence;
+    out.message = "The accidental recogniser found a " + s.subtype + " here (score " +
+                  std::to_string(static_cast<int>(std::lround(best->confidence * 100))) + "%).";
+    if (best->context == AccidentalContext::kKeySignature) {
+      setSymbolAttribute(s, "context", static_cast<double>(static_cast<int>(AccidentalContext::kKeySignature)));
+      out.message += " It looks like part of a key signature.";
+    }
+  } else {
+    const AccidentalCandidate* cand = nullptr;
+    double candD = std::numeric_limits<double>::max();
+    for (const auto& c : r->accidentals.candidates) {
+      const double d = std::hypot(c.bounds.x + c.bounds.width / 2.0 - p.x, c.bounds.y + c.bounds.height / 2.0 - p.y);
+      if ((c.bounds.contains(ip) || d < 1.0 * il) && d < candD && c.best != AccidentalType::kUnknown) {
+        cand = &c;
+        candD = d;
+      }
+    }
+    if (cand) {
+      s.bounds = cand->bounds;
+      s.subtype = std::string(toString(cand->best));
+      out.method = "candidate";
+      out.message = "The recogniser examined a candidate here but rejected it (" + cand->rejection + ", best match " +
+                    s.subtype + " " + std::to_string(static_cast<int>(std::lround(cand->score * 100))) +
+                    "%). Check the class and the box.";
+    } else {
+      // The ink at the point, classified directly.
+      const cv::Mat healed = in.staff_mask.empty() ? in.staff_removed : healStaffGaps(in.staff_removed, in.staff_mask);
+      const cv::Rect search = around(p, 1.0 * il, 1.8 * il);
+      cv::Mat labels, stats, centroids;
+      const int n = cv::connectedComponentsWithStats(healed(search), labels, stats, centroids, 8, CV_32S);
+      int pick = -1;
+      double pickD = std::numeric_limits<double>::max();
+      for (int k = 1; k < n; ++k) {
+        if (stats.at<int>(k, cv::CC_STAT_AREA) < std::max(4.0, 0.05 * il * il)) continue;
+        const double d = std::hypot(centroids.at<double>(k, 0) + search.x - p.x, centroids.at<double>(k, 1) + search.y - p.y);
+        if (d < pickD) {
+          pickD = d;
+          pick = k;
+        }
+      }
+      if (pick > 0) {
+        const cv::Rect b(stats.at<int>(pick, cv::CC_STAT_LEFT) + search.x, stats.at<int>(pick, cv::CC_STAT_TOP) + search.y,
+                         stats.at<int>(pick, cv::CC_STAT_WIDTH), stats.at<int>(pick, cv::CC_STAT_HEIGHT));
+        const cv::Mat mask = labels(b - search.tl()) == pick;
+        const AccidentalClassification c = classifyAccidentalGlyph(mask, il, config.accidental.template_weight);
+        s.bounds = b;
+        s.subtype = c.type == AccidentalType::kUnknown ? "sharp" : std::string(toString(c.type));
+        out.method = "ink";
+        out.message = "No accidental was recognised here; the box follows the ink (closest class " + s.subtype + ", " +
+                      std::to_string(static_cast<int>(std::lround(c.score * 100))) + "%). Adjust it if needed.";
+      } else {
+        s.bounds = around(p, 0.5 * il, 1.3 * il);
+        s.subtype = "sharp";
+        out.method = "none";
+        out.message = "No ink was found here; a default-sized box is proposed.";
+      }
+    }
+  }
+  s.center = Point(s.bounds.x + (s.bounds.width - 1) / 2.0, s.bounds.y + (s.bounds.height - 1) / 2.0);
+  s.original_bounds = mapRectToSource(in.transform, s.bounds);
+  s.original_center = in.transform.toSource(s.center);
+  out.staff = associateStaff(in.staves, s.center);
+  s.staff_index = out.staff.staff_index;
+  deriveAttributes(s, in.staves);
+  out.links = s.attribute("context") == static_cast<double>(static_cast<int>(AccidentalContext::kKeySignature))
+                  ? std::vector<ProposedLink>{}
+                  : accidentalLinkSuggestions(current, s, il);
+  out.duplicates = findDuplicates(current, SymbolType::kAccidental, s.bounds);
+  return out;
 }
 
 }  // namespace navasync

@@ -24,8 +24,8 @@ enum class SymbolType : int {
   kFlag = 4,
   kClef = 5,
   kRest = 6,
-  // Reserved for later phases (not produced in phase 2).
-  kAccidental = 7,
+  kAccidental = 7,  // step 11
+  // Reserved for later phases.
   kBarline = 8,
   kKeySignature = 9,
   kTimeSignature = 10,
@@ -137,6 +137,7 @@ enum class RelationshipKind : int {
   kBeamStem = 1,      // from beam to a stem it joins
   kFlagStem = 2,      // from flag to the stem carrying it
   kClefStaff = 3,     // reserved: clef applies to a staff (staff_index holds it)
+  kAccidentalNotehead = 4,  // from accidental to the notehead it alters
 };
 std::string_view toString(RelationshipKind kind) noexcept;
 
@@ -150,6 +151,8 @@ struct SymbolRelationship {
   /// well; all such candidates are kept so a later stage (or the user) can
   /// resolve them.
   bool ambiguous = false;
+  /// Created by a user during manual correction (as opposed to a recogniser).
+  bool manual = false;
 };
 
 /// All symbols of a page and their relationships.

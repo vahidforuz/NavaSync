@@ -22,7 +22,7 @@ bool parseSymbolType(std::string_view name, SymbolType& type) {
 }
 
 bool parseRelationshipKind(std::string_view name, RelationshipKind& kind) {
-  for (int k = 0; k <= static_cast<int>(RelationshipKind::kClefStaff); ++k) {
+  for (int k = 0; k <= static_cast<int>(RelationshipKind::kAccidentalNotehead); ++k) {
     if (toString(static_cast<RelationshipKind>(k)) == name) {
       kind = static_cast<RelationshipKind>(k);
       return true;
@@ -176,7 +176,7 @@ Result<CommitResult> applyEditRequest(CorrectionEditor& editor, std::string_view
       if (!from) return from.error();
       auto to = idOf(op["to"], "to");
       if (!to) return to.error();
-      SymbolRelationship r{*from, *to, RelationshipKind::kNoteheadStem, 1.0, false};
+      SymbolRelationship r{*from, *to, RelationshipKind::kNoteheadStem, 1.0, false, true};
       if (op.has("kind")) {
         if (!parseRelationshipKind(op["kind"].asString(), r.kind)) return bad("unknown relationship kind");
       } else {
@@ -209,7 +209,7 @@ Result<CommitResult> applyEditRequest(CorrectionEditor& editor, std::string_view
           if (auto st = draft.unrelate(r.from, r.to, rk); !st) return st.error();
         }
       }
-      if (auto st = draft.relate({*from, *to, rk, 1.0, false}); !st) return st.error();
+      if (auto st = draft.relate({*from, *to, rk, 1.0, false, true}); !st) return st.error();
     } else if (kind == "unrelate") {
       auto a = idOf(op.has("a") ? op["a"] : op["from"], "first");
       if (!a) return a.error();

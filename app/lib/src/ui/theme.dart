@@ -32,6 +32,7 @@ Color symbolColor(SymbolKind k) => switch (k) {
       SymbolKind.flag => const Color(0xFFFB8C00), // orange
       SymbolKind.clef => const Color(0xFF00897B), // teal
       SymbolKind.rest => const Color(0xFF43A047), // green
+      SymbolKind.accidental => const Color(0xFFD81B60), // magenta
       SymbolKind.other => const Color(0xFF757575),
     };
 
@@ -39,6 +40,11 @@ const Color staffLineColor = Color(0xFF00ACC1);
 const Color selectionColor = Color(0xFFFFD600);
 const Color associatedColor = Color(0xFFFF4081);
 const Color hoverColor = Color(0xFF00E5FF);
+
+/// Accidental overlay colours by context / association (the engine's
+/// 11_accidentals.png uses the same scheme).
+const Color keySignatureColor = Color(0xFF3949AB); // indigo: potential key signature
+const Color unassociatedAccidentalColor = Color(0xFFE65100); // dark orange: needs a notehead
 
 IconData stageStateIcon(StageState s) => switch (s) {
       StageState.notStarted => Icons.radio_button_unchecked,

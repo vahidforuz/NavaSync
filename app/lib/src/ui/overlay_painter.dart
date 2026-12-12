@@ -86,6 +86,7 @@ class OverlayPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = math.max(1.0, 1.5 * px);
       for (final r in page.relationships) {
+        if (r.kind == 'accidental_notehead') continue; // drawn below
         final a = byId[r.from], b = byId[r.to];
         if (a == null || b == null) continue;
         final highlighted = selection.contains(r.from) || selection.contains(r.to);
@@ -100,6 +101,32 @@ class OverlayPainter extends CustomPainter {
       }
     }
 
+    // Accidental → notehead links: an arrow from the accidental's right edge
+    // to the notehead it alters (dashed: ambiguous candidates). Shown with
+    // the relationship layer, and always for a selected or hovered
+    // accidental or notehead.
+    final accidentalsOn = _on(OverlayLayer.accidentals);
+    for (final r in page.relationships) {
+      if (r.kind != 'accidental_notehead' || !accidentalsOn) continue;
+      final a = byId[r.from], b = byId[r.to];
+      if (a == null || b == null) continue;
+      final highlighted = selection.contains(r.from) || selection.contains(r.to) || hovered == r.from || hovered == r.to;
+      if (!highlighted && !_on(OverlayLayer.relationships)) continue;
+      final ra = a.boundsIn(space), rb = b.boundsIn(space);
+      final p1 = Offset(ra.right, ra.center.dy), p2 = Offset(rb.left, rb.center.dy);
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(highlighted ? 2.0 : 1.0, (highlighted ? 3.0 : 1.5) * px)
+        ..color = (highlighted ? associatedColor : symbolColor(SymbolKind.accidental))
+            .withValues(alpha: (highlighted ? 1.0 : 0.7) * opacity);
+      if (r.ambiguous) {
+        _dashed(canvas, p1, p2, paint, 4 * px);
+      } else {
+        canvas.drawLine(p1, p2, paint);
+      }
+      _arrowHead(canvas, p1, p2, paint, 6 * px);
+    }
+
     final boxPaint = Paint()..style = PaintingStyle.stroke;
     final fillPaint = Paint()..style = PaintingStyle.fill;
     for (final s in visible) {
@@ -108,7 +135,7 @@ class OverlayPainter extends CustomPainter {
       final r = s.boundsIn(space);
       final status = CorrectionStatus.of(s, lowConfidenceThreshold);
       final byStatus = colorMode == OverlayColorMode.correctionStatus;
-      final color = byStatus ? status.color : symbolColor(s.kind);
+      final color = byStatus ? status.color : _typeColor(s);
       final isSel = selection.contains(s.id);
       final isAssoc = associated.contains(s.id);
       final isHover = hovered == s.id;
@@ -150,6 +177,30 @@ class OverlayPainter extends CustomPainter {
       }
     }
 
+  }
+
+  /// Colour by symbol type; accidentals by their preliminary role (potential
+  /// key signature, without a notehead, or local and associated).
+  Color _typeColor(RecognizedSymbol s) {
+    if (s.kind != SymbolKind.accidental) return symbolColor(s.kind);
+    return switch (page.accidentalAssociation(s)) {
+      AccidentalAssociation.keySignature => keySignatureColor,
+      AccidentalAssociation.unassociated => unassociatedAccidentalColor,
+      _ => symbolColor(SymbolKind.accidental),
+    };
+  }
+
+  void _arrowHead(Canvas canvas, Offset from, Offset to, Paint paint, double size) {
+    final d = to - from;
+    final len = d.distance;
+    if (len < 1e-6) return;
+    final u = d / len, n = Offset(-u.dy, u.dx);
+    final path = Path()
+      ..moveTo(to.dx, to.dy)
+      ..lineTo((to - u * size + n * size * 0.5).dx, (to - u * size + n * size * 0.5).dy)
+      ..moveTo(to.dx, to.dy)
+      ..lineTo((to - u * size - n * size * 0.5).dx, (to - u * size - n * size * 0.5).dy);
+    canvas.drawPath(path, paint);
   }
 
   /// Dashed frame of symbols whose relationships are unresolved or ambiguous.

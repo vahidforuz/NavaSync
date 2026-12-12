@@ -32,7 +32,7 @@ class PipelinePanel extends StatelessWidget {
             children: [
               FilledButton.tonalIcon(
                 key: const ValueKey('pl-run-page'),
-                onPressed: doc && idle ? () => s.runCurrentPage(Stage.rests, RunMode.upTo) : null,
+                onPressed: doc && idle ? () => s.runCurrentPage(Stage.last, RunMode.upTo) : null,
                 icon: const Icon(Icons.play_arrow, size: 18),
                 label: const Text('Run page'),
               ),

@@ -1,5 +1,7 @@
 #include "navasync/correction/symbol_editor.hpp"
 
+#include "navasync/recognition/accidental/accidental_recognition.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -86,6 +88,7 @@ std::vector<SymbolId> findDuplicates(const SymbolGraph& graph, SymbolType type, 
 }
 
 std::optional<RelationshipKind> relationshipKindFor(SymbolType from, SymbolType to) {
+  if (from == SymbolType::kAccidental && to == SymbolType::kNotehead) return RelationshipKind::kAccidentalNotehead;
   if (to != SymbolType::kStem) return std::nullopt;
   switch (from) {
     case SymbolType::kNotehead: return RelationshipKind::kNoteheadStem;
@@ -106,7 +109,7 @@ constexpr auto kWarning = GraphIssue::Severity::kWarning;
 
 bool isSymbolKind(SymbolType t) {
   return t == SymbolType::kNotehead || t == SymbolType::kStem || t == SymbolType::kBeam || t == SymbolType::kFlag ||
-         t == SymbolType::kClef || t == SymbolType::kRest;
+         t == SymbolType::kClef || t == SymbolType::kRest || t == SymbolType::kAccidental;
 }
 
 /// Identity of an issue, to tell new errors from existing ones.
@@ -126,6 +129,57 @@ bool sameContent(const MusicalSymbol& a, const MusicalSymbol& b) {
 std::int64_t nowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
       .count();
+}
+
+}  // namespace
+
+namespace {
+
+/// Unresolved or implausible accidental structure (warnings).
+void accidentalIssues(const SymbolGraph& graph, const MusicalSymbol& s, std::vector<GraphIssue>& out) {
+  AccidentalType type = AccidentalType::kUnknown;
+  if (!parseAccidentalType(s.subtype, type) || type == AccidentalType::kUnknown) {
+    out.push_back(issue(kWarning, "accidental_unclassified", "accidental " + s.id.str() + " has no class", {s.id}));
+  }
+  std::vector<const MusicalSymbol*> heads;
+  for (const auto& r : graph.relationships()) {
+    if (r.kind != RelationshipKind::kAccidentalNotehead || r.from != s.id) continue;
+    if (const MusicalSymbol* h = graph.find(r.to)) heads.push_back(h);
+  }
+  const AccidentalContext context = accidentalContextOf(s);
+  if (context == AccidentalContext::kKeySignature && !heads.empty()) {
+    out.push_back(issue(kWarning, "key_signature_accidental_linked",
+                        "accidental " + s.id.str() + " is marked as a potential key signature accidental but is "
+                        "associated with a notehead",
+                        {s.id}));
+  }
+  if (context != AccidentalContext::kKeySignature && heads.empty()) {
+    out.push_back(issue(kWarning, "accidental_without_notehead",
+                        "accidental " + s.id.str() + " is not associated with a notehead", {s.id}));
+  }
+  if (heads.size() > 1) {
+    out.push_back(issue(kWarning, "accidental_on_several_noteheads",
+                        "accidental " + s.id.str() + " is associated with " + std::to_string(heads.size()) +
+                            " noteheads",
+                        {s.id}));
+  }
+  // An association the geometry no longer supports (e.g. after a head or
+  // the accidental moved, or the page was reprocessed).
+  AccidentalRecognitionConfig loose;
+  loose.max_association_gap = 6.0;
+  loose.max_association_dy = 0.9;
+  const double il = std::max(4.0, s.attribute("interline", 0.0) > 0 ? s.attribute("interline") : s.bounds.height / 2.6);
+  for (const MusicalSymbol* h : heads) {
+    const double score =
+        accidentalHeadScore(type == AccidentalType::kUnknown ? AccidentalType::kSharp : type, s.bounds, h->bounds,
+                            h->center, il, loose);
+    if (score <= 0.0) {
+      out.push_back(issue(kWarning, "accidental_association_implausible",
+                          "accidental " + s.id.str() + " is associated with " + h->id.str() +
+                              ", which is not to its right at the same height — check it",
+                          {s.id, h->id}));
+    }
+  }
 }
 
 }  // namespace
@@ -181,6 +235,21 @@ std::vector<GraphIssue> validateGraph(const SymbolGraph& graph, int staff_count)
     }
   }
   // Unresolved structure (warnings).
+  std::map<SymbolId, std::vector<SymbolId>> accidentalsOf;
+  for (const auto& r : graph.relationships()) {
+    if (r.kind == RelationshipKind::kAccidentalNotehead && !r.ambiguous && byId.contains(r.from) && byId.contains(r.to)) {
+      accidentalsOf[r.to].push_back(r.from);
+    }
+  }
+  for (const auto& [head, accs] : accidentalsOf) {
+    if (accs.size() > 1) {
+      std::vector<SymbolId> ids{head};
+      ids.insert(ids.end(), accs.begin(), accs.end());
+      out.push_back(issue(kWarning, "notehead_with_several_accidentals",
+                          "notehead " + head.str() + " is altered by " + std::to_string(accs.size()) + " accidentals",
+                          ids));
+    }
+  }
   for (const auto& s : graph.symbols()) {
     const int stems = stemsOf.count(s.id) ? stemsOf[s.id] : 0;
     switch (s.type) {
@@ -214,6 +283,7 @@ std::vector<GraphIssue> validateGraph(const SymbolGraph& graph, int staff_count)
         }
         break;
       }
+      case SymbolType::kAccidental: accidentalIssues(graph, s, out); break;
       default: break;
     }
     if (s.staff_index < 0 && isSymbolKind(s.type)) {
@@ -337,8 +407,20 @@ Status CorrectionDraft::relate(const SymbolRelationship& r, bool replace) {
   }
   // Existing relationships the new one conflicts with.
   std::vector<SymbolRelationship> conflicts;
+  // Relationships the new one supersedes without asking: the ambiguous
+  // alternatives of an accidental are resolved by the user's choice.
+  std::vector<SymbolRelationship> superseded;
   for (const auto& x : graph_.relationships()) {
     if (x.kind != r.kind) continue;
+    if (r.kind == RelationshipKind::kAccidentalNotehead) {
+      // An accidental alters one notehead; a notehead has one accidental.
+      if (x.from == r.from && x.ambiguous) {
+        superseded.push_back(x);
+      } else if (x.from == r.from || (x.to == r.to && !x.ambiguous)) {
+        conflicts.push_back(x);
+      }
+      continue;
+    }
     if (r.kind == RelationshipKind::kFlagStem && (x.from == r.from || x.to == r.to)) {
       conflicts.push_back(x);  // a flag has one stem; a stem one flag symbol
     } else if (r.kind == RelationshipKind::kNoteheadStem && x.from == r.from && replace) {
@@ -354,6 +436,7 @@ Status CorrectionDraft::relate(const SymbolRelationship& r, bool replace) {
                                                       conflicts.front().to.str() + " (replace it?)");
   }
   for (const auto& x : conflicts) record(GraphChange{std::nullopt, std::nullopt, x, false});
+  for (const auto& x : superseded) record(GraphChange{std::nullopt, std::nullopt, x, false});
   record(GraphChange{std::nullopt, std::nullopt, r, true});
   return okStatus();
 }

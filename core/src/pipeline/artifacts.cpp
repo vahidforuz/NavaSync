@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <fstream>
 
 #include <opencv2/imgcodecs.hpp>
@@ -55,6 +56,20 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
     if (auto st = writeText(dir / name, text); !st) return st;
     written.push_back(dir / name);
   }
+  const bool accidentals =
+      std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kAccidentals) != r.stages_run.end() ||
+      r.graph.count(SymbolType::kAccidental) > 0;
+  if (accidentals) {
+    const std::vector<std::pair<std::string, std::string>> acc{
+        {"recognized_accidentals.json", recognizedAccidentalsToJson(r)},
+        {"accidental_associations.json", accidentalAssociationsToJson(r)},
+        {"accidental_recognition_report.json", accidentalReportToJson(r)},
+    };
+    for (const auto& [name, text] : acc) {
+      if (auto st = writeText(dir / name, text); !st) return st;
+      written.push_back(dir / name);
+    }
+  }
   if (!overlays) return okStatus();
 
   OverlayBackground bg;
@@ -70,6 +85,9 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
         break;
       case RecognitionStage::kClefs: images.emplace_back("09_clefs.png", drawClefOverlay(bg, r)); break;
       case RecognitionStage::kRests: images.emplace_back("10_rests.png", drawRestOverlay(bg, r)); break;
+      case RecognitionStage::kAccidentals:
+        images.emplace_back("11_accidentals.png", drawAccidentalOverlay(bg, r));
+        break;
     }
   }
   images.emplace_back("all_detected_symbols.png", drawSymbolOverlay(bg, r));

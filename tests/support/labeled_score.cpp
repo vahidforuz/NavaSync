@@ -529,34 +529,75 @@ int LabeledScoreBuilder::barline(int staff, int x, int width, int span) {
   return add(g, ink);
 }
 
+// Accidentals: three engravings (variant 0 light/classic, 1 heavy and
+// wide, 2 narrow and slanted), drawn procedurally.
+
 int LabeledScoreBuilder::sharp(int staff, int cx, int p) {
   const double dd = d(staff);
   const double y = stepY(staff, p);
+  const int v = style_.variant;
   Ink ink({static_cast<double>(cx), y}, iround(3 * dd));
-  const double t = std::max(2.0, 0.1 * dd);
-  ink.line({cx - 0.22 * dd, y - 1.3 * dd}, {cx - 0.22 * dd, y + 1.4 * dd}, t);
-  ink.line({cx + 0.22 * dd, y - 1.4 * dd}, {cx + 0.22 * dd, y + 1.3 * dd}, t);
-  const double bt = 0.3 * dd;
+  const double t = std::max(2.0, (v == 1 ? 0.13 : v == 2 ? 0.09 : 0.1) * dd);
+  const double sx = v == 2 ? 0.05 : 0.0;  // slant of the vertical strokes
+  const double half = v == 1 ? 0.24 : v == 2 ? 0.2 : 0.22;
+  ink.line({cx - half * dd + sx * dd, y - 1.3 * dd}, {cx - half * dd - sx * dd, y + 1.4 * dd}, t);
+  ink.line({cx + half * dd + sx * dd, y - 1.4 * dd}, {cx + half * dd - sx * dd, y + 1.3 * dd}, t);
+  const double bt = (v == 1 ? 0.4 : v == 2 ? 0.26 : 0.3) * dd;
+  const double bw = (v == 1 ? 0.52 : v == 2 ? 0.5 : 0.55) * dd;
+  const double rise = (v == 1 ? 0.12 : 0.15) * dd;
   for (double oy : {-0.4, 0.45}) {
     const double yy = y + oy * dd;
-    ink.fill({{cx - 0.55 * dd, yy + 0.15 * dd}, {cx + 0.55 * dd, yy - 0.15 * dd}, {cx + 0.55 * dd, yy - 0.15 * dd + bt},
-              {cx - 0.55 * dd, yy + 0.15 * dd + bt}});
+    ink.fill({{cx - bw, yy + rise}, {cx + bw, yy - rise}, {cx + bw, yy - rise + bt}, {cx - bw, yy + rise + bt}});
   }
   GtSymbol g;
+  g.kind = GtKind::kAccidental;
   g.subtype = "sharp";
   g.staff = staff;
   return add(g, ink);
 }
 
+namespace {
+
+/// A flat whose stem is at x (bowl centre at y).
+void drawFlatGlyph(cv::Mat& m, cv::Point2d stemTop, cv::Point2d stemBottom, cv::Point2d bowl, double dd, int v) {
+  auto P = [](cv::Point2d p) { return cv::Point(static_cast<int>(std::lround(p.x)), static_cast<int>(std::lround(p.y))); };
+  cv::line(m, P(stemTop), P(stemBottom), 255, std::max(1, static_cast<int>(std::lround(std::max(2.0, (v == 1 ? 0.13 : 0.1) * dd)))),
+           cv::LINE_8);
+  const double a = (v == 1 ? 0.6 : v == 2 ? 0.5 : 0.55) * dd, b = (v == 1 ? 0.42 : v == 2 ? 0.36 : 0.38) * dd;
+  const double angle = v == 1 ? -25 : v == 2 ? -38 : -30;
+  const int t = std::max(1, static_cast<int>(std::lround((v == 1 ? 0.26 : v == 2 ? 0.17 : 0.2) * dd)));
+  cv::ellipse(m, P(bowl), cv::Size(static_cast<int>(std::lround(a)), static_cast<int>(std::lround(b))), angle, -110, 110, 255,
+              t, cv::LINE_8);
+}
+
+}  // namespace
+
 int LabeledScoreBuilder::flat(int staff, int cx, int p) {
   const double dd = d(staff);
   const double y = stepY(staff, p);
   Ink ink({static_cast<double>(cx), y}, iround(3 * dd));
-  ink.line({cx - 0.3 * dd, y - 2.0 * dd}, {cx - 0.3 * dd, y + 0.4 * dd}, std::max(2.0, 0.1 * dd));
-  cv::ellipse(ink.m, ink.L({cx - 0.3 * dd, y}), cv::Size(iround(0.55 * dd), iround(0.38 * dd)), -30, -110, 110, 255,
-              std::max(1, iround(0.2 * dd)), cv::LINE_8);
+  const double top = style_.variant == 1 ? 1.9 : style_.variant == 2 ? 2.1 : 2.0;
+  drawFlatGlyph(ink.m, ink.L({cx - 0.3 * dd, y - top * dd}), ink.L({cx - 0.3 * dd, y + 0.4 * dd}),
+                ink.L({cx - 0.3 * dd, static_cast<double>(y)}), dd, style_.variant);
   GtSymbol g;
+  g.kind = GtKind::kAccidental;
   g.subtype = "flat";
+  g.staff = staff;
+  return add(g, ink);
+}
+
+int LabeledScoreBuilder::doubleFlat(int staff, int cx, int p) {
+  const double dd = d(staff);
+  const double y = stepY(staff, p);
+  Ink ink({static_cast<double>(cx), y}, iround(3 * dd));
+  const double top = style_.variant == 1 ? 1.9 : 2.0;
+  for (double ox : {-0.62, 0.05}) {
+    drawFlatGlyph(ink.m, ink.L({cx + ox * dd, y - top * dd}), ink.L({cx + ox * dd, y + 0.4 * dd}),
+                  ink.L({cx + ox * dd, static_cast<double>(y)}), dd, style_.variant);
+  }
+  GtSymbol g;
+  g.kind = GtKind::kAccidental;
+  g.subtype = "double_flat";
   g.staff = staff;
   return add(g, ink);
 }
@@ -564,20 +605,90 @@ int LabeledScoreBuilder::flat(int staff, int cx, int p) {
 int LabeledScoreBuilder::natural(int staff, int cx, int p) {
   const double dd = d(staff);
   const double y = stepY(staff, p);
+  const int v = style_.variant;
   Ink ink({static_cast<double>(cx), y}, iround(3 * dd));
-  const double t = std::max(2.0, 0.1 * dd);
-  ink.line({cx - 0.25 * dd, y - 1.4 * dd}, {cx - 0.25 * dd, y + 0.55 * dd}, t);
-  ink.line({cx + 0.25 * dd, y - 0.55 * dd}, {cx + 0.25 * dd, y + 1.4 * dd}, t);
-  const double bt = 0.28 * dd;
+  const double t = std::max(2.0, (v == 1 ? 0.13 : v == 2 ? 0.09 : 0.1) * dd);
+  const double half = v == 1 ? 0.28 : v == 2 ? 0.22 : 0.25;
+  ink.line({cx - half * dd, y - 1.4 * dd}, {cx - half * dd, y + 0.55 * dd}, t);
+  ink.line({cx + half * dd, y - 0.55 * dd}, {cx + half * dd, y + 1.4 * dd}, t);
+  const double bt = (v == 1 ? 0.34 : v == 2 ? 0.24 : 0.28) * dd;
   for (double oy : {-0.45, 0.3}) {
     const double yy = y + oy * dd;
-    ink.fill({{cx - 0.25 * dd, yy + 0.1 * dd}, {cx + 0.25 * dd, yy - 0.1 * dd}, {cx + 0.25 * dd, yy - 0.1 * dd + bt},
-              {cx - 0.25 * dd, yy + 0.1 * dd + bt}});
+    ink.fill({{cx - half * dd, yy + 0.1 * dd}, {cx + half * dd, yy - 0.1 * dd}, {cx + half * dd, yy - 0.1 * dd + bt},
+              {cx - half * dd, yy + 0.1 * dd + bt}});
   }
   GtSymbol g;
+  g.kind = GtKind::kAccidental;
   g.subtype = "natural";
   g.staff = staff;
   return add(g, ink);
+}
+
+int LabeledScoreBuilder::doubleSharp(int staff, int cx, int p) {
+  const double dd = d(staff);
+  const double y = stepY(staff, p);
+  const int v = style_.variant;
+  Ink ink({static_cast<double>(cx), y}, iround(2 * dd));
+  const double r = (v == 1 ? 0.48 : v == 2 ? 0.42 : 0.45) * dd;
+  const double t = std::max(2.0, (v == 1 ? 0.2 : 0.15) * dd);
+  ink.line({cx - r, y - r}, {cx + r, y + r}, t);
+  ink.line({cx - r, y + r}, {cx + r, y - r}, t);
+  const double e = (v == 1 ? 0.2 : v == 2 ? 0.14 : 0.16) * dd;
+  for (double ox : {-1.0, 1.0}) {
+    for (double oy : {-1.0, 1.0}) {
+      if (v == 2) ink.circle({cx + ox * r, y + oy * r}, e);
+      else ink.rect(cx + ox * r - e, y + oy * r - e, cx + ox * r + e, y + oy * r + e);
+    }
+  }
+  GtSymbol g;
+  g.kind = GtKind::kAccidental;
+  g.subtype = "double_sharp";
+  g.staff = staff;
+  return add(g, ink);
+}
+
+int LabeledScoreBuilder::accidental(int staff, int x, int step, const std::string& type) {
+  if (type == "sharp") return sharp(staff, x, step);
+  if (type == "flat") return flat(staff, x, step);
+  if (type == "natural") return natural(staff, x, step);
+  if (type == "double_sharp") return doubleSharp(staff, x, step);
+  if (type == "double_flat") return doubleFlat(staff, x, step);
+  throw std::logic_error("labeled score: unknown accidental " + type);
+}
+
+void LabeledScoreBuilder::linkAccidental(int acc, int head) {
+  symbols_[static_cast<std::size_t>(acc)].links.push_back(head);
+}
+
+void LabeledScoreBuilder::markKeySignature(int acc) { symbols_[static_cast<std::size_t>(acc)].key_signature = true; }
+
+void LabeledScoreBuilder::parenthesize(int acc) {
+  GtSymbol& a = symbols_[static_cast<std::size_t>(acc)];
+  a.courtesy = true;
+  const cv::Rect box = a.box;
+  const double dd = d(std::max(0, a.staff));
+  const int staff = a.staff;
+  for (int side : {-1, 1}) {
+    const double x = side < 0 ? box.x - 0.35 * dd : box.br().x + 0.35 * dd;
+    const double cy = box.y + box.height / 2.0;
+    Ink ink({x, cy}, iround(box.height / 2.0 + dd));
+    cv::ellipse(ink.m, ink.L({x - side * 0.25 * dd, cy}), cv::Size(iround(0.35 * dd), iround(box.height * 0.55)), 0,
+                side < 0 ? 120 : -60, side < 0 ? 240 : 60, 255, std::max(1, iround(0.08 * dd)), cv::LINE_8);
+    GtSymbol g;
+    g.subtype = "parenthesis";
+    g.staff = staff;
+    add(g, ink);
+  }
+}
+
+std::vector<int> LabeledScoreBuilder::headsOf(int id) const {
+  const GtSymbol& s = symbols_[static_cast<std::size_t>(id)];
+  if (s.kind == GtKind::kNotehead) return {id};
+  std::vector<int> out;
+  for (int l : s.links) {
+    if (symbols_[static_cast<std::size_t>(l)].kind == GtKind::kNotehead) out.push_back(l);
+  }
+  return out;
 }
 
 int LabeledScoreBuilder::timeSignature(int staff, int x, int top, int bottom) {
@@ -661,8 +772,13 @@ LabeledScore composeRandomPage(const RandomPageOptions& ro) {
       x += 3 * d;
       if (ro.distractors) {
         const int sharps = rng.uniform(0, 2);
+        // Standard positions of F# and C# for the staff's clef.
+        const int shift = type == "bass" ? 2 : type == "alto" ? 1 : type == "tenor" ? -1 : 0;
+        if (sharps > 0) x += d / 2;  // engraved gap between clef and key signature
         for (int k = 0; k < sharps; ++k) {
-          b.sharp(si, x + d / 2, k == 0 ? 0 : 3);
+          int step = (k == 0 ? 0 : 3) + shift;
+          if (step < 0) step += 7;
+          b.markKeySignature(b.sharp(si, x + d / 2, step));
           x += 1 * d + d / 3;
         }
         if (si < 2) {
@@ -734,10 +850,15 @@ LabeledScore composeRandomPage(const RandomPageOptions& ro) {
           if (ro.distractors) {
             const int pp = std::clamp(step, 1, 9);
             const int acc = rng.uniform(0, 2);
-            if (acc == 0) b.sharp(si, x + d / 2, pp);
-            else if (acc == 1) b.flat(si, x + d / 2, pp);
-            else b.natural(si, x + d / 2, pp);
-            b.note(si, x + 2 * d + d / 2, pp, "filled", pp > 4 ? 1 : -1);
+            // Double accidentals now and then (deterministic, no RNG draw so
+            // that the rest of the page is unchanged).
+            const bool twice = (x / d + pp) % 5 == 0;
+            int a = -1;
+            if (acc == 0) a = twice ? b.doubleSharp(si, x + d / 2, pp) : b.sharp(si, x + d / 2, pp);
+            else if (acc == 1) a = twice ? b.doubleFlat(si, x + d / 2 - d / 4, pp) : b.flat(si, x + d / 2, pp);
+            else a = b.natural(si, x + d / 2, pp);
+            const int n = b.note(si, x + 2 * d + d / 2, pp, "filled", pp > 4 ? 1 : -1);
+            for (int h : b.headsOf(n)) b.linkAccidental(a, h);
             advance = 4 * d;
           }
           break;

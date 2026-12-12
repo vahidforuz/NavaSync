@@ -11,7 +11,8 @@ enum Stage {
   stems(7, 'Stems', 'Stem detection and notehead association'),
   beamsFlags(8, 'Beams & flags', 'Beam and flag detection with stem links'),
   clefs(9, 'Clefs', 'Clef recognition and staff association'),
-  rests(10, 'Rests', 'Rest detection and classification');
+  rests(10, 'Rests', 'Rest detection and classification'),
+  accidentals(11, 'Accidental recognition', 'Accidental recognition and notehead association');
 
   const Stage(this.id, this.label, this.description);
   final int id;
@@ -19,6 +20,9 @@ enum Stage {
   final String description;
 
   static Stage byId(int id) => Stage.values.firstWhere((s) => s.id == id);
+
+  /// The last stage of the pipeline (a complete run).
+  static Stage get last => Stage.values.last;
   static Stage? byName(String name) {
     for (final s in Stage.values) {
       if (s.engineName == name) return s;
@@ -38,6 +42,7 @@ enum Stage {
         Stage.beamsFlags => 'beams_flags',
         Stage.clefs => 'clefs',
         Stage.rests => 'rests',
+        Stage.accidentals => 'accidentals',
       };
 
   bool get isRecognition => id >= Stage.noteheads.id;
@@ -102,7 +107,8 @@ enum ScoreView {
   beamsFlags(12, 'Beam & flag recognition', Stage.beamsFlags, CoordinateSpace.processed),
   clefs(13, 'Clef recognition', Stage.clefs, CoordinateSpace.processed),
   rests(14, 'Rest recognition', Stage.rests, CoordinateSpace.processed),
-  allSymbols(15, 'Combined recognition (engine render)', Stage.noteheads, CoordinateSpace.processed);
+  allSymbols(15, 'Combined recognition (engine render)', Stage.noteheads, CoordinateSpace.processed),
+  accidentals(16, 'Accidental recognition', Stage.accidentals, CoordinateSpace.processed);
 
   const ScoreView(this.code, this.label, this.requires, this.space);
   final int code;
@@ -127,4 +133,7 @@ abstract final class JsonKind {
   static const report = 6;
   static const corrections = 7;
   static const correctionSet = 8; // navasync.correction_set/1
+  static const accidentals = 9; // navasync.accidentals/1
+  static const accidentalAssociations = 10; // navasync.accidental_associations/1
+  static const accidentalReport = 11; // navasync.accidental_report/1
 }
