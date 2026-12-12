@@ -6,11 +6,13 @@
 
 #include <algorithm>
 #include <map>
+#include <cstdio>
 #include <set>
 
 #include <opencv2/imgproc.hpp>
 
 #include "navasync/correction/correction_json.hpp"
+#include "navasync/correction/correction_persistence.hpp"
 #include "navasync/correction/local_recognition.hpp"
 #include "navasync/correction/manual_symbols.hpp"
 #include "navasync/correction/region_recognition.hpp"
@@ -526,4 +528,168 @@ TEST(CorrectionPipeline, RegionReRecognitionRestoresRemovedSymbols) {
   EXPECT_TRUE(sawProtected);
   EXPECT_FALSE(recognizeRegion(in, RecognitionConfig{}, full, cv::Rect(-50, -50, 10, 10), allRecognitionStages()));
   EXPECT_FALSE(recognizeRegion(in, RecognitionConfig{}, full, region, {}));
+}
+
+namespace {
+
+CorrectionContext contextOf(const PageResult& r) { return CorrectionContext{0, r.deskew.transform, r.staves}; }
+
+/// Automatic symbols of a type whose original centre is near `p`.
+std::vector<const MusicalSymbol*> near(const SymbolGraph& g, SymbolType type, cv::Point2d p, double radius) {
+  std::vector<const MusicalSymbol*> out;
+  for (const auto& s : g.symbols()) {
+    if (s.type == type && cv::norm(s.original_center - p) < radius) out.push_back(&s);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST(CorrectionPipeline, CorrectionsSurviveReprocessingWithAnotherDeskew) {
+  const auto page = composeRandomPage(randomPage(306));
+  const cv::Mat scan = rotateExpand(page.image, 0.6);
+  const PageResult a = runFull(scan);
+  ASSERT_TRUE(a.recognition.performed);
+  const double il = page.staves[0].spacing;
+  CorrectionEditor ea(a.recognition.graph, contextOf(a));
+  // Heads with a stem, far enough from each other.
+  std::vector<SymbolId> heads;
+  for (const auto& s : a.recognition.graph.symbols()) {
+    if (s.type != SymbolType::kNotehead || s.staff_index < 0) continue;
+    bool stem = false;
+    for (const auto& rel : a.recognition.graph.relationshipsOf(s.id)) stem |= rel.kind == RelationshipKind::kNoteheadStem;
+    if (!stem) continue;
+    bool apart = true;
+    for (const auto& h : heads) apart &= cv::norm(a.recognition.graph.find(h)->center - s.center) > 4 * il;
+    if (apart) heads.push_back(s.id);
+    if (heads.size() == 4) break;
+  }
+  ASSERT_EQ(heads.size(), 4u);
+  const MusicalSymbol rejected = *ea.graph().find(heads[0]);
+  const MusicalSymbol verified = *ea.graph().find(heads[1]);
+  const MusicalSymbol reclassified = *ea.graph().find(heads[2]);
+  const MusicalSymbol replaced = *ea.graph().find(heads[3]);
+  SymbolId stemOfReplaced;
+  for (const auto& rel : ea.graph().relationshipsOf(replaced.id)) {
+    if (rel.kind == RelationshipKind::kNoteheadStem) stemOfReplaced = rel.to;
+  }
+  {
+    auto d = ea.begin("Corrections");
+    ASSERT_TRUE(d.remove(rejected.id));
+    MusicalSymbol v = verified;
+    v.verified = true;
+    ASSERT_TRUE(d.update(v));
+    MusicalSymbol c = reclassified;
+    c.subtype = c.subtype == "half" ? "filled" : "half";
+    ASSERT_TRUE(d.update(c));
+    // The user deletes a detection and draws their own head in its place,
+    // attached to the same stem: a manual symbol and a manual relationship.
+    ASSERT_TRUE(d.remove(replaced.id));
+    MusicalSymbol m;
+    m.type = SymbolType::kNotehead;
+    m.subtype = replaced.subtype;
+    m.staff_index = replaced.staff_index;
+    placeSymbol(m, replaced.bounds, CoordinateSpace::kProcessed, ea.context().transform);
+    auto id = d.add(m, true);
+    ASSERT_TRUE(id);
+    SymbolRelationship rel;
+    rel.from = *id;
+    rel.to = stemOfReplaced;
+    rel.kind = RelationshipKind::kNoteheadStem;
+    ASSERT_TRUE(d.relate(rel));
+    // A manual rest in an empty spot of the first staff.
+    MusicalSymbol r;
+    r.type = SymbolType::kRest;
+    r.subtype = "quarter";
+    const auto& st = a.staves.staves[0].bounds;
+    placeSymbol(r, cv::Rect(st.x + st.width - 30, st.y, 12, st.height), CoordinateSpace::kProcessed, ea.context().transform);
+    ASSERT_TRUE(d.add(r, true));
+    ASSERT_TRUE(ea.commit(std::move(d))) << "commit";
+  }
+  // Stored as JSON and read back.
+  const CorrectionSet exported = exportCorrections(ea);
+  EXPECT_EQ(exported.added.size(), 2u);
+  EXPECT_EQ(exported.modified.size(), 2u);
+  EXPECT_EQ(exported.deleted.size(), 2u);
+  EXPECT_EQ(exported.relationships_added.size(), 1u);
+  auto set = parseCorrectionSet(correctionSetToJson(exported));
+  ASSERT_TRUE(set) << set.error().describe();
+  ASSERT_EQ(set->history.size(), 1u);
+
+  // Reprocessed without deskew: other processed coordinates, other ids
+  // possible; everything is matched through the original page.
+  PipelineConfig noDeskew;
+  noDeskew.deskew_enabled = false;
+  const PageResult b = runFull(scan, noDeskew);
+  ASSERT_TRUE(b.recognition.performed);
+  // The processed pages differ (the first run rotated the scan).
+  const cv::Point2d corner(20, 20);
+  ASSERT_GT(cv::norm(a.deskew.transform.toTarget(corner) - b.deskew.transform.toTarget(corner)), 5.0);
+  double shift = 0;  // largest displacement of a corrected symbol between the two processed pages
+  for (const auto* x : {&rejected, &verified, &reclassified, &replaced}) {
+    shift = std::max(shift, cv::norm(a.deskew.transform.toTarget(x->original_center) -
+                                     b.deskew.transform.toTarget(x->original_center)));
+  }
+  RecordProperty("max_shift_px", std::to_string(shift));
+  std::printf("max processed-page shift of corrected symbols: %.1f px\n", shift);
+  CorrectionEditor eb(b.recognition.graph, contextOf(b));
+  const ReconcileSummary sum = reconcileCorrections(eb, *set);
+  EXPECT_EQ(sum.added, 2);
+  EXPECT_EQ(sum.modified, 2);
+  EXPECT_EQ(sum.relationships, 1);
+  const SymbolGraph& g = eb.graph();
+  int errorsBefore = 0, errorsAfter = 0;
+  for (const auto& i : validateGraph(b.recognition.graph, static_cast<int>(b.staves.staves.size()))) {
+    errorsBefore += i.severity == GraphIssue::Severity::kError;
+  }
+  for (const auto& i : validateGraph(g, static_cast<int>(b.staves.staves.size()))) {
+    if (i.severity != GraphIssue::Severity::kError) continue;
+    ++errorsAfter;
+    ADD_FAILURE() << "after reconciliation: " << i.message;
+  }
+  EXPECT_LE(errorsAfter, errorsBefore);
+  for (const auto& i : eb.review()) std::printf("review: %s\n", i.message.c_str());
+  // The rejected detection does not reappear.
+  EXPECT_TRUE(near(g, SymbolType::kNotehead, rejected.original_center, 0.4 * il).empty());
+  ASSERT_FALSE(near(b.recognition.graph, SymbolType::kNotehead, rejected.original_center, 0.4 * il).empty())
+      << "the detection exists in the new automatic result";
+  // Verification and the class correction are kept.
+  auto v = near(g, SymbolType::kNotehead, verified.original_center, 0.4 * il);
+  ASSERT_EQ(v.size(), 1u);
+  EXPECT_TRUE(v[0]->verified);
+  auto c = near(g, SymbolType::kNotehead, reclassified.original_center, 0.4 * il);
+  ASSERT_EQ(c.size(), 1u);
+  EXPECT_NE(c[0]->subtype, reclassified.subtype);
+  EXPECT_TRUE(c[0]->user_edited);
+  // Exactly one head where the user drew theirs: the manual one, still on its stem.
+  auto m = near(g, SymbolType::kNotehead, replaced.original_center, 0.4 * il);
+  ASSERT_EQ(m.size(), 1u);
+  EXPECT_EQ(m[0]->origin, SymbolOrigin::kManual);
+  EXPECT_LT(cv::norm(m[0]->original_center - replaced.original_center), 2.0);
+  bool onStem = false;
+  for (const auto& rel : g.relationshipsOf(m[0]->id)) onStem |= rel.kind == RelationshipKind::kNoteheadStem;
+  EXPECT_TRUE(onStem);
+  EXPECT_EQ(near(g, SymbolType::kRest, set->added[1].original_center, 2.0).size(), 1u);
+  // The geometry follows the new processed page.
+  EXPECT_LT(cv::norm(m[0]->center - b.deskew.transform.toTarget(m[0]->original_center)), 1.5);
+
+  // Unreliable cases are kept and flagged for review.
+  CorrectionSet odd;
+  MusicalSymbol gone = verified;  // a corrected detection that no longer exists
+  gone.id = SymbolId{SymbolType::kNotehead, 777777};
+  const cv::Rect blank(5, 5, gone.bounds.width, gone.bounds.height);
+  placeSymbol(gone, blank, CoordinateSpace::kProcessed, b.deskew.transform);
+  odd.modified.push_back({gone, gone});
+  MusicalSymbol outside = set->added[1];  // off the page
+  outside.original_center = cv::Point2d(-500, -500);
+  odd.added.push_back(outside);
+  CorrectionEditor ec(b.recognition.graph, contextOf(b));
+  const ReconcileSummary sum2 = reconcileCorrections(ec, odd);
+  EXPECT_EQ(sum2.kept, 1);
+  auto has = [&](const std::string& code) {
+    return std::any_of(ec.review().begin(), ec.review().end(), [&](const GraphIssue& i) { return i.code == code; });
+  };
+  EXPECT_TRUE(has("review_missing"));
+  EXPECT_TRUE(has("review_position"));
+  EXPECT_EQ(ec.graph().symbols().size(), b.recognition.graph.symbols().size() + 2);
 }

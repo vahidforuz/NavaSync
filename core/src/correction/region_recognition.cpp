@@ -30,7 +30,8 @@ bool stageWanted(const std::vector<RecognitionStage>& stages, SymbolType t) {
 
 Result<RegionRecognition> recognizeRegion(const RecognitionInput& input, const RecognitionConfig& config,
                                           const SymbolGraph& current, const cv::Rect& region,
-                                          const std::vector<RecognitionStage>& stages, double context_interlines) {
+                                          const std::vector<RecognitionStage>& stages, double context_interlines,
+                                          const SymbolGraph* rejected) {
   if (auto st = input.validate(); !st) return st.error();
   const cv::Rect page(0, 0, input.binary.cols, input.binary.rows);
   const cv::Rect r = region & page;
@@ -59,6 +60,8 @@ Result<RegionRecognition> recognizeRegion(const RecognitionInput& input, const R
       cand.duplicate_of = dups.front();
       const MusicalSymbol* d = current.find(dups.front());
       cand.is_protected = d && d->verified;
+    } else if (rejected && !findDuplicates(*rejected, s.type, s.bounds).empty()) {
+      cand.previously_rejected = true;
     }
     index[s.id] = out.candidates.size();
     out.candidates.push_back(std::move(cand));
@@ -99,6 +102,7 @@ std::string regionRecognitionToJson(const RegionRecognition& r) {
     if (c.duplicate_of) w.field("duplicate_of", c.duplicate_of->str());
     else w.key("duplicate_of").null();
     w.field("protected", c.is_protected);
+    w.field("previously_rejected", c.previously_rejected);
     w.endObject();
   }
   w.endArray();

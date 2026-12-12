@@ -82,9 +82,11 @@ inverse. Manual symbols get ids above 100000 (`N100001`, …), which are never
 reused. Overlays, the inspector, the session JSON (`ns_session_json`) and the
 export all read the corrected graph.
 
-Until reprocessing protection is implemented (substep 7), running a stage of
-a page again rebuilds that page's automatic result and discards its
-corrections. Results restored from a project are read-only.
+Running a stage of a page again rebuilds its automatic result. The
+corrections are kept and reconciled with the new result (see *Persistence
+and reprocessing* below). Results restored from a project are read-only
+until the page is processed again; the corrections are kept when that
+happens.
 
 ### C API (ABI version 2)
 
@@ -93,7 +95,10 @@ corrections. Results restored from a project are read-only.
 | `ns_session_edit(s, page, request, &result)` | Apply a `navasync.edit/1` request as one undoable transaction. |
 | `ns_session_undo(s, page, &label)` / `ns_session_redo` | Undo or redo the page's last transaction. |
 | `ns_session_assist(s, page, request)` | Proposals from the page images; changes nothing. |
-| `ns_session_json(s, page, NS_JSON_CORRECTIONS)` | History, summary and graph validation (`navasync.corrections/1`). |
+| `ns_session_json(s, page, NS_JSON_CORRECTIONS)` | History, earlier history, summary, graph validation and review notes (`navasync.corrections/1`). |
+| `ns_session_json(s, page, NS_JSON_CORRECTION_SET)` | The page's corrections as a difference from the automatic result (`navasync.correction_set/1`). |
+| `ns_session_import_corrections(s, page, set)` | Replace the page's corrections (e.g. from a project). |
+| `ns_session_discard_corrections(s, page)` | Drop the page's corrections. |
 
 Edits are refused while a recognition run is active (`NS_STATE`).
 
@@ -344,3 +349,94 @@ returns to the automatic result).
 
 Undo is Ctrl/Cmd+Z; redo is Ctrl/Cmd+Shift+Z or Ctrl+Y (correction mode
 only, not in text fields).
+
+## Persistence and reprocessing
+
+### Correction sets
+
+The engine stores a page's corrections as a difference from its automatic
+result (`exportCorrections`, `navasync.correction_set/1`, version 1):
+
+| Key | Content |
+|-----|---------|
+| `added` | Symbols that are not in the automatic result: manual symbols and accepted re-recognised detections, with their provenance. |
+| `modified` | Automatic symbols the user changed or verified: `before` (the automatic version, used to find it again) and `after` (the user's version). |
+| `deleted` | Automatic detections the user deleted (rejected). |
+| `anchors` | Unchanged automatic symbols that changed relationships refer to. |
+| `relationships_added` / `relationships_removed` | Relationship changes relative to the automatic result. |
+| `history` | Labels and times of the transactions, oldest first. |
+
+Every symbol keeps both its processed (deskewed) and its original-page
+geometry.
+
+### Reprocessing protection
+
+Invalidating a page or running its recognition again does not lose the
+corrections. The page's set is kept pending (also when the user has changed
+nothing since the last reconciliation, so that a partial run cannot drop
+what it could not place yet). When the run ends, `reconcileCorrections`
+applies the set to the new automatic result in one base step (not
+undoable):
+
+1. Stored automatic symbols are matched one-to-one with the new detections
+   by type and position. The stored original-page centre is mapped through
+   the *current* deskew transform, so the match still works when the deskew
+   changed. Ids may differ.
+2. Rejected detections are removed again; they do not reappear.
+3. Corrections and verification are re-applied to the matched detections.
+   A corrected symbol whose detection is gone is kept as the user's version
+   and flagged for review.
+4. Manual symbols are re-added at their remapped position. An unverified,
+   uncorrected automatic detection now in the same place is dropped: the
+   user's version wins, so there are no duplicates.
+5. Relationship changes are replayed through the id mapping. Those that
+   cannot be restored are flagged.
+
+Review notes (`review` in `navasync.corrections/1`; codes `review_position`,
+`review_staff`, `review_match`, `review_missing`, `review_relationship`)
+flag cases that need checking:
+
+* the symbol moved more than two staff spaces on the processed page;
+* it fell outside the page;
+* its staff no longer fits;
+* it matched only loosely;
+* its detection is missing;
+* its relationship could not be restored.
+
+The GUI lists them with the validation issues and highlights the symbols.
+The transactions made before reprocessing appear in the history menu under
+*Before the page was last processed* (kept, not undoable).
+
+Re-recognising a region also respects rejections. A detection that matches
+one the user deleted is offered as *deleted before* and is not accepted by
+default. *Accept all new* or its checkbox accepts it explicitly.
+
+### Options (correction toolbar → page menu)
+
+* **Reprocess page, keeping corrections**: runs every stage again and
+  reconciles. Any ordinary run or re-run does the same.
+* **Reprocess a region…**: the *Re-recognize region* tool.
+* **Discard all corrections of this page…**: asks for confirmation, then
+  returns to the automatic result. This cannot be undone.
+
+### Projects and exports
+
+Project format version 2 stores each page's correction set under `corrections`
+(the saved `symbols` and `relationships` already include the corrections).
+Version 1 projects open unchanged, with no corrections. On opening, the
+engine receives the sets. The saved, corrected results are shown read-only,
+and the next run on the page reconciles the corrections with live results.
+
+Exports (`recognition/recognized_symbols.json`,
+`symbol_relationships.json`, overlays) contain the corrected result.
+`recognition/manual_corrections.json` holds the correction set when the page
+has corrections.
+
+Tests:
+* `CorrectionPipeline.CorrectionsSurviveReprocessingWithAnotherDeskew` covers
+  a scan reprocessed without deskew (symbols shift by about 14 px) and the
+  review flags;
+* `CApi.CorrectionsSurviveReprocessing` covers invalidation, a partial run,
+  a re-run from deskew, export, discard and import;
+* `app/test/correction_persistence_test.dart` covers the GUI, the project
+  round trip, version 1 migration and rejected re-recognition candidates.

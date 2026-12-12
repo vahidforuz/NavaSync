@@ -7,12 +7,14 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <fstream>
 #include <sstream>
 #include <thread>
 
 #include "fixtures.hpp"
+#include "navasync/io/json_reader.hpp"
 #include "navasync/navasync_c.h"
 #include "synthetic_score.hpp"
 
@@ -366,13 +368,80 @@ TEST_F(CApi, AssistedStemsBeamsFlagsClefsAndRests) {
   EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"stem","from":[-5,0],"to":[1,1]})"), nullptr);
 }
 
-TEST_F(CApi, CorrectionsFollowTheRecognitionResult) {
+TEST_F(CApi, CorrectionsSurviveReprocessing) {
   openScore();
   ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
-  ASSERT_EQ(ns_session_edit(s_, 0, R"({"operations":[{"op":"add","type":"rest","subtype":"quarter",
-      "bounds":{"x":500,"y":250,"width":12,"height":40},"allow_duplicate":true}]})", nullptr), NS_OK) << lastError();
-  // Discarding the recognition discards the page's corrections with it.
+  auto symbols = [&] {
+    auto v = navasync::parseJson(takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS)));
+    EXPECT_TRUE(static_cast<bool>(v));
+    return v ? (*v)["symbols"].items() : navasync::JsonValue::Array{};
+  };
+  auto find = [&](const std::string& id) -> std::optional<navasync::JsonValue> {
+    for (const auto& x : symbols()) {
+      if (x["id"].asString() == id) return x;
+    }
+    return std::nullopt;
+  };
+  const auto automatic = symbols();
+  std::string head, head2;
+  for (const auto& x : automatic) {
+    if (x["type"].asString() != "notehead") continue;
+    (head.empty() ? head : head2) = x["id"].asString();
+    if (!head2.empty()) break;
+  }
+  ASSERT_FALSE(head2.empty());
+  // A manual rest, a rejected detection and a verified one.
+  ASSERT_EQ(ns_session_edit(s_, 0, (R"({"label":"Fix","operations":[{"op":"add","type":"rest","subtype":"quarter",
+      "bounds":{"x":500,"y":250,"width":12,"height":40},"allow_duplicate":true},{"op":"delete","id":")" + head +
+      R"("},{"op":"update","id":")" + head2 + R"(","verified":true}]})").c_str(), nullptr), NS_OK) << lastError();
+  auto check = [&](const char* when) {
+    SCOPED_TRACE(when);
+    const auto now = symbols();
+    EXPECT_EQ(now.size(), automatic.size());  // +1 rest, -1 rejected notehead
+    EXPECT_FALSE(find(head).has_value());
+    auto v = find(head2);
+    ASSERT_TRUE(v.has_value());
+    EXPECT_TRUE((*v)["verified"].asBool());
+    int manualRests = 0;
+    for (const auto& x : now) manualRests += x["origin"].asString() == "manual" && x["type"].asString() == "rest";
+    EXPECT_EQ(manualRests, 1);
+  };
+  check("edited");
+  // Invalidation keeps the corrections pending...
   ASSERT_EQ(ns_session_invalidate(s_, 0, NS_STAGE_NOTEHEADS, 1), NS_OK);
   EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_CORRECTIONS), nullptr);
   EXPECT_EQ(ns_session_undo(s_, 0, nullptr), NS_ERR_STATE);
+  const std::string pending = takeString(ns_session_json(s_, 0, NS_JSON_CORRECTION_SET));
+  EXPECT_NE(pending.find("\"added\":1"), std::string::npos) << pending;
+  EXPECT_NE(pending.find("\"deleted\":1"), std::string::npos);
+  // ...and the next run restores them (also a partial run followed by a re-run).
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_STEMS, NS_RUN_UP_TO), NS_OK);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
+  check("re-run");
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DESKEW, NS_RUN_RERUN), NS_OK);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
+  check("re-run from deskew");
+  // Exports contain the corrected result and the corrections themselves.
+  const fs::path out = fs::path(::testing::TempDir()) / "navasync_corr_export";
+  fs::remove_all(out);
+  ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 0, 0), NS_OK) << lastError();
+  ASSERT_TRUE(fs::exists(out / "recognition" / "recognized_symbols.json"));
+  ASSERT_TRUE(fs::exists(out / "recognition" / "manual_corrections.json"));
+  const std::string exported = readText(out / "recognition" / "recognized_symbols.json");
+  EXPECT_EQ(exported.find("\"" + head + "\""), std::string::npos);
+  EXPECT_NE(exported.find("\"manual\""), std::string::npos);
+  EXPECT_NE(readText(out / "recognition" / "manual_corrections.json").find("navasync.correction_set/1"), std::string::npos);
+  fs::remove_all(out);
+  const std::string status = takeString(ns_session_json(s_, 0, NS_JSON_CORRECTIONS));
+  EXPECT_NE(status.find("\"earlier_history\""), std::string::npos);
+  EXPECT_NE(status.find("Fix"), std::string::npos);
+  // The set round-trips through import; discard returns to the automatic result.
+  const std::string set = takeString(ns_session_json(s_, 0, NS_JSON_CORRECTION_SET));
+  ASSERT_EQ(ns_session_discard_corrections(s_, 0), NS_OK);
+  EXPECT_EQ(symbols().size(), automatic.size());
+  EXPECT_TRUE(find(head).has_value());
+  ASSERT_EQ(ns_session_import_corrections(s_, 0, set.c_str()), NS_OK) << lastError();
+  check("imported");
+  EXPECT_EQ(ns_session_import_corrections(s_, 0, "{\"format\":\"other\"}"), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_import_corrections(s_, 0, nullptr), NS_ERR_INVALID_ARGUMENT);
 }

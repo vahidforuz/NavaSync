@@ -126,4 +126,5 @@ abstract final class JsonKind {
   static const relationships = 5;
   static const report = 6;
   static const corrections = 7;
+  static const correctionSet = 8; // navasync.correction_set/1
 }

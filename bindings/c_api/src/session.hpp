@@ -19,6 +19,7 @@
 #include <opencv2/core/mat.hpp>
 
 #include "navasync/common/result.hpp"
+#include "navasync/correction/correction_persistence.hpp"
 #include "navasync/correction/symbol_editor.hpp"
 #include "navasync/document/document.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
@@ -50,7 +51,18 @@ struct PageData {
   /// Manual corrections of the current recognition result (created on the
   /// first correction request; null while the page has no recognition).
   std::shared_ptr<CorrectionEditor> editor;
+  /// Corrections waiting for a recognition result to be reconciled with
+  /// (after invalidation, a re-run or an import).
+  std::optional<CorrectionSet> carried;
+  /// The set the current editor was reconciled from: carried again verbatim
+  /// while the user has not changed anything since (so that a partial run
+  /// does not lose what it could not place yet).
+  std::optional<CorrectionSet> carried_source;
 };
+
+/// The page's corrections now: the editor's (or the set it was reconciled
+/// from, if unchanged since), else the pending set; empty if none.
+CorrectionSet currentCorrections(const PageData& d);
 
 /// The page's current recognition result with manual corrections applied:
 /// what JSON, overlays and exports show.
@@ -99,6 +111,8 @@ class Session {
   /// Proposals computed from the page images (e.g. single-click notehead
   /// detection); changes nothing.
   Result<std::string> assist(int page, const std::string& request) const;
+  Status importCorrections(int page, const std::string& json);
+  Status discardCorrections(int page);
 
  private:
   Status checkPage(int page) const;
@@ -108,6 +122,9 @@ class Session {
   /// The page's correction editor, created from its current recognition
   /// result on first use. Caller holds mutex_.
   Result<CorrectionEditor*> editorLocked(int page);
+  /// Keeps the page's corrections pending and drops its editor (its
+  /// recognition result is about to change). Caller holds mutex_.
+  void carryCorrectionsLocked(PageData& d);
 
   mutable std::mutex mutex_;
   PipelineConfig config_;

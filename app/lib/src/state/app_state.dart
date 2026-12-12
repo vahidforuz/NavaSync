@@ -1054,15 +1054,39 @@ class AppState extends ChangeNotifier {
     selectedStage = Stage.byName(pick<String>('selected_stage') ?? '') ?? selectedStage;
   }
 
+  /// The page's manual corrections (navasync.correction_set/1), or null
+  /// when it has none.
+  Map<String, dynamic>? correctionSetOf(int page) {
+    final set = _engine?.tryJson(page, JsonKind.correctionSet);
+    if (set == null || set['empty'] == true && (set['history'] as List<dynamic>? ?? const []).isEmpty) return null;
+    return set;
+  }
+
   ProjectFile buildProject(String path) {
     final e = _engine!;
     final info = documentInfo ?? const {};
     final pages = <ProjectPage>[];
     for (var i = 0; i < pageCount; i++) {
       final pr = _pages[i];
-      if (pr == null) continue;
+      final corrections = correctionSetOf(i);
+      if (pr == null) {
+        // Corrections waiting for recognition to run again are kept too.
+        if (corrections != null) {
+          pages.add(ProjectPage(index: i, status: e.json(i, JsonKind.status), corrections: corrections));
+        }
+        continue;
+      }
       if (pr.restored) {
-        pages.add(projectPageFromRecognition(pr));
+        final pp = projectPageFromRecognition(pr);
+        pages.add(ProjectPage(
+          index: i,
+          status: pp.status,
+          page: pp.page,
+          symbols: pp.symbols,
+          relationships: pp.relationships,
+          report: pp.report,
+          corrections: corrections,
+        ));
       } else {
         pages.add(ProjectPage(
           index: i,
@@ -1071,6 +1095,7 @@ class AppState extends ChangeNotifier {
           symbols: e.tryJson(i, JsonKind.symbols),
           relationships: e.tryJson(i, JsonKind.relationships),
           report: e.tryJson(i, JsonKind.report),
+          corrections: corrections,
         ));
       }
     }
@@ -1133,9 +1158,20 @@ class AppState extends ChangeNotifier {
     } else if (project.document.pageCount != pageCount && project.document.pageCount != 0) {
       warnings.add('Page count differs (${project.document.pageCount} saved, $pageCount now); results not restored.');
     } else {
-      var restored = 0;
+      var restored = 0, corrected = 0;
       for (final pg in project.pages) {
         if (pg.index < 0 || pg.index >= pageCount) continue;
+        // Corrections wait in the engine until recognition runs on the page
+        // again; the saved symbols already show them.
+        final corrections = pg.corrections;
+        if (corrections != null) {
+          try {
+            e.importCorrections(pg.index, corrections);
+            corrected++;
+          } on EngineException catch (ex) {
+            warnings.add('Manual corrections of page ${pg.index + 1} could not be read: ${ex.message}');
+          }
+        }
         try {
           final pr = pageFromEngineJson(
             index: pg.index,
@@ -1172,6 +1208,10 @@ class AppState extends ChangeNotifier {
       }
       if (restored > 0) {
         addLog(LogLevel.info, 'app', 'Restored saved results of $restored page${restored == 1 ? '' : 's'}');
+      }
+      if (corrected > 0) {
+        addLog(LogLevel.info, 'app',
+            'Restored manual corrections of $corrected page${corrected == 1 ? '' : 's'}; they are kept when recognition runs again');
       }
     }
     if (project.engineVersion.isNotEmpty && project.engineVersion != e.engineVersion) {
@@ -1227,6 +1267,10 @@ class AppState extends ChangeNotifier {
         }
         if (pp.report != null) {
           await File(p.join(out, 'recognition', 'recognition_report.json')).writeAsString(enc.convert(pp.report));
+        }
+        final corrections = correctionSetOf(pg);
+        if (corrections != null) {
+          await File(p.join(out, 'recognition', 'manual_corrections.json')).writeAsString(enc.convert(corrections));
         }
         messages.add('Page ${pg + 1}: saved (restored) results written to $out; '
             're-run recognition to export images');

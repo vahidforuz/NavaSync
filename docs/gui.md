@@ -85,13 +85,14 @@ written to a temporary file in the same folder, then renamed.
 ```text
 {
   "format": "navasync.project",      // anything else is rejected
-  "version": 1,                      // newer versions are rejected with a clear message
+  "version": 2,                      // 1 is still read (no corrections); newer versions are rejected
   "saved_at", "engine_version", "app_version",
   "document": { "path", "relative_path" (to the project file), "content_hash",
                 "page_count", "source_format" },
   "parameters": { name: value },     // only the non-default engine parameters
   "pages": [ { "index", "status" (navasync.page_status/1),
-               "page" (geometry), "symbols", "relationships", "report" } ],
+               "page" (geometry), "symbols", "relationships", "report",
+               "corrections" (navasync.correction_set/1, version 2) } ],
   "workspace": { theme, primary_view, secondary_view, side_by_side, overlays,
                  overlay_opacity, visible_kinds, min_confidence,
                  low_confidence_threshold, panel sizes and visibility,
@@ -110,7 +111,8 @@ When a project is opened:
 * restored results are marked *restored*. They can be viewed, inspected and
   exported, but intermediate images are not stored, so the processed views
   need a re-run. A re-run replaces restored results with live engine
-  results;
+  results. The page's manual corrections are reconciled with them (see
+  `docs/correction.md`, *Persistence and reprocessing*);
 * corrupted, foreign or newer files produce an error dialog, and the open
   session is left untouched.
 

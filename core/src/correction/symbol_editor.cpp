@@ -255,7 +255,6 @@ Result<SymbolId> CorrectionDraft::add(MusicalSymbol s, bool allow_duplicate, boo
   s.page_index = editor_->context_.page_index;
   if (detected) {
     s.origin = SymbolOrigin::kAutomatic;
-    s.user_edited = false;
     s.confidence = std::clamp(s.confidence, 0.0, 1.0);
   } else {
     s.origin = SymbolOrigin::kManual;
@@ -448,6 +447,11 @@ Result<CommitResult> CorrectionEditor::commit(CorrectionDraft&& draft) {
     }
   }
   return result;
+}
+
+void CorrectionEditor::commitBase(CorrectionDraft&& draft) {
+  if (draft.editor_ != this || draft.changes_.empty()) return;
+  graph_ = std::move(draft.graph_);
 }
 
 Result<std::string> CorrectionEditor::undo() {

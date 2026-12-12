@@ -71,7 +71,7 @@ void main() {
     expect(s.projectPath, '$path.nvsproj');
     final json = jsonDecode(File('$path.nvsproj').readAsStringSync()) as Map<String, dynamic>;
     expect(json['format'], 'navasync.project');
-    expect(json['version'], 1);
+    expect(json['version'], 2);
     expect((json['parameters'] as Map)['rest.min_confidence'], '0.45');
     expect(((json['pages'] as List).first as Map)['symbols'], isNotNull);
     expect(File('$path.nvsproj').parent.listSync().where((f) => f.path.contains('.tmp-')), isEmpty);

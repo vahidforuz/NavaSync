@@ -62,25 +62,6 @@ std::set<std::string> explicitKeys(const JsonValue& attrs) {
   return keys;
 }
 
-/// Points stored as attributes (stem ends, beam ends: keys "*_x"/"*_y")
-/// follow a moved or resized box; the beam slope is recomputed.
-void remapPointAttributes(MusicalSymbol& s, const BoundingBox& from, const std::set<std::string>& keep) {
-  const BoundingBox& to = s.bounds;
-  auto mapX = [&](double x) { return from.width > 0 ? to.x + (x - from.x) * to.width / static_cast<double>(from.width) : to.x; };
-  auto mapY = [&](double y) {
-    return from.height > 0 ? to.y + (y - from.y) * to.height / static_cast<double>(from.height) : to.y;
-  };
-  for (auto& [k, v] : s.attributes) {
-    if (keep.contains(k) || k.size() < 3) continue;
-    const std::string_view tail(k.data() + k.size() - 2, 2);
-    if (tail == "_x") v = mapX(v);
-    else if (tail == "_y") v = mapY(v);
-  }
-  if (s.type == SymbolType::kBeam && !keep.contains("slope")) {
-    const double dx = s.attribute("right_x") - s.attribute("left_x");
-    if (std::abs(dx) > 0) setAttribute(s, "slope", (s.attribute("right_y") - s.attribute("left_y")) / dx);
-  }
-}
 
 /// Reads "staff_index": absent or "auto" → nearest staff; null → none.
 Status readStaff(const JsonValue* v, MusicalSymbol& s, const CorrectionContext& ctx, bool absent_is_auto) {
@@ -317,6 +298,13 @@ std::string correctionStatusToJson(const CorrectionEditor& e) {
   for (const auto& s : e.automatic().symbols()) {
     if (!e.graph().find(s.id)) ++deleted;
   }
+  w.key("earlier_history").beginArray();
+  for (const auto& [label, t] : e.earlierHistory()) {
+    w.beginObject().field("label", label).field("time_ms", static_cast<std::int64_t>(t)).endObject();
+  }
+  w.endArray();
+  w.key("review");
+  writeIssues(w, e.review());
   w.key("summary").beginObject();
   w.field("manual", manual).field("modified", modified).field("verified", verified).field("deleted_automatic", deleted);
   w.endObject();

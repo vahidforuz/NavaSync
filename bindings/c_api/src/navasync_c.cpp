@@ -347,6 +347,22 @@ ns_status ns_session_undo(ns_session* session, int32_t page, char** label) {
   return stringResult(label, [&] { return session->impl.undo(page); });
 }
 
+ns_status ns_session_import_corrections(ns_session* session, int32_t page, const char* correction_set_json) {
+  if (!session || !correction_set_json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return guarded([&] {
+    auto st = session->impl.importCorrections(page, correction_set_json);
+    return st ? ok() : mapError(st.error());
+  });
+}
+
+ns_status ns_session_discard_corrections(ns_session* session, int32_t page) {
+  if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null session");
+  return guarded([&] {
+    auto st = session->impl.discardCorrections(page);
+    return st ? ok() : mapError(st.error());
+  });
+}
+
 ns_status ns_session_redo(ns_session* session, int32_t page, char** label) {
   if (label) *label = nullptr;
   if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");

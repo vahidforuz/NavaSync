@@ -74,7 +74,11 @@ void main() {
     final r = s.regionResult!;
     expect(find.byKey(const ValueKey('region-panel')), findsOneWidget);
     expect(r.candidates.length, greaterThanOrEqualTo(before.length * 0.9));
-    expect(r.candidates.every((c) => c.duplicateOf == null && c.accepted), isTrue);
+    // The user deleted these detections: offered, but not accepted by default.
+    expect(r.candidates.every((c) => c.duplicateOf == null && c.previouslyRejected && !c.accepted), isTrue);
+    await tester.tap(find.byKey(const ValueKey('rr-accept-new')));
+    await tester.pump();
+    expect(r.candidates.every((c) => c.accepted), isTrue);
     expect(r.relationships, isNotEmpty);
     // Reject one, then apply with Enter.
     final rejected = r.candidates.first;

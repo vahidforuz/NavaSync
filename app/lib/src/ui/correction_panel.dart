@@ -218,6 +218,7 @@ class RegionPanel extends StatelessWidget {
     String status(RegionCandidateInfo c) {
       if (c.isProtected) return 'matches verified ${c.duplicateOf}: kept';
       if (c.duplicateOf != null) return c.accepted ? 'replaces ${c.duplicateOf}' : 'matches ${c.duplicateOf}';
+      if (c.previouslyRejected) return c.accepted ? 'new (you deleted it before)' : 'deleted before: not added';
       return 'new';
     }
 

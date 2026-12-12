@@ -16,10 +16,72 @@ extension CorrectionOps on AppState {
     if (!hasDocument) return 'Open a score first.';
     if (running) return 'Wait for the recognition run to finish.';
     if (current?.restored ?? false) {
-      return 'Results restored from a project are read-only: run recognition on this page to edit them.';
+      return 'Results restored from a project are read-only: reprocess this page to edit them '
+          '(your corrections are kept).';
     }
     if (!canCorrect) return 'Run recognition (at least noteheads) on this page first.';
     return null;
+  }
+
+  /// Processes the current page again from [from] (all stages by default).
+  /// Manual corrections are kept: the engine reconciles them with the new
+  /// automatic result; what it could not place reliably is listed for review.
+  Future<bool> reprocessKeepingCorrections({Stage from = Stage.import}) async {
+    final e = _engine;
+    if (e == null || running || !hasDocument) return false;
+    final page = currentPage;
+    regionResult = null;
+    draft = null;
+    try {
+      e.invalidate(page, from);
+    } on EngineException catch (ex) {
+      correctionMessage = 'Cannot reprocess: ${ex.message}';
+      notifyListeners();
+      return false;
+    }
+    final ok = await runStages(RunPlan([page], Stage.rests, RunMode.upTo,
+        'Reprocess page ${page + 1} from ${from.label}, keeping corrections'));
+    _overlayRevision[page] = (_overlayRevision[page] ?? 0) + 1;
+    _loadCorrectionInfo(page);
+    final info = _correctionInfo[page] ?? CorrectionInfo.empty;
+    correctionMessage = !ok
+        ? 'Reprocessing did not finish; corrections are kept and applied when recognition completes.'
+        : info.review.isEmpty
+            ? 'Page reprocessed; corrections kept.'
+            : 'Page reprocessed; corrections kept. ${info.review.length} to review (see Validation).';
+    addLog(LogLevel.info, 'correction', correctionMessage!);
+    notifyListeners();
+    return ok;
+  }
+
+  /// Drops every manual correction of the current page (not undoable; the
+  /// GUI asks for confirmation first).
+  bool discardCorrections() {
+    final e = _engine;
+    if (e == null || running || !hasDocument) return false;
+    final page = currentPage;
+    try {
+      e.discardCorrections(page);
+    } on EngineException catch (ex) {
+      correctionMessage = 'Cannot discard corrections: ${ex.message}';
+      notifyListeners();
+      return false;
+    }
+    regionResult = null;
+    draft = null;
+    selection.clear();
+    if (current?.restored ?? false) {
+      // The saved symbols include the corrections: show nothing stale.
+      _pages.remove(page);
+      addLog(LogLevel.warning, 'correction',
+          'Page ${page + 1}: corrections discarded; run recognition to see the automatic result');
+    }
+    dirty = true;
+    _afterCorrection(page);
+    correctionMessage = 'All corrections of page ${page + 1} discarded.';
+    addLog(LogLevel.info, 'correction', correctionMessage!);
+    notifyListeners();
+    return true;
   }
 
   void _loadCorrectionInfo(int page) {
@@ -348,7 +410,7 @@ extension CorrectionOps on AppState {
 
   void acceptAllNewCandidates({bool accepted = true}) {
     for (final c in regionResult?.candidates ?? const <RegionCandidateInfo>[]) {
-      c.accepted = accepted && c.duplicateOf == null;
+      c.accepted = accepted && c.duplicateOf == null; // explicit: also detections deleted before
     }
     notifyListeners();
   }

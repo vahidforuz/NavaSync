@@ -144,7 +144,7 @@ class CorrectionToolbar extends StatelessWidget {
                 PopupMenuButton<int>(
                   key: const ValueKey('ct-history'),
                   tooltip: 'Correction history',
-                  enabled: c.history.isNotEmpty || c.canRedo,
+                  enabled: c.history.isNotEmpty || c.canRedo || c.earlierHistory.isNotEmpty,
                   icon: const Icon(Icons.history, size: 19),
                   itemBuilder: (_) => [
                     if (c.canRedo)
@@ -167,9 +167,56 @@ class CorrectionToolbar extends StatelessWidget {
                         height: 34,
                         child: const Text('Undo all corrections of this page'),
                       ),
+                    if (c.earlierHistory.isNotEmpty) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem<int>(
+                        enabled: false,
+                        height: 28,
+                        child: Text('Before the page was last processed (kept, not undoable):',
+                            style: theme.textTheme.labelSmall),
+                      ),
+                      for (final (label, _) in c.earlierHistory.reversed.take(12))
+                        PopupMenuItem<int>(
+                            enabled: false, height: 26, child: Text(label, overflow: TextOverflow.ellipsis)),
+                    ],
                   ],
                   // Entry i (0 = latest): go back to the state right after it.
                   onSelected: (i) => s.undoSteps(i),
+                ),
+                PopupMenuButton<String>(
+                  key: const ValueKey('ct-page'),
+                  tooltip: 'Reprocess or discard corrections',
+                  enabled: !s.running,
+                  icon: const Icon(Icons.published_with_changes, size: 19),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(
+                      key: ValueKey('page-reprocess'),
+                      value: 'reprocess',
+                      child: Text('Reprocess page, keeping corrections'),
+                    ),
+                    PopupMenuItem(
+                      key: const ValueKey('page-region'),
+                      value: 'region',
+                      enabled: editable,
+                      child: const Text('Reprocess a region…'),
+                    ),
+                    PopupMenuItem(
+                      key: const ValueKey('page-discard'),
+                      value: 'discard',
+                      enabled: c.hasCorrections || (s.current?.restored ?? false),
+                      child: const Text('Discard all corrections of this page…'),
+                    ),
+                  ],
+                  onSelected: (v) async {
+                    switch (v) {
+                      case 'reprocess':
+                        await s.reprocessKeepingCorrections();
+                      case 'region':
+                        s.setCorrectionTool(CorrectionTool.recognizeRegion);
+                      case 'discard':
+                        if (await confirmDiscardCorrections(context, s.currentPage)) s.discardCorrections();
+                    }
+                  },
                 ),
               ]),
             ),
@@ -189,4 +236,25 @@ class CorrectionToolbar extends StatelessWidget {
       children: [toolsRow, optionsRow],
     );
   }
+}
+
+/// Asks before dropping a page's corrections (they cannot be undone).
+Future<bool> confirmDiscardCorrections(BuildContext context, int page) async {
+  final r = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Discard corrections?'),
+      content: Text('Every manual correction of page ${page + 1} (added, changed, verified and deleted symbols, '
+          'relationships) is removed and the automatic result is shown again. This cannot be undone.'),
+      actions: [
+        TextButton(
+            key: const ValueKey('discard-no'), onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(
+            key: const ValueKey('discard-yes'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Discard corrections')),
+      ],
+    ),
+  );
+  return r ?? false;
 }

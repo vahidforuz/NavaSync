@@ -123,8 +123,9 @@ class CorrectionDraft {
   /// `center` and the original coordinates must be set (see placeSymbol).
   /// Refuses probable duplicates (findDuplicates) unless `allow_duplicate`.
   /// With `detected`, the symbol comes from re-running a recogniser and was
-  /// accepted by the user: it keeps origin automatic and its confidence
-  /// (it still gets a new id above kManualIdBase).
+  /// accepted by the user (or is a corrected detection carried over): it
+  /// keeps origin automatic, its confidence, user_edited and verified (it
+  /// still gets a new id above kManualIdBase).
   Result<SymbolId> add(MusicalSymbol symbol, bool allow_duplicate = false, bool detected = false);
   /// Replaces the symbol with the same id (type and id cannot change; to
   /// change the type, delete and add). Marks it user_edited.
@@ -192,6 +193,22 @@ class CorrectionEditor {
   /// Committed transactions still applied, oldest first.
   [[nodiscard]] const std::vector<CorrectionTransaction>& history() const noexcept { return undo_; }
 
+  /// Applies a draft as the editor's starting point (reconciliation of
+  /// corrections carried over from an earlier recognition result or a
+  /// project): not undoable and not subject to validation refusal.
+  void commitBase(CorrectionDraft&& draft);
+
+  /// Notes of the last reconciliation for the user to review (severity
+  /// warning; code "review_*").
+  [[nodiscard]] const std::vector<GraphIssue>& review() const noexcept { return review_; }
+  void setReview(std::vector<GraphIssue> review) { review_ = std::move(review); }
+  /// Transactions made before the corrections were carried over (labels and
+  /// times; informational, not undoable).
+  [[nodiscard]] const std::vector<std::pair<std::string, std::int64_t>>& earlierHistory() const noexcept {
+    return earlier_history_;
+  }
+  void setEarlierHistory(std::vector<std::pair<std::string, std::int64_t>> h) { earlier_history_ = std::move(h); }
+
   /// Restores the automatic version of a symbol (helper of reset requests).
   [[nodiscard]] const MusicalSymbol* automaticSymbol(const SymbolId& id) const { return automatic_.find(id); }
 
@@ -206,6 +223,8 @@ class CorrectionEditor {
   CorrectionContext context_;
   std::vector<CorrectionTransaction> undo_;
   std::vector<CorrectionTransaction> redo_;
+  std::vector<GraphIssue> review_;
+  std::vector<std::pair<std::string, std::int64_t>> earlier_history_;
   /// Last manual index per symbol type (never reused, also after undo).
   std::uint32_t next_manual_[16] = {};
 };

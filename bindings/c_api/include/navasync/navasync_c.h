@@ -118,8 +118,10 @@ enum {
   NS_JSON_SYMBOLS = 4,        /* navasync.symbols/1 (needs a recognition stage) */
   NS_JSON_RELATIONSHIPS = 5,  /* navasync.relationships/1 */
   NS_JSON_REPORT = 6,         /* navasync.recognition_report/1 */
-  NS_JSON_CORRECTIONS = 7     /* navasync.corrections/1: undo/redo state, history, provenance
-                                 counts and validation issues (needs a recognition stage) */
+  NS_JSON_CORRECTIONS = 7,    /* navasync.corrections/1: undo/redo state, history, provenance
+                                 counts, validation issues and review notes (needs a recognition stage) */
+  NS_JSON_CORRECTION_SET = 8  /* navasync.correction_set/1: the page's corrections as a difference
+                                 from the automatic result (also while they wait for a re-run) */
 };
 
 /* RGBA image, 8 bits per channel, rows of `stride` bytes. */
@@ -213,6 +215,13 @@ NS_API ns_status ns_session_edit(ns_session* session, int32_t page, const char* 
    label (caller frees). NS_ERR_INVALID_ARGUMENT when there is nothing to undo. */
 NS_API ns_status ns_session_undo(ns_session* session, int32_t page, char** label);
 NS_API ns_status ns_session_redo(ns_session* session, int32_t page, char** label);
+/* Corrections are kept when a page is invalidated or processed again: they
+   are reconciled with the new automatic result when the run finishes
+   (review notes in NS_JSON_CORRECTIONS). Import replaces the page's
+   corrections with a navasync.correction_set/1 document (e.g. from a
+   project); discard drops them (the automatic result is shown). */
+NS_API ns_status ns_session_import_corrections(ns_session* session, int32_t page, const char* correction_set_json);
+NS_API ns_status ns_session_discard_corrections(ns_session* session, int32_t page);
 /* Proposals computed from the page images without changing anything, e.g.
    {"action":"notehead","point":[x,y],"space":"original"} -> navasync.proposal/1.
    Returns JSON (caller frees) or NULL (see ns_last_error). */

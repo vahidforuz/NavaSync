@@ -29,6 +29,11 @@ namespace navasync {
 ///  * stems: length_interlines, width_px.
 void deriveAttributes(MusicalSymbol& s, const StaffDetectionResult& staves, const std::set<std::string>& keep = {});
 
+/// Points stored as attributes (stem ends, beam ends: keys "*_x"/"*_y")
+/// follow a box moved or resized from `from` to `s.bounds`; the beam slope
+/// is recomputed. Keys in `keep` are left alone.
+void remapPointAttributes(MusicalSymbol& s, const BoundingBox& from, const std::set<std::string>& keep = {});
+
 /// Attribute helpers.
 void setSymbolAttribute(MusicalSymbol& s, const std::string& key, double value);
 bool hasSymbolAttribute(const MusicalSymbol& s, std::string_view key);

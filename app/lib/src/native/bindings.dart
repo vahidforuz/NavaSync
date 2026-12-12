@@ -72,6 +72,10 @@ typedef _EditC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Utf8>, Pointe
 typedef _Edit = int Function(Pointer<NsSession>, int, Pointer<Utf8>, Pointer<Pointer<Utf8>>);
 typedef _UndoC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Pointer<Utf8>>);
 typedef _Undo = int Function(Pointer<NsSession>, int, Pointer<Pointer<Utf8>>);
+typedef _ImportC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Utf8>);
+typedef _Import = int Function(Pointer<NsSession>, int, Pointer<Utf8>);
+typedef _DiscardC = Int32 Function(Pointer<NsSession>, Int32);
+typedef _Discard = int Function(Pointer<NsSession>, int);
 typedef _AssistC = Pointer<Utf8> Function(Pointer<NsSession>, Int32, Pointer<Utf8>);
 typedef _Assist = Pointer<Utf8> Function(Pointer<NsSession>, int, Pointer<Utf8>);
 typedef _ExportC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Utf8>, Int32, Int32);
@@ -108,6 +112,8 @@ class NavaSyncBindings {
         sessionEdit = library.lookupFunction<_EditC, _Edit>('ns_session_edit'),
         sessionUndo = library.lookupFunction<_UndoC, _Undo>('ns_session_undo'),
         sessionRedo = library.lookupFunction<_UndoC, _Undo>('ns_session_redo'),
+        sessionImportCorrections = library.lookupFunction<_ImportC, _Import>('ns_session_import_corrections'),
+        sessionDiscardCorrections = library.lookupFunction<_DiscardC, _Discard>('ns_session_discard_corrections'),
         sessionAssist = library.lookupFunction<_AssistC, _Assist>('ns_session_assist');
 
   final DynamicLibrary library;
@@ -138,6 +144,8 @@ class NavaSyncBindings {
   final _Edit sessionEdit;
   final _Undo sessionUndo;
   final _Undo sessionRedo;
+  final _Import sessionImportCorrections;
+  final _Discard sessionDiscardCorrections;
   final _Assist sessionAssist;
 
   /// Takes ownership of a string returned by the library.

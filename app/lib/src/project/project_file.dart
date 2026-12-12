@@ -9,7 +9,9 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 const String kProjectFormat = 'navasync.project';
-const int kProjectFormatVersion = 1;
+/// 1: engine results per page. 2: adds each page's manual corrections
+/// (navasync.correction_set/1); version 1 files load with none.
+const int kProjectFormatVersion = 2;
 const String kProjectExtension = 'nvsproj';
 
 class ProjectException implements Exception {
@@ -65,7 +67,14 @@ class ProjectDocumentRef {
 
 /// Engine results of one page, stored verbatim as the engine produced them.
 class ProjectPage {
-  ProjectPage({required this.index, required this.status, this.page, this.symbols, this.relationships, this.report});
+  ProjectPage(
+      {required this.index,
+      required this.status,
+      this.page,
+      this.symbols,
+      this.relationships,
+      this.report,
+      this.corrections});
 
   factory ProjectPage.fromJson(Map<String, dynamic> j) => ProjectPage(
         index: (j['index'] as num).toInt(),
@@ -74,6 +83,7 @@ class ProjectPage {
         symbols: j['symbols'] as Map<String, dynamic>?,
         relationships: j['relationships'] as Map<String, dynamic>?,
         report: j['report'] as Map<String, dynamic>?,
+        corrections: j['corrections'] as Map<String, dynamic>?,
       );
 
   final int index;
@@ -82,6 +92,10 @@ class ProjectPage {
   final Map<String, dynamic>? symbols; // navasync.symbols/1
   final Map<String, dynamic>? relationships; // navasync.relationships/1
   final Map<String, dynamic>? report; // navasync.recognition_report/1
+  /// Manual corrections relative to the automatic result (version 2;
+  /// navasync.correction_set/1). [symbols] and [relationships] already
+  /// include them.
+  final Map<String, dynamic>? corrections;
 
   Map<String, dynamic> toJson() => {
         'index': index,
@@ -90,6 +104,7 @@ class ProjectPage {
         if (symbols != null) 'symbols': symbols,
         if (relationships != null) 'relationships': relationships,
         if (report != null) 'report': report,
+        if (corrections != null) 'corrections': corrections,
       };
 }
 

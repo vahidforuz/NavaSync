@@ -155,6 +155,8 @@ class CorrectionInfo {
     this.verified = 0,
     this.deletedAutomatic = 0,
     this.issues = const [],
+    this.review = const [],
+    this.earlierHistory = const [],
   });
 
   factory CorrectionInfo.fromJson(Map<String, dynamic> j) {
@@ -175,7 +177,16 @@ class CorrectionInfo {
       verified: n('verified'),
       deletedAutomatic: n('deleted_automatic'),
       issues: [
-        for (final i in (j['issues'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) GraphIssueInfo.fromJson(i)
+        for (final i in (j['issues'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) GraphIssueInfo.fromJson(i),
+        // Notes of the last reprocessing are listed with the issues.
+        for (final i in (j['review'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) GraphIssueInfo.fromJson(i),
+      ],
+      review: [
+        for (final i in (j['review'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) GraphIssueInfo.fromJson(i)
+      ],
+      earlierHistory: [
+        for (final h in (j['earlier_history'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          (h['label'] as String? ?? '', DateTime.fromMillisecondsSinceEpoch((h['time_ms'] as num?)?.toInt() ?? 0)),
       ],
     );
   }
@@ -192,6 +203,17 @@ class CorrectionInfo {
   final int verified;
   final int deletedAutomatic;
   final List<GraphIssueInfo> issues;
+
+  /// Notes of the last reprocessing (corrections that could not be placed
+  /// reliably); also part of [issues].
+  final List<GraphIssueInfo> review;
+
+  /// Corrections made before the page was last processed again (not
+  /// undoable; informational).
+  final List<(String, DateTime)> earlierHistory;
+
+  /// The page differs from its automatic result.
+  bool get hasCorrections => manual + modified + verified + deletedAutomatic > 0 || canUndo || earlierHistory.isNotEmpty;
 
   /// Issues that involve [id].
   List<GraphIssueInfo> issuesOf(String id) => [for (final i in issues) if (i.symbols.contains(id)) i];
@@ -243,15 +265,16 @@ const regionStageNames = {
 
 /// One detection of a region re-recognition.
 class RegionCandidateInfo {
-  RegionCandidateInfo(this.key, this.symbol, this.duplicateOf, this.isProtected)
+  RegionCandidateInfo(this.key, this.symbol, this.duplicateOf, this.isProtected, {this.previouslyRejected = false})
       // New detections are accepted by default; duplicates are not (the
-      // user may let one replace the existing symbol); protected ones can
-      // only be rejected.
-      : accepted = duplicateOf == null;
+      // user may let one replace the existing symbol), nor detections the
+      // user deleted before; protected ones can only be rejected.
+      : accepted = duplicateOf == null && !previouslyRejected;
   final String key; // "c0", "c1", ...
   final RecognizedSymbol symbol;
   final String? duplicateOf;
   final bool isProtected;
+  final bool previouslyRejected;
   bool accepted;
 
   bool get replaces => accepted && duplicateOf != null;
@@ -269,7 +292,8 @@ class RegionCandidates {
       [
         for (final c in (j['candidates'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
           RegionCandidateInfo(c['key'] as String, RecognizedSymbol.fromJson(c['symbol'] as Map<String, dynamic>),
-              c['duplicate_of'] as String?, c['protected'] as bool? ?? false),
+              c['duplicate_of'] as String?, c['protected'] as bool? ?? false,
+              previouslyRejected: c['previously_rejected'] as bool? ?? false),
       ],
       [
         for (final x in (j['relationships'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())

@@ -260,6 +260,21 @@ class NativeEngine {
   /// Redoes the page's last undone correction; returns its label.
   String redo(int page) => _history(page, true);
 
+  /// Replaces the page's corrections with a navasync.correction_set/1
+  /// document; they are applied to the page's recognition result now, or
+  /// when recognition next completes.
+  void importCorrections(int page, Map<String, dynamic> set) {
+    final q = jsonEncode(set).toNativeUtf8();
+    try {
+      _check(_b, _b.sessionImportCorrections(_s, page, q));
+    } finally {
+      calloc.free(q);
+    }
+  }
+
+  /// Drops the page's corrections (the automatic result is shown again).
+  void discardCorrections(int page) => _check(_b, _b.sessionDiscardCorrections(_s, page));
+
   /// Proposals from the page images (runs local recognition on a worker
   /// isolate); changes nothing.
   Future<Map<String, dynamic>> assist(int page, Map<String, dynamic> request) async {

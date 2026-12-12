@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <thread>
 
 #include <opencv2/imgproc.hpp>
@@ -119,6 +120,14 @@ SymbolRecognitionResult effectiveRecognition(const PageData& d) {
   SymbolRecognitionResult r = d.recognition[static_cast<std::size_t>(rs)];
   if (d.editor) r.graph = d.editor->graph();
   return r;
+}
+
+CorrectionSet currentCorrections(const PageData& d) {
+  if (d.editor) {
+    if (d.editor->history().empty() && d.carried_source) return *d.carried_source;
+    return exportCorrections(*d.editor);
+  }
+  return d.carried.value_or(CorrectionSet{});
 }
 
 int recognitionStageOf(const PageData& d) {
@@ -335,7 +344,17 @@ void Session::invalidateLocked(int page, int from_stage, bool reset) {
   for (int st = std::max(from_stage, static_cast<int>(NS_STAGE_NOTEHEADS)); st <= kStageCount; ++st) {
     d.recognition[static_cast<std::size_t>(st)] = {};
   }
+  carryCorrectionsLocked(d);
+}
+
+void Session::carryCorrectionsLocked(PageData& d) {
+  if (d.editor) {
+    CorrectionSet set = currentCorrections(d);
+    if (set.empty()) d.carried.reset();
+    else d.carried = std::move(set);
+  }
   d.editor.reset();
+  d.carried_source.reset();
 }
 
 Status Session::invalidate(int page, int from_stage, bool reset) {
@@ -418,6 +437,10 @@ Status Session::run(int page, int stage, int mode) {
     }
     if (auto st = runStage(page, s, config); !st) return st;
   }
+  // Corrections carried over are reconciled with the new result.
+  std::lock_guard lock(mutex_);
+  PageData& d = pages_[static_cast<std::size_t>(page)];
+  if (d.carried && recognitionStageOf(d) != 0) (void)editorLocked(page);
   return okStatus();
 }
 
@@ -569,7 +592,7 @@ Status Session::runStage(int page, int stage, const PipelineConfig& config) {
     case NS_STAGE_STAFF_REMOVAL: d.removal = std::move(out.removal); break;
     default:
       d.recognition[static_cast<std::size_t>(stage)] = std::move(out.recognition[0]);
-      d.editor.reset();  // the current recognition result changed
+      carryCorrectionsLocked(d);  // the current recognition result changed
       break;
   }
   NAVASYNC_LOG(kInfo, "session", "page " << page + 1 << ": " << stageName(stage) << " completed in "
@@ -656,12 +679,15 @@ Result<std::string> Session::json(int page, int kind) const {
     case NS_JSON_CORRECTIONS: {
       if (recognitionStageOf(d) == 0) return stateError("no recognition stage is completed on this page");
       if (d.editor) return correctionStatusToJson(*d.editor);
-      // No correction yet: report the automatic result.
+      // No correction yet: report the automatic result (with the pending
+      // corrections, if any, as they would be restored).
       const int rs = recognitionStageOf(d);
       CorrectionEditor fresh(d.recognition[static_cast<std::size_t>(rs)].graph,
                              CorrectionContext{static_cast<std::size_t>(page), d.deskew.transform, d.staves});
+      if (d.carried) (void)reconcileCorrections(fresh, *d.carried);
       return correctionStatusToJson(fresh);
     }
+    case NS_JSON_CORRECTION_SET: return correctionSetToJson(currentCorrections(d));
     default: return makeError(ErrorCode::kInvalidArgument, "unknown JSON kind");
   }
 }
@@ -736,6 +762,7 @@ Result<cv::Mat> Session::thumbnail(int page) const {
 
 Status Session::exportArtifacts(int page, const std::string& directory, bool debug, bool overlays) const {
   PageResult p;
+  CorrectionSet corrections;
   {
     std::lock_guard lock(mutex_);
     if (auto st = checkPage(page); !st) return st;
@@ -743,10 +770,18 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
     if (d.stages[NS_STAGE_STAFF_REMOVAL].state != NS_STATE_COMPLETED) {
       return stateError("export needs the staff removal stage to be completed");
     }
-    p = assemble(d);
+    p = assemble(d);  // recognition results include the manual corrections
+    corrections = currentCorrections(d);
   }
-  auto written = writePageArtifacts(p, fromUtf8(directory), debug, overlays);
+  const auto dir = fromUtf8(directory);
+  auto written = writePageArtifacts(p, dir, debug, overlays);
   if (!written) return written.error();
+  if (!corrections.empty()) {
+    // What was corrected by hand, relative to the automatic result.
+    std::ofstream out(dir / "recognition" / "manual_corrections.json", std::ios::binary);
+    out << correctionSetToJson(corrections, 1);
+    if (!out) return makeError(ErrorCode::kIoError, "cannot write manual_corrections.json");
+  }
   return okStatus();
 }
 
@@ -763,8 +798,49 @@ Result<CorrectionEditor*> Session::editorLocked(int page) {
     d.editor = std::make_shared<CorrectionEditor>(
         d.recognition[static_cast<std::size_t>(rs)].graph,
         CorrectionContext{static_cast<std::size_t>(page), d.deskew.transform, d.staves});
+    if (d.carried) {
+      const ReconcileSummary r = reconcileCorrections(*d.editor, *d.carried);
+      NAVASYNC_LOG(kInfo, "correction", "page " << page + 1 << ": corrections restored after reprocessing ("
+                                                << r.added << " added, " << r.modified << " corrected, " << r.rejected
+                                                << " rejected detections removed, " << r.kept << " kept without a match, "
+                                                << r.duplicates << " duplicates dropped, " << r.relationships
+                                                << " relationships; " << r.review.size() << " to review)");
+      d.carried_source = std::move(d.carried);
+      d.carried.reset();
+    }
   }
   return d.editor.get();
+}
+
+Status Session::importCorrections(int page, const std::string& json) {
+  if (run_active_) return stateError("busy: a recognition run is in progress");
+  auto set = parseCorrectionSet(json);
+  if (!set) return set.error();
+  std::lock_guard lock(mutex_);
+  if (!document_) return stateError("no document is open");
+  if (auto st = checkPage(page); !st) return st;
+  PageData& d = pages_[static_cast<std::size_t>(page)];
+  d.editor.reset();
+  d.carried_source.reset();
+  if (set->empty() && set->history.empty()) d.carried.reset();
+  else d.carried = std::move(*set);
+  if (d.carried && recognitionStageOf(d) != 0) {
+    if (auto e = editorLocked(page); !e) return e.error();
+  }
+  return okStatus();
+}
+
+Status Session::discardCorrections(int page) {
+  if (run_active_) return stateError("busy: a recognition run is in progress");
+  std::lock_guard lock(mutex_);
+  if (!document_) return stateError("no document is open");
+  if (auto st = checkPage(page); !st) return st;
+  PageData& d = pages_[static_cast<std::size_t>(page)];
+  d.editor.reset();
+  d.carried.reset();
+  d.carried_source.reset();
+  NAVASYNC_LOG(kInfo, "correction", "page " << page + 1 << ": corrections discarded");
+  return okStatus();
 }
 
 Result<std::string> Session::edit(int page, const std::string& request) {
@@ -810,6 +886,7 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
   RecognitionInput input;
   RecognitionConfig config;
   SymbolGraph graph;
+  SymbolGraph rejected;  // automatic detections the user deleted
   {
     std::lock_guard lock(mutex_);
     if (!document_) return stateError("no document is open");
@@ -826,6 +903,7 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     input = recognitionInput(pr);
     config = config_.recognition;
     graph = effectiveRecognition(d).graph;
+    for (const auto& x : currentCorrections(d).deleted) rejected.add(x);
   }
   auto pointOf = [&](const JsonValue& v) -> Result<Point> {
     const auto& xy = v.items();
@@ -936,7 +1014,7 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
       }
       stages.push_back(st);
     }
-    auto r = recognizeRegion(input, config, graph, region, stages);
+    auto r = recognizeRegion(input, config, graph, region, stages, 3.0, &rejected);
     if (!r) return r.error();
     return regionRecognitionToJson(*r);
   }

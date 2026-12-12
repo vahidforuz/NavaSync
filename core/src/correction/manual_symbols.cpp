@@ -122,6 +122,26 @@ void deriveAttributes(MusicalSymbol& s, const StaffDetectionResult& staves, cons
   }
 }
 
+/// Points stored as attributes (stem ends, beam ends: keys "*_x"/"*_y")
+/// follow a moved or resized box; the beam slope is recomputed.
+void remapPointAttributes(MusicalSymbol& s, const BoundingBox& from, const std::set<std::string>& keep) {
+  const BoundingBox& to = s.bounds;
+  auto mapX = [&](double x) { return from.width > 0 ? to.x + (x - from.x) * to.width / static_cast<double>(from.width) : to.x; };
+  auto mapY = [&](double y) {
+    return from.height > 0 ? to.y + (y - from.y) * to.height / static_cast<double>(from.height) : to.y;
+  };
+  for (auto& [k, v] : s.attributes) {
+    if (keep.contains(k) || k.size() < 3) continue;
+    const std::string_view tail(k.data() + k.size() - 2, 2);
+    if (tail == "_x") v = mapX(v);
+    else if (tail == "_y") v = mapY(v);
+  }
+  if (s.type == SymbolType::kBeam && !keep.contains("slope")) {
+    const double dx = s.attribute("right_x") - s.attribute("left_x");
+    if (std::abs(dx) > 0) setSymbolAttribute(s, "slope", (s.attribute("right_y") - s.attribute("left_y")) / dx);
+  }
+}
+
 std::pair<Point, Point> stemEnds(const MusicalSymbol& stem) {
   if (hasSymbolAttribute(stem, "free_end_y") && hasSymbolAttribute(stem, "head_end_y")) {
     return {Point(stem.attribute("free_end_x", stem.center.x), stem.attribute("free_end_y")),
