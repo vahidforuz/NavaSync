@@ -1,6 +1,7 @@
 #include "navasync/correction/symbol_editor.hpp"
 
 #include "navasync/recognition/accidental/accidental_recognition.hpp"
+#include "navasync/recognition/barline/barline_recognition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -89,6 +90,7 @@ std::vector<SymbolId> findDuplicates(const SymbolGraph& graph, SymbolType type, 
 
 std::optional<RelationshipKind> relationshipKindFor(SymbolType from, SymbolType to) {
   if (from == SymbolType::kAccidental && to == SymbolType::kNotehead) return RelationshipKind::kAccidentalNotehead;
+  if (from == SymbolType::kRepeatDot && to == SymbolType::kBarline) return RelationshipKind::kRepeatDotBarline;
   if (to != SymbolType::kStem) return std::nullopt;
   switch (from) {
     case SymbolType::kNotehead: return RelationshipKind::kNoteheadStem;
@@ -109,7 +111,8 @@ constexpr auto kWarning = GraphIssue::Severity::kWarning;
 
 bool isSymbolKind(SymbolType t) {
   return t == SymbolType::kNotehead || t == SymbolType::kStem || t == SymbolType::kBeam || t == SymbolType::kFlag ||
-         t == SymbolType::kClef || t == SymbolType::kRest || t == SymbolType::kAccidental;
+         t == SymbolType::kClef || t == SymbolType::kRest || t == SymbolType::kAccidental || t == SymbolType::kBarline ||
+         t == SymbolType::kRepeatDot;
 }
 
 /// Identity of an issue, to tell new errors from existing ones.
@@ -178,6 +181,42 @@ void accidentalIssues(const SymbolGraph& graph, const MusicalSymbol& s, std::vec
                           "accidental " + s.id.str() + " is associated with " + h->id.str() +
                               ", which is not to its right at the same height — check it",
                           {s.id, h->id}));
+    }
+  }
+}
+
+/// Unresolved or implausible barline structure (warnings).
+void barlineIssues(const SymbolGraph& graph, const MusicalSymbol& s, int staff_count, std::vector<GraphIssue>& out) {
+  BarlineType type = BarlineType::kUnknown;
+  if (!parseBarlineType(s.subtype, type) || type == BarlineType::kUnknown) {
+    out.push_back(issue(kWarning, "barline_unclassified", "barline " + s.id.str() + " has no type", {s.id}));
+  }
+  const auto [first, last] = barlineStaffRange(s);
+  if (first < -1 || last >= staff_count || last < first || (s.staff_index >= 0 && (s.staff_index < first || s.staff_index > last))) {
+    out.push_back(issue(kWarning, "barline_invalid_staves",
+                        "barline " + s.id.str() + " refers to staves " + std::to_string(first) + "–" +
+                            std::to_string(last) + ", which do not match its staff",
+                        {s.id}));
+  }
+  const auto dots = barlineDots(graph, s);
+  if (type != BarlineType::kUnknown) {
+    if ((barlineHasDotsLeft(type) && dots.left.empty()) || (barlineHasDotsRight(type) && dots.right.empty())) {
+      out.push_back(issue(kWarning, "repeat_barline_without_dots",
+                          "repeat barline " + s.id.str() + " has no repeat dots on a side that needs them", {s.id}));
+    }
+    if ((!barlineHasDotsLeft(type) && !dots.left.empty()) || (!barlineHasDotsRight(type) && !dots.right.empty())) {
+      out.push_back(issue(kWarning, "repeat_dots_on_plain_barline",
+                          "barline " + s.id.str() + " (" + s.subtype + ") has repeat dots on a side its type has none",
+                          {s.id}));
+    }
+  }
+  for (const auto& o : graph.symbols()) {
+    if (o.type != SymbolType::kStem) continue;
+    const double inter = (o.bounds & s.bounds).area();
+    if (inter > 0.5 * std::min(o.bounds.area(), s.bounds.area())) {
+      out.push_back(issue(kWarning, "barline_stem_conflict",
+                          "barline " + s.id.str() + " coincides with stem " + o.id.str() + ": one of them is wrong",
+                          {s.id, o.id}));
     }
   }
 }
@@ -284,6 +323,13 @@ std::vector<GraphIssue> validateGraph(const SymbolGraph& graph, int staff_count)
         break;
       }
       case SymbolType::kAccidental: accidentalIssues(graph, s, out); break;
+      case SymbolType::kBarline: barlineIssues(graph, s, staff_count, out); break;
+      case SymbolType::kRepeatDot:
+        if (stems == 0) {
+          out.push_back(issue(kWarning, "repeat_dot_unattached",
+                              "repeat dot " + s.id.str() + " is not associated with a barline", {s.id}));
+        }
+        break;
       default: break;
     }
     if (s.staff_index < 0 && isSymbolKind(s.type)) {
@@ -421,7 +467,9 @@ Status CorrectionDraft::relate(const SymbolRelationship& r, bool replace) {
       }
       continue;
     }
-    if (r.kind == RelationshipKind::kFlagStem && (x.from == r.from || x.to == r.to)) {
+    if (r.kind == RelationshipKind::kRepeatDotBarline && x.from == r.from) {
+      conflicts.push_back(x);  // a repeat dot belongs to one barline
+    } else if (r.kind == RelationshipKind::kFlagStem && (x.from == r.from || x.to == r.to)) {
       conflicts.push_back(x);  // a flag has one stem; a stem one flag symbol
     } else if (r.kind == RelationshipKind::kNoteheadStem && x.from == r.from && replace) {
       conflicts.push_back(x);  // a notehead moved to another stem

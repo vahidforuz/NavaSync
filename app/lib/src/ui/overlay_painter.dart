@@ -32,6 +32,7 @@ class OverlayPainter extends CustomPainter {
     this.colorMode = OverlayColorMode.symbolType,
     this.lowConfidenceThreshold = 0.6,
     this.unresolved = const {},
+    this.selectedMeasure,
   });
 
   final PageRecognition page;
@@ -49,6 +50,9 @@ class OverlayPainter extends CustomPainter {
   /// Symbols with unresolved or ambiguous relationships (engine validation),
   /// outlined with a dashed frame in the correction-status colouring.
   final Set<String> unresolved;
+
+  /// Measure selected on the page (stage 12).
+  final String? selectedMeasure;
 
   bool _on(OverlayLayer l) => layers[l] ?? false;
 
@@ -79,6 +83,8 @@ class OverlayPainter extends CustomPainter {
       }
     }
 
+    _paintMeasures(canvas, px);
+
     // Relationships (centre to centre) below the boxes.
     final byId = {for (final s in visible) s.id: s};
     if (_on(OverlayLayer.relationships)) {
@@ -87,6 +93,7 @@ class OverlayPainter extends CustomPainter {
         ..strokeWidth = math.max(1.0, 1.5 * px);
       for (final r in page.relationships) {
         if (r.kind == 'accidental_notehead') continue; // drawn below
+        if (r.kind == 'repeat_dot_barline' && !_on(OverlayLayer.repeatDots)) continue;
         final a = byId[r.from], b = byId[r.to];
         if (a == null || b == null) continue;
         final highlighted = selection.contains(r.from) || selection.contains(r.to);
@@ -150,6 +157,16 @@ class OverlayPainter extends CustomPainter {
       } else {
         canvas.drawRect(r, boxPaint);
       }
+      if (s.kind == SymbolKind.barline) _barlineLines(canvas, s, color, px);
+      if (s.isManual && (s.kind == SymbolKind.barline || s.kind == SymbolKind.repeatDot)) {
+        // Manual barlines and dots: a second, outer frame.
+        canvas.drawRect(
+            r.inflate(3 * px),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = math.max(1.0, 1 * px)
+              ..color = color.withValues(alpha: 0.8 * opacity));
+      }
       if (s.verified) _check(canvas, r, px);
       if (byStatus && unresolved.contains(s.id)) {
         _dashedRect(
@@ -177,6 +194,94 @@ class OverlayPainter extends CustomPainter {
       }
     }
 
+  }
+
+  /// The lines of a barline (thin/heavy) as filled bars, and for a barline
+  /// spanning several staves a marker on its left edge.
+  void _barlineLines(Canvas canvas, RecognizedSymbol b, Color color, double px) {
+    final g = page.geometry;
+    final fill = Paint()
+      ..style = PaintingStyle.fill
+      ..color = color.withValues(alpha: 0.55 * opacity);
+    for (final l in b.barlineLines) {
+      final r = Rect.fromLTRB(l.x - l.width / 2, l.top, l.x + l.width / 2, l.bottom);
+      if (space == CoordinateSpace.original && g != null) {
+        final p1 = g.toSpace(Offset(r.left, r.top), space), p2 = g.toSpace(Offset(r.right, r.top), space);
+        final p3 = g.toSpace(Offset(r.right, r.bottom), space), p4 = g.toSpace(Offset(r.left, r.bottom), space);
+        canvas.drawPath(Path()..addPolygon([p1, p2, p3, p4], true), fill);
+      } else {
+        canvas.drawRect(r, fill);
+      }
+    }
+    if (b.lastStaff > b.firstStaff) {
+      final r = b.boundsIn(space);
+      final p = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.0, 2 * px)
+        ..color = color.withValues(alpha: opacity);
+      canvas.drawLine(r.topLeft - Offset(4 * px, 0), r.bottomLeft - Offset(4 * px, 0), p);
+    }
+  }
+
+  /// Measures: a faint frame per staff region, the logical number, and
+  /// inferred or uncertain boundaries (dashed orange: never shown as
+  /// detected barlines).
+  void _paintMeasures(Canvas canvas, double px) {
+    final ms = page.measures;
+    if (ms == null) return;
+    final showBoxes = _on(OverlayLayer.measures);
+    final showNumbers = _on(OverlayLayer.measureNumbers);
+    final showUncertain = _on(OverlayLayer.uncertainBoundaries);
+    if (!showBoxes && !showNumbers && !showUncertain) return;
+    final g = page.geometry;
+    for (var i = 0; i < ms.measures.length; i++) {
+      final m = ms.measures[i];
+      final sel = m.id == selectedMeasure;
+      final base = m.uncertain ? uncertainMeasureColor : measureColor;
+      if (showBoxes || sel) {
+        final fill = Paint()
+          ..style = PaintingStyle.fill
+          ..color = base.withValues(alpha: (sel ? 0.22 : (i.isEven ? 0.06 : 0.10)) * opacity);
+        final stroke = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.0, (sel ? 3 : 1) * px)
+          ..color = (sel ? selectionColor : base).withValues(alpha: (sel ? 1.0 : 0.6) * opacity);
+        for (final r in m.regions) {
+          final b = space == CoordinateSpace.original ? r.originalBounds : r.bounds;
+          canvas.drawRect(b, fill);
+          if (m.empty || m.possiblePickup) {
+            _dashedRect(canvas, b, stroke, 4 * px);
+          } else {
+            canvas.drawRect(b, stroke);
+          }
+        }
+      }
+      if (showNumbers && m.regions.isNotEmpty) {
+        final first = space == CoordinateSpace.original ? m.regions.first.originalBounds : m.regions.first.bounds;
+        final flags = [
+          if (m.possiblePickup) 'pickup?',
+          if (m.empty) 'empty',
+          if (m.uncertain) m.status,
+          if (ms.provisional) 'provisional',
+        ];
+        _label(canvas, '${m.logicalIndex}${flags.isEmpty ? '' : ' (${flags.join(', ')})'}',
+            first.topLeft + Offset(2 * px, -26 * px), sel ? const Color(0xFF795548) : base, px);
+      }
+      if (showUncertain) {
+        for (final b in [m.left, m.right]) {
+          if (!b.inferred && b.complete && b.warnings.isEmpty) continue;
+          final p = Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = math.max(1.5, 2.5 * px)
+            ..color = (b.inferred ? inferredBoundaryColor : uncertainMeasureColor).withValues(alpha: opacity);
+          for (final r in m.regions) {
+            final top = Offset(b.x, r.bounds.top), bottom = Offset(b.x, r.bounds.bottom);
+            final p1 = g == null ? top : g.toSpace(top, space), p2 = g == null ? bottom : g.toSpace(bottom, space);
+            _dashed(canvas, p1, p2, p, 5 * px);
+          }
+        }
+      }
+    }
   }
 
   /// Colour by symbol type; accidentals by their preliminary role (potential
@@ -265,6 +370,7 @@ class OverlayPainter extends CustomPainter {
       old.scale != scale ||
       old.colorMode != colorMode ||
       old.lowConfidenceThreshold != lowConfidenceThreshold ||
+      old.selectedMeasure != selectedMeasure ||
       old.unresolved.length != unresolved.length ||
       !old.unresolved.containsAll(unresolved) ||
       old.selection.length != selection.length ||

@@ -96,10 +96,15 @@ std::string documentSummaryToJson(const DocumentMetadata& metadata, const std::v
 /// recognized_symbols.json, symbol_relationships.json and
 /// recognition_report.json, and (with `debug` or `overlays`) one overlay per
 /// stage (06_noteheads.png, ...) plus all_detected_symbols.png.
+/// When barlines were recognised (step 12): recognized_barlines.json,
+/// recognized_measures.json, symbol_measure_associations.json and
+/// barline_recognition_report.json, with overlays 12_barlines.png and
+/// 12_measures.png. Measures are numbered from `first_measure_index`
+/// (continuing earlier pages; 1 = first page of the document).
 /// Returns the written paths.
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& page,
                                                               const std::filesystem::path& directory, bool debug,
-                                                              bool overlays = false);
+                                                              bool overlays = false, int first_measure_index = 1);
 
 /// Builds the recognition input of a processed page (deskewed binary,
 /// staff-removed image, staff mask, staves and deskew transform).

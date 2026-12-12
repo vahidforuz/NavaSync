@@ -1,0 +1,39 @@
+{
+  "format": "navasync.barline_truth/1",
+  "image": "BachInvention5.jpg",
+  "piece": "J. S. Bach, Invention 5 in E-flat major, BWV 776 (public domain engraving, photographed page)",
+  "annotation": "Manual annotation for Step 12 evaluation, made by inspecting the photograph at full resolution (centres in image pixels, 1936 x 2592, accurate to about 4 px). Every barline of the page is listed, including the system barline at the start of each system; all are single barlines spanning both staves of the grand staff. Printed measure numbers appear at the start of systems 2-6.",
+  "systems": [
+    {"system": 1, "first_measure": 1,  "measures": 2},
+    {"system": 2, "first_measure": 3,  "measures": 3, "printed_number": 3},
+    {"system": 3, "first_measure": 6,  "measures": 3, "printed_number": 6},
+    {"system": 4, "first_measure": 9,  "measures": 3, "printed_number": 9},
+    {"system": 5, "first_measure": 12, "measures": 3, "printed_number": 12},
+    {"system": 6, "first_measure": 15, "measures": 3, "printed_number": 15}
+  ],
+  "barlines": [
+    {"system": 1, "type": "single", "x": 193,  "y_top": 381,  "y_bottom": 594,  "system_start": true},
+    {"system": 1, "type": "single", "x": 1101, "y_top": 379,  "y_bottom": 597},
+    {"system": 1, "type": "single", "x": 1917, "y_top": 381,  "y_bottom": 592},
+    {"system": 2, "type": "single", "x": 47,   "y_top": 737,  "y_bottom": 963,  "system_start": true},
+    {"system": 2, "type": "single", "x": 757,  "y_top": 741,  "y_bottom": 967},
+    {"system": 2, "type": "single", "x": 1327, "y_top": 739,  "y_bottom": 967},
+    {"system": 2, "type": "single", "x": 1923, "y_top": 735,  "y_bottom": 964},
+    {"system": 3, "type": "single", "x": 45,   "y_top": 1103, "y_bottom": 1310, "system_start": true},
+    {"system": 3, "type": "single", "x": 763,  "y_top": 1108, "y_bottom": 1312},
+    {"system": 3, "type": "single", "x": 1345, "y_top": 1109, "y_bottom": 1313},
+    {"system": 3, "type": "single", "x": 1920, "y_top": 1109, "y_bottom": 1317},
+    {"system": 4, "type": "single", "x": 45,   "y_top": 1449, "y_bottom": 1682, "system_start": true},
+    {"system": 4, "type": "single", "x": 767,  "y_top": 1451, "y_bottom": 1680},
+    {"system": 4, "type": "single", "x": 1323, "y_top": 1454, "y_bottom": 1685},
+    {"system": 4, "type": "single", "x": 1916, "y_top": 1460, "y_bottom": 1693},
+    {"system": 5, "type": "single", "x": 43,   "y_top": 1821, "y_bottom": 2029, "system_start": true},
+    {"system": 5, "type": "single", "x": 749,  "y_top": 1821, "y_bottom": 2032},
+    {"system": 5, "type": "single", "x": 1321, "y_top": 1829, "y_bottom": 2039},
+    {"system": 5, "type": "single", "x": 1911, "y_top": 1835, "y_bottom": 2039},
+    {"system": 6, "type": "single", "x": 45,   "y_top": 2170, "y_bottom": 2395, "system_start": true},
+    {"system": 6, "type": "single", "x": 736,  "y_top": 2177, "y_bottom": 2415},
+    {"system": 6, "type": "single", "x": 1318, "y_top": 2184, "y_bottom": 2416},
+    {"system": 6, "type": "single", "x": 1907, "y_top": 2182, "y_bottom": 2413}
+  ]
+}

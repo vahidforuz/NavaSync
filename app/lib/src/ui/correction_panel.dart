@@ -156,6 +156,46 @@ class DraftPanel extends StatelessWidget {
                 onChanged: (v) => s.updateDraft((x) => x.attributes['courtesy'] = v ?? false ? 1 : 0),
               ),
             ],
+            if (d.kind == SymbolKind.barline) ...[
+              for (final (label, key, attr) in const [
+                ('First staff', 'draft-barline-first-staff', 'first_staff'),
+                ('Last staff', 'draft-barline-last-staff', 'last_staff'),
+              ])
+                Row(children: [
+                  SizedBox(width: 82, child: Text(label, style: theme.textTheme.labelMedium)),
+                  Expanded(
+                    child: DropdownButton<int>(
+                      key: ValueKey(key),
+                      isDense: true,
+                      isExpanded: true,
+                      value: (d.attributes[attr] ?? d.staffIndex ?? 0).round().clamp(0, staves == 0 ? 0 : staves - 1),
+                      items: [
+                        for (var i = 0; i < (staves == 0 ? 1 : staves); i++)
+                          DropdownMenuItem(value: i, child: Text('staff $i')),
+                      ],
+                      onChanged: (v) => s.updateDraft((x) {
+                        x.attributes[attr] = (v ?? 0).toDouble();
+                        final f = x.attributes['first_staff'] ?? 0, l = x.attributes['last_staff'] ?? f;
+                        if (l < f) x.attributes[attr == 'first_staff' ? 'last_staff' : 'first_staff'] = v!.toDouble();
+                        x.staffIndex = (x.attributes['first_staff'] ?? 0).round();
+                      }),
+                    ),
+                  ),
+                ]),
+              if (d.extras.isNotEmpty)
+                CheckboxListTile(
+                  key: const ValueKey('draft-barline-dots'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: d.addExtras,
+                  title: Text(
+                      'Also add the ${d.extras.length} repeat dot${d.extras.length == 1 ? '' : 's'} found beside it',
+                      style: theme.textTheme.bodySmall),
+                  onChanged: (v) => s.updateDraft((x) => x.addExtras = v ?? false),
+                ),
+            ],
             if (d.links.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text('Relationships to create', style: theme.textTheme.labelMedium),

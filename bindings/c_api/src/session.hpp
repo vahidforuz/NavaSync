@@ -23,10 +23,11 @@
 #include "navasync/correction/symbol_editor.hpp"
 #include "navasync/document/document.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
+#include "navasync/recognition/measure/measure.hpp"
 
 namespace navasync::capi {
 
-constexpr int kStageCount = 11;
+constexpr int kStageCount = 12;
 
 struct StageRecord {
   int state = 0;  // NS_STATE_*
@@ -37,7 +38,7 @@ struct StageRecord {
 };
 
 struct PageData {
-  std::array<StageRecord, kStageCount + 1> stages{};  // index 1..11
+  std::array<StageRecord, kStageCount + 1> stages{};  // index 1..12
   std::uint64_t generation = 0;
   // Stage outputs (valid when the stage is COMPLETED).
   std::optional<Page> page;
@@ -119,6 +120,9 @@ class Session {
   void invalidateLocked(int page, int from_stage, bool reset);
   Status runStage(int page, int stage, const PipelineConfig& config);
   PageResult assemble(const PageData& d) const;  // caller holds mutex_
+  /// Measures of the page (with its corrections), numbered after those of
+  /// the earlier pages. Caller holds mutex_.
+  MeasureStructure measuresLocked(int page) const;
   /// The page's correction editor, created from its current recognition
   /// result on first use. Caller holds mutex_.
   Result<CorrectionEditor*> editorLocked(int page);

@@ -103,6 +103,18 @@ Result<SymbolProposal> proposeAccidental(const RecognitionInput& input, const Re
 std::vector<ProposedLink> accidentalLinkSuggestions(const SymbolGraph& graph, const MusicalSymbol& accidental,
                                                     double interline, double ambiguity = 0.8);
 
+/// Assisted barline addition (step 12) at a click (`a` == `b`) or along a
+/// line the user drew (deskewed). Barline recognition runs in a window around
+/// it covering the staves of the nearest system, with the current
+/// (corrected) symbols as context, so that stems, clefs and accidentals the
+/// user confirmed are not taken for barlines. The detected barline nearest
+/// the point is proposed with its type, staves and repeat dots (`extras`);
+/// otherwise a rejected candidate (`message` gives the reason, e.g. a
+/// confirmed stem), otherwise a single barline along the drawn line over the
+/// staves it touches.
+Result<SymbolProposal> proposeBarline(const RecognitionInput& input, const RecognitionConfig& config,
+                                      const SymbolGraph& current, Point a, Point b);
+
 /// Free (beam/flag) end and head end of a stem, from its attributes, else
 /// its class (up: free end at the top).
 std::pair<Point, Point> stemEnds(const MusicalSymbol& stem);

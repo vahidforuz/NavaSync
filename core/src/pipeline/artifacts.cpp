@@ -4,6 +4,7 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include "navasync/pipeline/omr_pipeline.hpp"
+#include "navasync/recognition/measure/measure.hpp"
 
 namespace navasync {
 
@@ -42,7 +43,7 @@ namespace {
 
 /// Recognition outputs into `dir` (JSON always, overlays on request).
 Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::path& dir, bool overlays,
-                                 std::vector<std::filesystem::path>& written) {
+                                 int firstMeasure, std::vector<std::filesystem::path>& written) {
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
@@ -70,6 +71,29 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
       written.push_back(dir / name);
     }
   }
+  const bool barlines =
+      std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kBarlines) != r.stages_run.end() ||
+      r.graph.count(SymbolType::kBarline) > 0;
+  MeasureStructure measures;
+  if (barlines) {
+    measures = buildMeasures(r.graph, p.staves, p.deskew.transform, r.page_index, firstMeasure, firstMeasure == 1);
+    const double ms = [&] {
+      for (const auto& t : r.timings) {
+        if (t.stage == "barlines") return t.elapsed_ms;
+      }
+      return 0.0;
+    }();
+    const std::vector<std::pair<std::string, std::string>> bar{
+        {"recognized_barlines.json", recognizedBarlinesToJson(r.graph, r.page_index)},
+        {"recognized_measures.json", recognizedMeasuresToJson(measures)},
+        {"symbol_measure_associations.json", symbolMeasureAssociationsToJson(measures)},
+        {"barline_recognition_report.json", barlineReportToJson(r.graph, &r.barlines, measures, ms)},
+    };
+    for (const auto& [name, text] : bar) {
+      if (auto st = writeText(dir / name, text); !st) return st;
+      written.push_back(dir / name);
+    }
+  }
   if (!overlays) return okStatus();
 
   OverlayBackground bg;
@@ -88,7 +112,12 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
       case RecognitionStage::kAccidentals:
         images.emplace_back("11_accidentals.png", drawAccidentalOverlay(bg, r));
         break;
+      case RecognitionStage::kBarlines: break;  // below (also for manual barlines)
     }
+  }
+  if (barlines) {
+    images.emplace_back("12_barlines.png", drawBarlineOverlay(bg, r));
+    images.emplace_back("12_measures.png", drawMeasureOverlay(bg, r.graph, measures, r.interline));
   }
   images.emplace_back("all_detected_symbols.png", drawSymbolOverlay(bg, r));
   for (auto& [name, img] : images) {
@@ -102,7 +131,7 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
 }  // namespace
 
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& p, const std::filesystem::path& dir,
-                                                              bool debug, bool overlays) {
+                                                              bool debug, bool overlays, int first_measure_index) {
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
@@ -123,7 +152,7 @@ Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& 
     written.push_back(path);
   }
   if (p.recognition.performed) {
-    if (auto st = writeRecognitionArtifacts(p, dir / "recognition", debug || overlays, written); !st) {
+    if (auto st = writeRecognitionArtifacts(p, dir / "recognition", debug || overlays, first_measure_index, written); !st) {
       return st.error();
     }
   }

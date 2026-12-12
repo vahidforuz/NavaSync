@@ -54,6 +54,8 @@ cv::Scalar symbolColor(const MusicalSymbol& s) {
     case SymbolType::kClef: return {150, 0, 120};
     case SymbolType::kRest: return {0, 90, 200};
     case SymbolType::kAccidental: return {200, 110, 0};
+    case SymbolType::kBarline: return {130, 60, 0};
+    case SymbolType::kRepeatDot: return {160, 100, 40};
     default: return {90, 90, 90};
   }
 }

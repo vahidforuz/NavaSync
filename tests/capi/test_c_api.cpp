@@ -5,8 +5,10 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <random>
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <fstream>
@@ -35,7 +37,11 @@ std::string lastError() { return takeString(ns_last_error()); }
 class CApi : public ::testing::Test {
  protected:
   static void SetUpTestSuite() {
-    dir_ = fs::temp_directory_path() / "navasync_capi_test";
+    // One directory per test process: ctest runs the tests of this suite in
+    // parallel processes, which must not delete each other's files.
+    dir_ = fs::temp_directory_path() /
+           ("navasync_capi_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+            "_" + std::to_string(std::random_device{}()));
     fs::remove_all(dir_);
     fs::create_directories(dir_);
     SyntheticScoreOptions o;
@@ -48,6 +54,10 @@ class CApi : public ::testing::Test {
     const auto score = generateScore(o);
     writeBytes(dir_ / "score.png", encodePngWithDpi(rotateExpand(score.image, 1.0), 200));
     writeBytes(dir_ / "corrupt.png", {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3});
+  }
+  static void TearDownTestSuite() {
+    std::error_code ec;
+    fs::remove_all(dir_, ec);
   }
   void SetUp() override {
     s_ = ns_session_create();
@@ -96,10 +106,18 @@ TEST_F(CApi, RunAllStagesAndReadResults) {
   openScore();
   ASSERT_EQ(ns_session_page_count(s_), 1);
   EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_NOT_STARTED);
-  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_ACCIDENTALS, NS_RUN_UP_TO), NS_OK) << lastError();
-  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_ACCIDENTALS; ++st) {
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_BARLINES; ++st) {
     EXPECT_EQ(ns_session_stage_state(s_, 0, st), NS_STATE_COMPLETED) << st;
   }
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_BARLINES)).find("navasync.barlines/1"), std::string::npos);
+  const std::string measures = takeString(ns_session_json(s_, 0, NS_JSON_MEASURES));
+  EXPECT_NE(measures.find("navasync.measures/1"), std::string::npos);
+  EXPECT_NE(measures.find("\"numbering_provisional\": false"), std::string::npos);
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_SYMBOL_MEASURES)).find("navasync.symbol_measures/1"),
+            std::string::npos);
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_BARLINE_REPORT)).find("navasync.barline_report/1"),
+            std::string::npos);
   EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_ACCIDENTALS)).find("navasync.accidentals/1"), std::string::npos);
   EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_ACCIDENTAL_ASSOCIATIONS)).find("accidental_associations"),
             std::string::npos);
@@ -563,4 +581,141 @@ TEST_F(CApi, AccidentalStageViewAssistAndCorrections) {
   EXPECT_TRUE(fs::exists(out / "recognition" / "accidental_recognition_report.json"));
   EXPECT_TRUE(fs::exists(out / "recognition" / "11_accidentals.png"));
   fs::remove_all(out);
+}
+
+TEST_F(CApi, BarlineStageMeasuresAssistAndCorrections) {
+  // A grand staff with a system barline, two internal barlines (one an end
+  // repeat) and a final barline; notes in every measure.
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 18;
+  navasync::test::LabeledScoreOptions o;
+  o.spacing = d;
+  o.thickness = 2;
+  o.staves = 2;
+  o.grand_staff = true;
+  o.width = 70 * d;
+  o.first_staff_top = 8 * d;
+  o.height = o.first_staff_top + 2 * 11 * d + 9 * d;
+  o.margin_left = o.margin_right = 4 * d;
+  LabeledScoreBuilder b(o);
+  const int end = b.staff(0).right - b.typedBarlineWidth(0, "final") + 1;
+  b.typedBarline(0, b.staff(0).left, "single", 2);
+  b.clef(0, b.staff(0).left + d, "treble");
+  b.clef(1, b.staff(1).left + d, "bass");
+  b.typedBarline(0, 30 * d, "single", 2);
+  b.typedBarline(0, 48 * d, "end_repeat", 2);
+  b.typedBarline(0, end, "final", 2);
+  for (int st = 0; st < 2; ++st) {
+    for (int x : {10, 14, 18, 22, 26, 34, 38, 42, 54, 58, 62}) b.note(st, x * d, 4, "filled", st ? 1 : -1);
+  }
+  const auto page = b.finish();
+  const fs::path file = dir_ / "barlines.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_set_parameter(s_, "deskew.detect_orientation", "false"), NS_OK) << lastError();
+  // Barline results need stage 12.
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_ACCIDENTALS, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_MEASURES), nullptr);
+  EXPECT_NE(lastError().find("barlines"), std::string::npos);
+  ns_image img{};
+  EXPECT_NE(ns_session_image(s_, 0, NS_VIEW_MEASURES, 400, &img), NS_OK);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  for (int view : {NS_VIEW_BARLINES, NS_VIEW_MEASURES}) {
+    ASSERT_EQ(ns_session_image(s_, 0, view, 400, &img), NS_OK) << lastError();
+    EXPECT_GT(img.width, 0);
+    ns_image_free(&img);
+  }
+
+  auto json = [&](int kind) {
+    auto v = navasync::parseJson(takeString(ns_session_json(s_, 0, kind)));
+    EXPECT_TRUE(static_cast<bool>(v)) << lastError();
+    return v ? *v : navasync::JsonValue{};
+  };
+  const auto bars = json(NS_JSON_BARLINES);
+  ASSERT_EQ(bars["barlines"].items().size(), 4u);
+  std::map<std::string, int> types;
+  for (const auto& x : bars["barlines"].items()) types[x["type"].asString()]++;
+  EXPECT_EQ(types["end_repeat"], 1);
+  EXPECT_EQ(types["final"], 1);
+  EXPECT_EQ(bars["repeat_dots"].items().size(), 4u);
+  auto measures = json(NS_JSON_MEASURES);
+  ASSERT_EQ(measures["measures"].items().size(), 3u);
+  EXPECT_FALSE(measures["numbering_provisional"].asBool(true));
+  EXPECT_EQ(measures["measures"].items()[0]["staff_ids"].items().size(), 2u);  // shared by the grand staff
+  EXPECT_EQ(json(NS_JSON_SYMBOL_MEASURES)["format"].asString(), "navasync.symbol_measures/1");
+  EXPECT_EQ(json(NS_JSON_BARLINE_REPORT)["format"].asString(), "navasync.barline_report/1");
+
+  // Assisted addition: a click on the end repeat (after deleting it) finds
+  // it with its dots; adding it with the dots in one transaction.
+  std::string endRepeat;
+  for (const auto& x : bars["barlines"].items()) {
+    if (x["type"].asString() == "end_repeat") endRepeat = x["id"].asString();
+  }
+  char* result = nullptr;
+  ASSERT_EQ(ns_session_edit(s_, 0, (R"({"label":"Delete","operations":[{"op":"delete","id":")" + endRepeat +
+                                    R"("}]})").c_str(), &result), NS_OK) << lastError();
+  takeString(result);
+  EXPECT_EQ(json(NS_JSON_MEASURES)["measures"].items().size(), 2u);  // merged
+  const double cx = 48 * d + b.typedBarlineWidth(0, "end_repeat") / 2.0;
+  const std::string cy = std::to_string(b.staff(0).top() + 2 * d);
+  auto proposal = navasync::parseJson(takeString(ns_session_assist(
+      s_, 0, (R"({"action":"barline","point":[)" + std::to_string(cx) + "," + cy + "]}").c_str())));
+  ASSERT_TRUE(static_cast<bool>(proposal)) << lastError();
+  EXPECT_EQ((*proposal)["format"].asString(), "navasync.proposal/1");
+  EXPECT_EQ((*proposal)["method"].asString(), "detector");
+  EXPECT_EQ((*proposal)["symbol"]["subtype"].asString(), "end_repeat");
+  // The deleted dots are still in the graph, offered as links.
+  EXPECT_FALSE((*proposal)["links"].items().empty());
+  const auto& sym = (*proposal)["symbol"];
+  const auto& bb = sym["bounds"];
+  std::string add = R"({"label":"Add barline","operations":[{"op":"add","type":"barline","subtype":"end_repeat",)"
+                    R"("bounds":{"x":)" + std::to_string(bb["x"].asInt()) + R"(,"y":)" + std::to_string(bb["y"].asInt()) +
+                    R"(,"width":)" + std::to_string(bb["width"].asInt()) + R"(,"height":)" +
+                    std::to_string(bb["height"].asInt()) + R"(},"attributes":{"first_staff":0,"last_staff":1}})";
+  for (const auto& l : (*proposal)["links"].items()) {
+    add += R"(,{"op":"relate","from":")" + l["from"].asString() + R"(","to":"$0"})";
+  }
+  add += "]}";
+  ASSERT_EQ(ns_session_edit(s_, 0, add.c_str(), &result), NS_OK) << lastError();
+  takeString(result);
+  measures = json(NS_JSON_MEASURES);
+  EXPECT_EQ(measures["measures"].items().size(), 3u);  // split again
+  // Barlines and repeat dots without score for the manual barline.
+  const auto edited = json(NS_JSON_BARLINES);
+  for (const auto& x : edited["barlines"].items()) {
+    if (x["provenance"].asString() == "manual") {
+      EXPECT_TRUE(x["score"].isNull());
+    }
+  }
+  // Undo/redo of the addition.
+  ASSERT_EQ(ns_session_undo(s_, 0, &result), NS_OK);
+  takeString(result);
+  EXPECT_EQ(json(NS_JSON_MEASURES)["measures"].items().size(), 2u);
+  ASSERT_EQ(ns_session_redo(s_, 0, &result), NS_OK);
+  takeString(result);
+  EXPECT_EQ(json(NS_JSON_MEASURES)["measures"].items().size(), 3u);
+
+  // A barline parameter re-runs stage 12 only; the corrections survive.
+  ASSERT_EQ(ns_session_set_parameter(s_, "barline.min_confidence", "0.4"), NS_OK) << lastError();
+  EXPECT_NE(ns_session_stage_state(s_, 0, NS_STAGE_BARLINES), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_ACCIDENTALS), NS_STATE_COMPLETED);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  int manual = 0;
+  const auto rerun = json(NS_JSON_BARLINES);
+  for (const auto& x : rerun["barlines"].items()) manual += x["provenance"].asString() == "manual";
+  EXPECT_EQ(manual, 1);
+  EXPECT_EQ(json(NS_JSON_MEASURES)["measures"].items().size(), 3u);
+  EXPECT_EQ(ns_session_set_parameter(s_, "barline.min_confidence", "3"), NS_ERR_INVALID_ARGUMENT);
+  // Bad requests fail cleanly.
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"barline"})"), nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"barline","point":[-4,-4]})"), nullptr);
+
+  // Export: the four step-12 files and two overlays.
+  const fs::path out = dir_ / "barline_export";
+  fs::remove_all(out);
+  ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 0, 1), NS_OK) << lastError();
+  for (const char* name : {"recognized_barlines.json", "recognized_measures.json", "symbol_measure_associations.json",
+                           "barline_recognition_report.json", "12_barlines.png", "12_measures.png"}) {
+    EXPECT_TRUE(fs::exists(out / "recognition" / name)) << name;
+  }
 }

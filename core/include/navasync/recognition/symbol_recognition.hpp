@@ -10,6 +10,7 @@
 #include "navasync/common/result.hpp"
 #include "navasync/models/symbol.hpp"
 #include "navasync/recognition/accidental/accidental_recognition.hpp"
+#include "navasync/recognition/barline/barline_recognition.hpp"
 #include "navasync/recognition/beam/beam_flag_detection.hpp"
 #include "navasync/recognition/clef/clef_recognition.hpp"
 #include "navasync/recognition/rest/rest_recognition.hpp"
@@ -27,9 +28,11 @@ enum class RecognitionStage : int {
   kClefs = 3,
   kRests = 4,  // ignores ink recognised by the earlier stages
   kAccidentals = 5,  // requires noteheads and stems (association, ignored ink)
+  kBarlines = 6,     // uses noteheads and stems (stem/barline discrimination); repeat dots
 };
 std::string_view toString(RecognitionStage stage) noexcept;
-/// Parse "noteheads", "stems", "beams_flags", "clefs", "rests", "accidentals";
+/// Parse "noteheads", "stems", "beams_flags", "clefs", "rests", "accidentals",
+/// "barlines";
 /// false if unknown.
 bool parseRecognitionStage(std::string_view name, RecognitionStage& stage);
 /// All stages in pipeline order.
@@ -46,6 +49,7 @@ struct RecognitionConfig {
   bool clefs = true;
   bool rests = true;
   bool accidentals = true;
+  bool barlines = true;
 
   NoteheadDetectionConfig notehead;
   StemDetectionConfig stem;
@@ -53,6 +57,7 @@ struct RecognitionConfig {
   ClefRecognitionConfig clef;
   RestRecognitionConfig rest;
   AccidentalRecognitionConfig accidental;
+  BarlineRecognitionConfig barline;
 
   [[nodiscard]] Status validate() const;
   [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
@@ -92,6 +97,9 @@ struct SymbolRecognitionResult {
   ClefRecognitionResult clefs;
   RestRecognitionResult rests;
   AccidentalRecognitionResult accidentals;
+  /// Barlines and repeat dots (step 12). Measures are derived from the graph
+  /// (see navasync/recognition/measure/measure.hpp).
+  BarlineDetectionResult barlines;
   /// Noteheads re-classified from stem evidence.
   std::size_t noteheads_retyped = 0;
   /// Noteheads removed because they lie inside a recognised clef (with the

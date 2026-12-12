@@ -56,6 +56,11 @@ struct SymbolProposal {
   double detector_confidence = 0.0;
   /// Suggested relationships (the user decides which to create).
   std::vector<ProposedLink> links;
+  /// Further symbols found with it, each linked to the proposed symbol by
+  /// `extra_kind` (from the extra symbol to the proposed one), e.g. the
+  /// repeat dots of a detected repeat barline.
+  std::vector<MusicalSymbol> extras;
+  RelationshipKind extra_kind = RelationshipKind::kRepeatDotBarline;
 };
 
 /// Single-click assisted notehead detection around `point` (deskewed page):

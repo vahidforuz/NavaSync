@@ -255,7 +255,7 @@ extension CorrectionOps on AppState {
 
   /// Applies the inspector's edits of one symbol as one transaction.
   bool editSymbol(String id,
-      {String? subtype, bool setStaff = false, int? staff, Rect? bounds, bool? verified, Map<String, double>? attributes}) {
+      {String? subtype, bool setStaff = false, int? staff, Rect? bounds, bool? verified, Map<String, double?>? attributes}) {
     return applyCorrection('Edit $id', [
           {
             'op': 'update',
@@ -544,6 +544,15 @@ extension CorrectionOps on AppState {
   Future<void> assistAccidental(Offset point, CoordinateSpace space) => _propose(
       {'action': 'accidental', 'point': _pt(point), 'space': _space(space)}, 'Looking for an accidental…');
 
+  /// Assisted barline addition: a click at [a] (or a line [a]–[b] drawn
+  /// along it). The barline recogniser runs on a window around it; the
+  /// proposal (type, staves spanned, repeat dots) becomes the draft.
+  Future<void> assistBarline(Offset a, Offset? b, CoordinateSpace space) => _propose({
+        'action': 'barline',
+        if (b == null) 'point': _pt(a) else ...{'from': _pt(a), 'to': _pt(b)},
+        'space': _space(space),
+      }, 'Looking for a barline…');
+
   /// A stem along the line [a]–[b] (a click when they coincide), snapped to
   /// the ink when [snapToInk].
   Future<void> assistStem(Offset a, Offset b, CoordinateSpace space) => _propose(
@@ -692,6 +701,18 @@ extension CorrectionOps on AppState {
         if (attributes.isNotEmpty) 'attributes': attributes,
       },
       for (final l in links) l.toOperation(),
+      if (d.addExtras)
+        for (var i = 0; i < d.extras.length; i++) ...[
+          {
+            'op': 'add',
+            'type': d.extras[i].kind.engineName,
+            'subtype': d.extras[i].subtype,
+            'bounds': _box(d.extras[i].bounds),
+            'space': 'processed',
+            'staff_index': d.extras[i].staffIndex < 0 ? null : d.extras[i].staffIndex,
+          },
+          {'op': 'relate', 'from': '\$${i + 1}', 'to': r'$0', 'kind': d.extraKind},
+        ],
     ]);
     if (r == null) {
       d.error = correctionMessage;

@@ -19,6 +19,10 @@ class OverlayControls extends StatelessWidget {
         OverlayLayer.clefs => symbolColor(SymbolKind.clef),
         OverlayLayer.rests => symbolColor(SymbolKind.rest),
         OverlayLayer.accidentals => symbolColor(SymbolKind.accidental),
+        OverlayLayer.barlines => symbolColor(SymbolKind.barline),
+        OverlayLayer.repeatDots => symbolColor(SymbolKind.repeatDot),
+        OverlayLayer.measures || OverlayLayer.measureNumbers => measureColor,
+        OverlayLayer.uncertainBoundaries => inferredBoundaryColor,
         OverlayLayer.relationships => const Color(0xFF6D4C41),
         _ => null,
       };
@@ -78,6 +82,10 @@ class OverlayControls extends StatelessWidget {
             'Dashed boxes: ambiguous or unresolved symbols. Dashed links: ambiguous relationships. '
             'Accidentals: magenta when local, indigo when a potential key signature, orange without a notehead; '
             'an arrow points to the notehead an accidental alters. '
+            'Barlines: blue with their thin and heavy lines filled, a bar on the left when they span several staves, '
+            'a double frame when added manually; repeat dots cyan. Measures: one frame per staff, red when a '
+            'boundary is uncertain, dashed when empty or a possible pickup; dashed orange lines are inferred '
+            'boundaries (system ends without a barline), never detections. Click inside a measure to select it. '
             'Overlays use the engine\'s deskewed coordinates on processed views and its original-page '
             'coordinates (inverse deskew transform) on the original, greyscale and binarised views.',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),

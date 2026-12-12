@@ -18,6 +18,7 @@ std::string_view toString(RecognitionStage stage) noexcept {
     case RecognitionStage::kClefs: return "clefs";
     case RecognitionStage::kRests: return "rests";
     case RecognitionStage::kAccidentals: return "accidentals";
+    case RecognitionStage::kBarlines: return "barlines";
   }
   return "unknown";
 }
@@ -34,7 +35,8 @@ bool parseRecognitionStage(std::string_view name, RecognitionStage& stage) {
 
 std::vector<RecognitionStage> allRecognitionStages() {
   return {RecognitionStage::kNoteheads, RecognitionStage::kStems, RecognitionStage::kBeamsFlags,
-          RecognitionStage::kClefs, RecognitionStage::kRests, RecognitionStage::kAccidentals};
+          RecognitionStage::kClefs, RecognitionStage::kRests, RecognitionStage::kAccidentals,
+          RecognitionStage::kBarlines};
 }
 
 // --- configuration --------------------------------------------------------------
@@ -46,6 +48,7 @@ Status RecognitionConfig::validate() const {
   if (auto st = clef.validate(); !st) return st;
   if (auto st = rest.validate(); !st) return st;
   if (auto st = accidental.validate(); !st) return st;
+  if (auto st = barline.validate(); !st) return st;
   return okStatus();
 }
 
@@ -58,12 +61,13 @@ bool RecognitionConfig::stageEnabled(RecognitionStage stage) const {
     case RecognitionStage::kClefs: return clefs;
     case RecognitionStage::kRests: return rests;
     case RecognitionStage::kAccidentals: return accidentals;
+    case RecognitionStage::kBarlines: return barlines;
   }
   return false;
 }
 
 void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) {
-  noteheads = stems = beams_flags = clefs = rests = accidentals = false;
+  noteheads = stems = beams_flags = clefs = rests = accidentals = barlines = false;
   for (RecognitionStage s : stages) {
     switch (s) {
       case RecognitionStage::kNoteheads: noteheads = true; break;
@@ -72,6 +76,7 @@ void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) 
       case RecognitionStage::kClefs: clefs = true; break;
       case RecognitionStage::kRests: rests = true; break;
       case RecognitionStage::kAccidentals: accidentals = stems = noteheads = true; break;
+      case RecognitionStage::kBarlines: barlines = stems = noteheads = true; break;
     }
   }
 }
@@ -189,6 +194,22 @@ const std::vector<Parameter>& parameters() {
       NAVASYNC_NUM("accidental.key_signature_spacing", accidental.key_signature_spacing),
       NAVASYNC_FLAG("accidental.detect_parentheses", accidental.detect_parentheses),
       NAVASYNC_FLAG("accidental.keep_rejected", accidental.keep_rejected),
+      NAVASYNC_NUM("barline.min_coverage", barline.min_coverage),
+      NAVASYNC_NUM("barline.end_tolerance", barline.end_tolerance),
+      NAVASYNC_NUM("barline.max_gap", barline.max_gap),
+      NAVASYNC_NUM("barline.max_line_width", barline.max_line_width),
+      NAVASYNC_NUM("barline.group_gap", barline.group_gap),
+      NAVASYNC_NUM("barline.heavy_ratio", barline.heavy_ratio),
+      NAVASYNC_NUM("barline.min_heavy_width", barline.min_heavy_width),
+      NAVASYNC_NUM("barline.dot_min_size", barline.dot_min_size),
+      NAVASYNC_NUM("barline.dot_max_size", barline.dot_max_size),
+      NAVASYNC_NUM("barline.dot_max_distance", barline.dot_max_distance),
+      NAVASYNC_NUM("barline.dot_step_tolerance", barline.dot_step_tolerance),
+      NAVASYNC_NUM("barline.side_margin", barline.side_margin),
+      NAVASYNC_NUM("barline.min_confidence", barline.min_confidence),
+      NAVASYNC_NUM("barline.ambiguity_margin", barline.ambiguity_margin),
+      NAVASYNC_FLAG("barline.resolve_stem_conflicts", barline.resolve_stem_conflicts),
+      NAVASYNC_FLAG("barline.keep_rejected", barline.keep_rejected),
   };
   return table;
 }
@@ -495,6 +516,11 @@ void buildGraph(SymbolRecognitionResult& r, const RecognitionInput& input) {
       r.graph.relate({a.accidental, a.notehead, RelationshipKind::kAccidentalNotehead, a.confidence, a.ambiguous});
     }
   }
+  for (const auto& b : r.barlines.barlines) r.graph.add(toSymbol(b, input.staves));
+  for (const auto& d : r.barlines.dots) {
+    r.graph.add(toSymbol(d));
+    r.graph.relate({d.id, d.barline, RelationshipKind::kRepeatDotBarline, d.confidence, false});
+  }
   r.graph.mapToOriginal(input.transform);
 }
 
@@ -596,6 +622,17 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     r.accidentals = std::move(ac).value();
     r.noteheads_in_accidentals = removeNoteheads(r, r.accidentals.noteheads_inside);
     collectWarnings(r, RecognitionStage::kAccidentals, r.accidentals.warnings);
+  }
+
+  if (config_.stageEnabled(RecognitionStage::kBarlines)) {
+    // The symbols recognised so far tell stems, clefs and accidentals from
+    // barlines.
+    buildGraph(r, input);
+    const BarlineContext context = barlineContextOf(r.graph);
+    auto bl = timed(r, RecognitionStage::kBarlines, [&] { return BarlineRecognizer(config_.barline).recognize(input, context); });
+    if (!bl) return prefix(RecognitionStage::kBarlines, bl.error());
+    r.barlines = std::move(bl).value();
+    collectWarnings(r, RecognitionStage::kBarlines, r.barlines.warnings);
   }
 
   buildGraph(r, input);

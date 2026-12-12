@@ -64,6 +64,9 @@ void main() {
     for (final k in regionStageNames.keys) {
       expect(find.byKey(ValueKey('rr-stage-$k')), findsOneWidget);
     }
+    // The page was processed up to rests: barlines (stage 12) found in the
+    // region would be new detections, not the cleared symbols.
+    s.regionStages = {...regionStageNames.keys}..remove('barlines');
     // A click only explains.
     await tester.tapAt(screenOf(tester, region.center));
     await tester.pump();

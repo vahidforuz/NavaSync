@@ -92,13 +92,16 @@ class InspectorPanel extends StatelessWidget {
           ),
         ),
         const Divider(),
-        if (selected.isEmpty && s.correcting)
+        if (s.currentMeasure case final Measure m)
+          MeasureDetails(measure: m, page: pr, state: s)
+        else if (selected.isEmpty && s.correcting)
           ValidationList(state: s)
         else if (selected.isEmpty)
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text('Click a symbol to inspect it. Ctrl+click toggles, Shift+click adds; use the selection '
-                'tool to drag a rectangle.', style: theme.textTheme.bodySmall),
+                'tool to drag a rectangle. With the Measures overlay on, click inside a measure (away from '
+                'symbols) to inspect the measure.', style: theme.textTheme.bodySmall),
           )
         else if (selected.length == 1)
           SymbolDetails(symbol: selected.first, page: pr, state: s)
@@ -237,6 +240,166 @@ Widget _accidentalTableFor(PageRecognition page, RecognizedSymbol x, Widget Func
   });
 }
 
+/// Barline-specific properties: type, lines, staves, repeat dots and the
+/// measures it bounds.
+Widget _barlineTableFor(PageRecognition page, RecognizedSymbol x, Widget Function(String id) link, AppState s) {
+  final dots = page.repeatDotsOf(x.id);
+  final lines = x.barlineLines;
+  final measures = page.measures?.ofBarline(x.id) ?? const <Measure>[];
+  return Builder(builder: (context) {
+    final theme = Theme.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      PropertyTable(title: 'Barline', [
+        ('Barline type', barlineTypeLabel(x.subtype)),
+        ('Score', x.hasConfidence ? x.confidence.toStringAsFixed(3) : 'none (manual)'),
+        ('Staves', x.firstStaff == x.lastStaff ? 'staff ${x.firstStaff}' : 'staves ${x.firstStaff}–${x.lastStaff}'),
+        ('Spans several staves', x.lastStaff > x.firstStaff ? 'yes' : 'no'),
+        ('System start', x.systemStart ? 'yes' : 'no'),
+        ('Connected between staves', x.connected ? 'yes' : 'no (interrupted)'),
+        ('Lines', lines.isEmpty ? '—' : lines.map((l) => l.heavy ? 'heavy' : 'thin').join(' + ')),
+        for (var i = 0; i < lines.length; i++)
+          ('Line ${i + 1}', 'x ${lines[i].x.toStringAsFixed(1)}, width ${lines[i].width.toStringAsFixed(1)} px, '
+              'y ${lines[i].top.round()}–${lines[i].bottom.round()}'),
+        ('Repeat dots', dots.isEmpty ? 'none' : '${dots.length}'),
+        ('Bounds measures', measures.isEmpty ? '—' : measures.map((m) => '${m.logicalIndex}').join(', ')),
+      ]),
+      if (dots.isNotEmpty || measures.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            if (dots.isNotEmpty) Text('Dots', style: theme.textTheme.labelSmall),
+            for (final d in dots) link(d),
+            if (measures.isNotEmpty) Text('Measures', style: theme.textTheme.labelSmall),
+            for (final m in measures)
+              ActionChip(
+                key: ValueKey('barline-measure-${m.id}'),
+                label: Text('measure ${m.logicalIndex}'),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => s.selectMeasure(m.id),
+              ),
+          ]),
+        ),
+    ]);
+  });
+}
+
+/// One reconstructed measure: number, staves, boundaries, symbols, flags.
+class MeasureDetails extends StatelessWidget {
+  const MeasureDetails({super.key, required this.measure, required this.page, required this.state});
+  final Measure measure;
+  final PageRecognition page;
+  final AppState state;
+
+  String _boundary(MeasureBoundary b) {
+    if (b.inferred) return 'inferred: system ${b.key.endsWith('end') ? 'end' : 'start'} without a barline';
+    final parts = <String>[
+      b.barlineIds.join(' + '),
+      barlineTypeLabel(b.type).toLowerCase(),
+      if (!b.complete) 'misses some staves',
+      if (b.verified) 'verified',
+      'uncertainty ${b.uncertainty.toStringAsFixed(2)}',
+    ];
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final m = measure;
+    final theme = Theme.of(context);
+    final ms = page.measures!;
+    final staffOf = {for (final r in m.regions) r.staffId: r.symbolIds.length};
+    final grouping = ms.uncertainSystems.contains(m.systemId);
+    final warnings = <String>[
+      ...m.warnings,
+      ...m.left.warnings,
+      ...m.right.warnings,
+      if (grouping) 'staff grouping of this system is uncertain',
+      if (ms.provisional) 'numbering provisional: earlier pages have not been processed to stage 12',
+    ];
+    Widget boundaryLink(MeasureBoundary b) => b.barlineIds.isEmpty
+        ? const SizedBox.shrink()
+        : Wrap(spacing: 4, children: [
+            for (final id in b.barlineIds)
+              ActionChip(
+                key: ValueKey('measure-boundary-$id'),
+                label: Text(id),
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  s.select(id);
+                  final x = page.symbol(id);
+                  if (x != null) s.centerOn(x.boundsIn(s.primaryView.space));
+                },
+              ),
+          ]);
+    return Column(
+      key: ValueKey('measure-details-${m.id}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+          child: Row(children: [
+            const CircleAvatar(backgroundColor: measureColor, radius: 7),
+            const SizedBox(width: 8),
+            Text('Measure ${m.logicalIndex}', style: theme.textTheme.titleMedium),
+            const SizedBox(width: 8),
+            Expanded(child: Text(m.id, style: theme.textTheme.bodyMedium)),
+            IconButton(
+              tooltip: 'Centre in view',
+              icon: const Icon(Icons.center_focus_strong, size: 18),
+              onPressed: () => s.centerOn(m.boundsIn(s.primaryView.space)),
+            ),
+            IconButton(
+              key: const ValueKey('measure-close'),
+              tooltip: 'Close',
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () => s.selectMeasure(null),
+            ),
+          ]),
+        ),
+        PropertyTable([
+          ('Logical number', '${m.logicalIndex}${ms.provisional ? ' (provisional)' : ''}'),
+          ('Printed number', m.displayedNumber ?? 'not read'),
+          ('System', m.systemId),
+          ('Staves', m.staffIds.join(', ')),
+          ('Boundary status', m.status),
+          ('Uncertainty', m.uncertainty.toStringAsFixed(2)),
+          ('Left boundary', _boundary(m.left)),
+          ('Right boundary', _boundary(m.right)),
+          ('Symbols', '${m.symbolIds.length}'),
+          for (final e in staffOf.entries) ('  on ${e.key}', '${e.value}'),
+          ('Possible pickup', m.possiblePickup ? 'yes (kept: check it)' : 'no'),
+          ('Empty', m.empty ? 'yes (kept)' : 'no'),
+          ('Verified', m.verified ? 'yes' : 'no'),
+        ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Left', style: theme.textTheme.labelSmall),
+            boundaryLink(m.left),
+            Text('Right', style: theme.textTheme.labelSmall),
+            boundaryLink(m.right),
+            TextButton(
+              key: const ValueKey('measure-select-symbols'),
+              onPressed: m.symbolIds.isEmpty ? null : () => s.selectMany(m.symbolIds.where((id) => page.symbol(id) != null)),
+              child: Text('Select its ${m.symbolIds.length} symbols'),
+            ),
+          ]),
+        ),
+        PropertyTable(title: 'Measure warnings', warnings.isEmpty ? [('—', 'none')] : [for (final w in warnings) ('⚠', w)]),
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Text(
+            'Measures follow from the barlines: add a barline (Add barline tool) to split a measure, delete one to '
+            'merge two. To move a symbol to another measure, select it and choose the measure in its editor.',
+            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Everything the engine reports about one symbol.
 class SymbolDetails extends StatelessWidget {
   const SymbolDetails({super.key, required this.symbol, required this.page, required this.state});
@@ -270,7 +433,11 @@ class SymbolDetails extends StatelessWidget {
       if (x.kind == SymbolKind.accidental)
         for (final w in page.accidentalWarnings(x))
           if (!s.corrections.issuesOf(x.id).any((i) => i.message == w)) 'Accidental: $w',
+      if (x.kind == SymbolKind.barline)
+        for (final w in page.barlineWarnings(x))
+          if (!s.corrections.issuesOf(x.id).any((i) => i.message == w)) 'Barline: $w',
     ];
+    final measure = x.kind == SymbolKind.barline ? null : page.measures?.ofSymbol(x.id);
     Widget link(String id) {
       final other = page.symbol(id);
       return ActionChip(
@@ -324,8 +491,23 @@ class SymbolDetails extends StatelessWidget {
           ('Bounds (original)', _r(x.originalBounds)),
           ('Centre (original)', _p(x.originalCenter)),
           if (page.restored) ('Source', 'restored from project'),
+          if (page.measures != null && x.kind != SymbolKind.barline)
+            ('Measure', measure == null
+                ? 'unassigned'
+                : '${measure.logicalIndex}${x.attributes.containsKey('measure_anchor') ? ' (pinned by the user)' : ''}'),
         ]),
+        if (measure != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+            child: ActionChip(
+              key: ValueKey('symbol-measure-${measure.id}'),
+              label: Text('Inspect measure ${measure.logicalIndex}'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => s.selectMeasure(measure.id),
+            ),
+          ),
         if (x.kind == SymbolKind.accidental) _accidentalTable(x, link),
+        if (x.kind == SymbolKind.barline) _barlineTableFor(page, x, link, s),
         PropertyTable(
           title: 'Alternative classifications',
           x.alternatives.isEmpty

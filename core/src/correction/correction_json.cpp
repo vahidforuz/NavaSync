@@ -12,7 +12,7 @@
 namespace navasync {
 
 bool parseSymbolType(std::string_view name, SymbolType& type) {
-  for (int t = 1; t <= static_cast<int>(SymbolType::kLedgerLine); ++t) {
+  for (int t = 1; t <= static_cast<int>(kLastSymbolType); ++t) {
     if (toString(static_cast<SymbolType>(t)) == name) {
       type = static_cast<SymbolType>(t);
       return true;
@@ -22,7 +22,7 @@ bool parseSymbolType(std::string_view name, SymbolType& type) {
 }
 
 bool parseRelationshipKind(std::string_view name, RelationshipKind& kind) {
-  for (int k = 0; k <= static_cast<int>(RelationshipKind::kAccidentalNotehead); ++k) {
+  for (int k = 0; k <= static_cast<int>(kLastRelationshipKind); ++k) {
     if (toString(static_cast<RelationshipKind>(k)) == name) {
       kind = static_cast<RelationshipKind>(k);
       return true;
@@ -81,7 +81,9 @@ Status readAttributes(const JsonValue& v, MusicalSymbol& s) {
   if (v.isNull()) return okStatus();
   if (!v.isObject()) return bad("attributes must be an object of numbers");
   for (const auto& [k, x] : v.members()) {
-    if (x.isNumber()) setAttribute(s, k, x.asNumber());
+    if (x.isNull()) {  // null removes the attribute (e.g. a measure pin)
+      std::erase_if(s.attributes, [&](const auto& kv) { return kv.first == k; });
+    } else if (x.isNumber()) setAttribute(s, k, x.asNumber());
     else if (x.isBool()) setAttribute(s, k, x.asBool() ? 1.0 : 0.0);
     else return bad("attribute '" + k + "' must be a number");
   }
@@ -334,6 +336,16 @@ std::string proposalToJson(const SymbolProposal& p) {
     w.field("to", l.new_is_from ? l.other.str() : std::string("$new"));
     w.field("kind", std::string(toString(l.kind)));
     w.field("reason", l.reason);
+    w.endObject();
+  }
+  w.endArray();
+  // Symbols proposed together with it (e.g. repeat dots), each linked to it.
+  w.key("extra_symbols").beginArray();
+  for (const auto& x : p.extras) {
+    w.beginObject();
+    w.key("symbol");
+    writeSymbolJson(w, x);
+    w.field("link_kind", std::string(toString(p.extra_kind)));
     w.endObject();
   }
   w.endArray();

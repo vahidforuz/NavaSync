@@ -18,7 +18,7 @@ TEST(SymbolModel, IdsFormatAndParse) {
   EXPECT_FALSE(SymbolId::parse("N1a").has_value());
   EXPECT_FALSE(SymbolId::parse("N").has_value());
   EXPECT_FALSE(SymbolId{}.valid());
-  for (int t = 0; t <= static_cast<int>(SymbolType::kLedgerLine); ++t) {
+  for (int t = 0; t <= static_cast<int>(kLastSymbolType); ++t) {
     const SymbolId x{static_cast<SymbolType>(t), 5};
     EXPECT_EQ(SymbolId::parse(x.str()), x) << x.str();
   }

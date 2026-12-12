@@ -187,6 +187,43 @@
   from the staff (> 4 interlines) is not searched.
 * Rests are not yet related to voices or measures (no rhythm semantics).
 
+## Barline and measure detection (step 12)
+
+* **Brace-merged system starts.** A system-start barline is missed when
+  staff detection places the staff start on the brace. This happens on the
+  Bach page's last system, at the bottom edge of the photograph. The system
+  start is then inferred, and shown as inferred.
+* **Stems mistaken for barlines.** A stem can be taken for a single barline
+  when all of these hold:
+  * the notehead stage missed its open head;
+  * staff removal broke that head;
+  * the stem reaches both outer staff lines.
+
+  This is 2–3 of about 265 barlines on the synthetic evaluation. Such
+  barlines carry no special flag. Delete them in correction mode.
+* **Staff detection on noisy, tilted scans.** Staves are sometimes found
+  much shorter than they are. The barline stage extends them along the
+  inked lines, but symbols far beyond the detected end can still be left
+  out of the measure regions.
+* **Not recognised:**
+  * barlines drawn only between staves (Mensurstrich);
+  * dashed and invisible barlines;
+  * volta brackets;
+  * multi-measure rests;
+  * printed measure numbers (`displayed_number` stays null).
+* **Repeat dots** are searched only on the 2nd and 3rd spaces of 5-line
+  staves.
+* **Measures are structural, not rhythmic.** There is no time signature or
+  duration check (`rhythm_complete` is null). "Possible pickup" is a width
+  heuristic on the first measure of the first page.
+* **Uncertain grouping.** When the staves of a system disagree, measures are
+  reconstructed per staff and the grouping is marked uncertain. On
+  synthetic pages that draw barlines staff by staff, deleting the barline of
+  one staff therefore splits the system's measures per staff rather than
+  merging them.
+* **Repeat signs** are classified, but no repeat or playback structure is
+  built from them.
+
 ## Phase-2 evaluation
 
 * All measured numbers (docs/evaluation.md) come from synthetic pages drawn

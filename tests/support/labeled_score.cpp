@@ -529,6 +529,103 @@ int LabeledScoreBuilder::barline(int staff, int x, int width, int span) {
   return add(g, ink);
 }
 
+// Typed barlines (step 12) ------------------------------------------------------
+
+namespace {
+/// Heavy flags of the lines of a barline type, left to right.
+std::vector<bool> barlinePattern(const std::string& type) {
+  if (type == "double") return {false, false};
+  if (type == "final" || type == "end_repeat") return {false, true};
+  if (type == "start_repeat") return {true, false};
+  if (type == "end_start_repeat") return {false, true, false};
+  return {false};
+}
+}  // namespace
+
+int LabeledScoreBuilder::typedBarlineWidth(int staff, const std::string& type, double thin) const {
+  const double dd = d(staff);
+  const int t = std::max(2, iround((thin > 0 ? thin : 0.12) * dd));
+  const int h = std::max(t + 2, iround(0.5 * dd));
+  const int g = std::max(2, iround(0.4 * dd));
+  int w = 0;
+  const auto pat = barlinePattern(type);
+  for (std::size_t i = 0; i < pat.size(); ++i) w += (pat[i] ? h : t) + (i + 1 < pat.size() ? g : 0);
+  return w;
+}
+
+int LabeledScoreBuilder::typedBarline(int staff, int x, const std::string& type, int span, bool interrupted,
+                                      double thin) {
+  const int last = std::min(staffCount() - 1, staff + span - 1);
+  const auto& a = this->staff(staff);
+  const auto& b = this->staff(last);
+  const double dd = d(staff);
+  const int t = std::max(2, iround((thin > 0 ? thin : 0.12) * dd));
+  const int h = std::max(t + 2, iround(0.5 * dd));
+  const int g = std::max(2, iround(0.4 * dd));
+  const int w = typedBarlineWidth(staff, type, thin);
+  Ink ink({x + w / 2.0, (a.top() + b.bottom()) / 2.0}, (b.bottom() - a.top()) / 2 + w + 4);
+  int cx = x;
+  for (bool heavy : barlinePattern(type)) {
+    const int lw = heavy ? h : t;
+    if (interrupted) {
+      for (int s = staff; s <= last; ++s) ink.rect(cx, this->staff(s).top(), cx + lw - 1, this->staff(s).bottom());
+    } else {
+      ink.rect(cx, a.top(), cx + lw - 1, b.bottom());
+    }
+    cx += lw + g;
+  }
+  GtSymbol gs;
+  gs.subtype = "barline";
+  gs.barline_type = type;
+  gs.staff = staff;
+  gs.last_staff = last;
+  const int id = add(gs, ink);
+  const bool left = type == "end_repeat" || type == "end_start_repeat";
+  const bool right = type == "start_repeat" || type == "end_start_repeat";
+  const double r = 0.24 * dd;
+  for (int s = staff; s <= last; ++s) {
+    for (int side : {-1, +1}) {
+      if ((side < 0 && !left) || (side > 0 && !right)) continue;
+      const double dx = side < 0 ? x - 0.45 * dd - r : x + w - 1 + 0.45 * dd + r;
+      for (int step : {3, 5}) {
+        const cv::Point2d c(dx, stepY(s, step));
+        Ink dot(c, iround(r) + 2);
+        dot.circle(c, r);
+        GtSymbol gd;
+        gd.subtype = "repeat_dot";
+        gd.staff = s;
+        gd.links = {id};
+        add(gd, dot);
+      }
+    }
+  }
+  return id;
+}
+
+int LabeledScoreBuilder::augmentationDot(int staff, int head_x, int step) {
+  const double dd = d(staff);
+  // Dots of notes on a line sit in the space above.
+  const int s = step % 2 == 0 ? step - 1 : step;
+  const cv::Point2d c(head_x + headHalfWidth(staff, "filled") + 0.5 * dd, stepY(staff, s));
+  Ink ink(c, iround(0.3 * dd) + 2);
+  ink.circle(c, 0.2 * dd);
+  GtSymbol g;
+  g.subtype = "augmentation_dot";
+  g.staff = staff;
+  return add(g, ink);
+}
+
+int LabeledScoreBuilder::staccato(int staff, int head_x, int step, bool above) {
+  const double dd = d(staff);
+  const cv::Point2d c(head_x, stepY(staff, step + (above ? -2.2 : 2.2)));
+  Ink ink(c, iround(0.3 * dd) + 2);
+  ink.circle(c, 0.17 * dd);
+  GtSymbol g;
+  g.subtype = "staccato";
+  g.staff = staff;
+  return add(g, ink);
+}
+
 // Accidentals: three engravings (variant 0 light/classic, 1 heavy and
 // wide, 2 narrow and slanted), drawn procedurally.
 

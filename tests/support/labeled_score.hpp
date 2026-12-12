@@ -53,6 +53,11 @@ struct GtSymbol {
   /// accidental: part of a key signature; enclosed in parentheses.
   bool key_signature = false;
   bool courtesy = false;
+  /// typed barline (subtype "barline"): single | double | final |
+  /// start_repeat | end_repeat | end_start_repeat, and the last staff it
+  /// spans; repeat dot (subtype "repeat_dot"): links = {barline}.
+  std::string barline_type;
+  int last_staff = -1;
 };
 
 /// Glyph proportions in interlines.
@@ -145,6 +150,19 @@ class LabeledScoreBuilder {
 
   // Distractors (GtKind::kOther).
   int barline(int staff, int x, int width = 0, int span_staves = 1);
+  /// Typed barline (step 12) whose left edge is x, over staves
+  /// [staff, staff + span - 1], with repeat dots (subtype "repeat_dot",
+  /// linked to it) on the sides its type requires. `interrupted` leaves the
+  /// gaps between the staves blank. Line widths in interlines: thin
+  /// `thin` (0 = 0.12), heavy 0.5, separation 0.4.
+  int typedBarline(int staff, int x, const std::string& type, int span = 1, bool interrupted = false,
+                   double thin = 0.0);
+  /// Width (pixels) of a typed barline drawn on `staff` (lines only).
+  [[nodiscard]] int typedBarlineWidth(int staff, const std::string& type, double thin = 0.0) const;
+  /// Dot of an augmented note (a distractor for repeat dots), right of the
+  /// notehead at (x, step); staccato dot above/below a notehead.
+  int augmentationDot(int staff, int head_x, int step);
+  int staccato(int staff, int head_x, int step, bool above);
   int timeSignature(int staff, int x, int top = 4, int bottom = 4);
   int text(cv::Point origin, const std::string& s, double scale, int thickness);
   int slur(int staff, int x0, int x1, int step, bool above);

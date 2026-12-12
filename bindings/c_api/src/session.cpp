@@ -14,6 +14,7 @@
 #include "navasync/io/json_reader.hpp"
 #include "navasync/io/json_writer.hpp"
 #include "navasync/navasync_c.h"
+#include "navasync/recognition/measure/measure.hpp"
 #include "parameters.hpp"
 
 namespace navasync::capi {
@@ -33,6 +34,7 @@ const char* stageName(int stage) {
     case NS_STAGE_CLEFS: return "clefs";
     case NS_STAGE_RESTS: return "rests";
     case NS_STAGE_ACCIDENTALS: return "accidentals";
+    case NS_STAGE_BARLINES: return "barlines";
     default: return "unknown";
   }
 }
@@ -78,6 +80,8 @@ int requiredStageForView(int view) {
     case NS_VIEW_CLEFS: return NS_STAGE_CLEFS;
     case NS_VIEW_RESTS: return NS_STAGE_RESTS;
     case NS_VIEW_ACCIDENTALS: return NS_STAGE_ACCIDENTALS;
+    case NS_VIEW_BARLINES:
+    case NS_VIEW_MEASURES: return NS_STAGE_BARLINES;
     case NS_VIEW_ALL_SYMBOLS: return NS_STAGE_NOTEHEADS;
     default: return -1;
   }
@@ -623,6 +627,28 @@ PageResult Session::assemble(const PageData& d) const {
   return p;
 }
 
+MeasureStructure Session::measuresLocked(int page) const {
+  // Logical numbering continues from the measures of earlier pages; pages
+  // whose barlines are not known yet make it provisional.
+  int first = 1;
+  bool provisional = false;
+  for (int p = 0; p < page; ++p) {
+    const PageData& e = pages_[static_cast<std::size_t>(p)];
+    if (e.stages[NS_STAGE_BARLINES].state != NS_STATE_COMPLETED) {
+      provisional = true;
+      continue;
+    }
+    first += static_cast<int>(buildMeasures(effectiveRecognition(e).graph, e.staves, e.deskew.transform,
+                                            static_cast<std::size_t>(p), first, p == 0)
+                                  .measures.size());
+  }
+  const PageData& d = pages_[static_cast<std::size_t>(page)];
+  MeasureStructure ms = buildMeasures(effectiveRecognition(d).graph, d.staves, d.deskew.transform,
+                                      static_cast<std::size_t>(page), first, page == 0);
+  ms.numbering_provisional = provisional;
+  return ms;
+}
+
 Result<std::string> Session::json(int page, int kind) const {
   if (kind == NS_JSON_DOCUMENT) return documentJson();
   if (kind == NS_JSON_PARAMETERS) return parametersJson();
@@ -699,6 +725,19 @@ Result<std::string> Session::json(int page, int kind) const {
       if (kind == NS_JSON_ACCIDENTAL_ASSOCIATIONS) return accidentalAssociationsToJson(rec);
       return accidentalReportToJson(rec);
     }
+    case NS_JSON_BARLINES:
+    case NS_JSON_MEASURES:
+    case NS_JSON_SYMBOL_MEASURES:
+    case NS_JSON_BARLINE_REPORT: {
+      if (!completed(NS_STAGE_BARLINES)) return stateError("barline results need the 'barlines' stage");
+      const SymbolRecognitionResult rec = effectiveRecognition(d);
+      if (kind == NS_JSON_BARLINES) return recognizedBarlinesToJson(rec.graph, static_cast<std::size_t>(page));
+      const MeasureStructure ms = measuresLocked(page);
+      if (kind == NS_JSON_MEASURES) return recognizedMeasuresToJson(ms);
+      if (kind == NS_JSON_SYMBOL_MEASURES) return symbolMeasureAssociationsToJson(ms);
+      return barlineReportToJson(rec.graph, &d.recognition[NS_STAGE_BARLINES].barlines, ms,
+                                 d.stages[NS_STAGE_BARLINES].elapsed_ms);
+    }
     default: return makeError(ErrorCode::kInvalidArgument, "unknown JSON kind");
   }
 }
@@ -708,6 +747,7 @@ Result<cv::Mat> Session::image(int page, int view) const {
   if (need < 0) return makeError(ErrorCode::kInvalidArgument, "unknown view");
   PageData d;
   SymbolRecognitionResult recognition;
+  MeasureStructure measures;
   int recognitionStage = 0;
   {
     std::lock_guard lock(mutex_);
@@ -724,6 +764,7 @@ Result<cv::Mat> Session::image(int page, int view) const {
     d.removal = live.removal;
     recognitionStage = recognitionStageOf(live);
     if (recognitionStage != 0) recognition = effectiveRecognition(live);
+    if (view == NS_VIEW_MEASURES) measures = measuresLocked(page);
   }
   OverlayBackground bg;
   bg.image = d.deskew.gray.empty() ? d.deskew.binary : d.deskew.gray;
@@ -746,6 +787,8 @@ Result<cv::Mat> Session::image(int page, int view) const {
     case NS_VIEW_CLEFS: m = drawClefOverlay(bg, recognition); break;
     case NS_VIEW_RESTS: m = drawRestOverlay(bg, recognition); break;
     case NS_VIEW_ACCIDENTALS: m = drawAccidentalOverlay(bg, recognition); break;
+    case NS_VIEW_BARLINES: m = drawBarlineOverlay(bg, recognition); break;
+    case NS_VIEW_MEASURES: m = drawMeasureOverlay(bg, recognition.graph, measures, recognition.interline); break;
     case NS_VIEW_ALL_SYMBOLS:
       if (recognitionStage == 0) return stateError("no recognition result");
       m = drawSymbolOverlay(bg, recognition);
@@ -775,6 +818,7 @@ Result<cv::Mat> Session::thumbnail(int page) const {
 Status Session::exportArtifacts(int page, const std::string& directory, bool debug, bool overlays) const {
   PageResult p;
   CorrectionSet corrections;
+  int firstMeasure = 1;
   {
     std::lock_guard lock(mutex_);
     if (auto st = checkPage(page); !st) return st;
@@ -784,9 +828,10 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
     }
     p = assemble(d);  // recognition results include the manual corrections
     corrections = currentCorrections(d);
+    firstMeasure = measuresLocked(page).first_logical_index;
   }
   const auto dir = fromUtf8(directory);
-  auto written = writePageArtifacts(p, dir, debug, overlays);
+  auto written = writePageArtifacts(p, dir, debug, overlays, firstMeasure);
   if (!written) return written.error();
   if (!corrections.empty()) {
     // What was corrected by hand, relative to the automatic result.
@@ -941,6 +986,16 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     auto p = pointOf(req["point"]);
     if (!p) return p.error();
     auto r = proposeAccidental(input, config, graph, *p);
+    if (!r) return r.error();
+    return proposalToJson(*r);
+  }
+  if (action == "barline") {
+    // A click (point) or a line drawn along the barline (from, to).
+    auto a = pointOf(req.has("from") ? req["from"] : req["point"]);
+    if (!a) return a.error();
+    auto b = req.has("to") ? pointOf(req["to"]) : a;
+    if (!b) return b.error();
+    auto r = proposeBarline(input, config, graph, *a, *b);
     if (!r) return r.error();
     return proposalToJson(*r);
   }

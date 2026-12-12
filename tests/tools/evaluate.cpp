@@ -11,6 +11,7 @@
 //                          [--spacings 12,16,20,26] [--styles 0,1,2]
 //                          [--noise] [--json out.json]
 //        navasync-evaluate --real IMAGE --truth ANNOTATION.json
+//        navasync-evaluate --real IMAGE --barline-truth ANNOTATION.json
 //
 // --real evaluates the accidental stage on a real page against a manual
 // annotation (format navasync.accidental_truth/1, e.g.
@@ -30,10 +31,13 @@
 #include <string>
 #include <vector>
 
+#include <opencv2/imgcodecs.hpp>
+
 #include "fixtures.hpp"
 #include "navasync/document/document.hpp"
 #include "navasync/io/json_reader.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
+#include "navasync/recognition/measure/measure.hpp"
 #include "navasync/recognition/symbol_recognition.hpp"
 #include "recognition_fixture.hpp"
 
@@ -54,7 +58,7 @@ struct Ratio {
 struct Totals {
   std::map<std::string, DetectionScore> classes;
   std::map<std::string, Ratio> associations;
-  std::vector<double> phase1_ms, recognition_ms, accidental_ms;
+  std::vector<double> phase1_ms, recognition_ms, accidental_ms, barline_ms;
   int pages = 0;
 };
 
@@ -111,6 +115,32 @@ void evaluatePage(const LabeledScore& s, const SymbolRecognitionResult& r, Total
   t.classes["flag"] += flags;
   t.classes["clef"] += clefs;
   t.classes["rest"] += rests;
+  // Barlines (step 12): every barline the page generator drew, typed or not
+  // (plain ones are single barlines); centres within 0.8 interline.
+  std::vector<LabeledBox> barTruth;
+  for (const auto* b : s.of(GtKind::kOther, "barline")) {
+    barTruth.push_back({b->box, b->center, b->barline_type.empty() ? "single" : b->barline_type, b->id});
+  }
+  const auto barScore = matchObjects(barTruth, detectedOf(g, SymbolType::kBarline), 0.8 * d, 0.3);
+  t.classes["barline"] += barScore;
+  if (std::getenv("NAVASYNC_EVAL_VERBOSE")) {
+    for (int i : barScore.unmatched_detections) {
+      const auto& x = det(g, i);
+      std::cerr << "barline false positive " << x.id.str() << " " << x.subtype << " " << x.bounds << " staves "
+                << x.attribute("first_staff", -1) << "-" << x.attribute("last_staff", -1) << "\n";
+    }
+    for (int i : barScore.unmatched_truth) std::cerr << "barline missed " << s.at(i).box << "\n";
+    if (!barScore.unmatched_detections.empty() && std::getenv("NAVASYNC_EVAL_DUMP")) {
+      static int n = 0;
+      cv::imwrite(std::string(std::getenv("NAVASYNC_EVAL_DUMP")) + "/fp_" + std::to_string(n++) + ".png", s.image);
+    }
+  }
+  const auto dotTruth = [&] {
+    std::vector<LabeledBox> v;
+    for (const auto* b : s.of(GtKind::kOther, "repeat_dot")) v.push_back({b->box, b->center, "dot", b->id});
+    return v;
+  }();
+  if (!dotTruth.empty()) t.classes["repeat_dot"] += matchObjects(dotTruth, detectedOf(g, SymbolType::kRepeatDot), 0.4 * d, 0.3);
 
   // Associations: ground-truth links whose two ends were both detected.
   std::map<int, SymbolId> found;  // ground-truth id -> detected id
@@ -302,6 +332,127 @@ int evaluateReal(const std::string& imagePath, const std::string& truthPath) {
   return 0;
 }
 
+/// Barlines and measures of a real page against a navasync.barline_truth/1
+/// annotation: barlines are matched one-to-one by original-image centre
+/// (same vertical extent, x within one interline); measures are compared per
+/// system (count and logical index of the first measure).
+int evaluateBarlinesReal(const std::string& imagePath, const std::string& truthPath) {
+  std::ifstream in(truthPath);
+  if (!in) {
+    std::cerr << "cannot read " << truthPath << "\n";
+    return 1;
+  }
+  std::stringstream text;
+  text << in.rdbuf();
+  auto truth = parseJson(text.str());
+  if (!truth || (*truth)["format"].asString() != "navasync.barline_truth/1") {
+    std::cerr << truthPath << ": not a navasync.barline_truth/1 document\n";
+    return 1;
+  }
+  auto doc = DocumentImporter().open(imagePath);
+  if (!doc) {
+    std::cerr << imagePath << ": " << doc.error().describe() << "\n";
+    return 1;
+  }
+  auto page = doc->loadPage(0);
+  if (!page) return 1;
+  const auto t0 = std::chrono::steady_clock::now();
+  auto result = OmrPipeline().processPage(*page);
+  const auto t1 = std::chrono::steady_clock::now();
+  if (!result) {
+    std::cerr << imagePath << ": " << result.error().describe() << "\n";
+    return 1;
+  }
+  const SymbolGraph& g = result->recognition.graph;
+  const double d = result->staves.global_interline;
+  struct T {
+    int system;
+    std::string type;
+    double x, top, bottom;
+  };
+  std::vector<T> bars;
+  for (const auto& b : (*truth)["barlines"].items()) {
+    bars.push_back({b["system"].asInt(), b["type"].asString(), b["x"].asNumber(), b["y_top"].asNumber(),
+                    b["y_bottom"].asNumber()});
+  }
+  std::vector<const MusicalSymbol*> det = g.ofType(SymbolType::kBarline);
+  std::vector<bool> used(det.size(), false);
+  int tp = 0, typed = 0;
+  for (const auto& t : bars) {
+    int best = -1;
+    double bestD = d;
+    for (std::size_t i = 0; i < det.size(); ++i) {
+      if (used[i]) continue;
+      const auto& c = det[i]->original_center;
+      if (c.y < t.top || c.y > t.bottom) continue;
+      if (std::abs(c.x - t.x) < bestD) {
+        bestD = std::abs(c.x - t.x);
+        best = static_cast<int>(i);
+      }
+    }
+    if (best < 0) {
+      std::cout << "missed: system " << t.system << " barline at x " << t.x << "\n";
+      continue;
+    }
+    used[static_cast<std::size_t>(best)] = true;
+    ++tp;
+    if (det[static_cast<std::size_t>(best)]->subtype == t.type) ++typed;
+    else std::cout << "type: system " << t.system << " x " << t.x << " read as " << det[static_cast<std::size_t>(best)]->subtype << "\n";
+  }
+  int fp = 0;
+  for (std::size_t i = 0; i < det.size(); ++i) {
+    if (used[i]) continue;
+    ++fp;
+    std::cout << "false positive: " << det[i]->id.str() << " " << det[i]->subtype << " at " << det[i]->original_bounds << "\n";
+  }
+  const int fn = static_cast<int>(bars.size()) - tp;
+  const MeasureStructure ms =
+      buildMeasures(g, result->staves, result->deskew.transform, 0, 1, true);
+  // Measures per system (systems in page order).
+  std::map<int, std::pair<int, int>> perSystem;  // system -> (count, first logical index)
+  for (const auto& m : ms.measures) {
+    auto& e = perSystem[m.system_index + 1];
+    if (e.first == 0) e.second = m.logical_index;
+    ++e.first;
+  }
+  int systemsOk = 0, numbersOk = 0, measuresTruth = 0;
+  for (const auto& sy : (*truth)["systems"].items()) {
+    const int s = sy["system"].asInt();
+    measuresTruth += sy["measures"].asInt();
+    const auto it = perSystem.find(s);
+    const bool countOk = it != perSystem.end() && it->second.first == sy["measures"].asInt();
+    const bool firstOk = it != perSystem.end() && it->second.second == sy["first_measure"].asInt();
+    systemsOk += countOk ? 1 : 0;
+    numbersOk += firstOk ? 1 : 0;
+    if (!countOk || !firstOk) {
+      std::cout << "system " << s << ": " << (it == perSystem.end() ? 0 : it->second.first) << " measures from "
+                << (it == perSystem.end() ? 0 : it->second.second) << " (truth " << sy["measures"].asInt()
+                << " from " << sy["first_measure"].asInt() << ")\n";
+    }
+  }
+  int inferred = 0;
+  for (const auto& m : ms.measures) inferred += m.status != BoundaryStatus::kResolved ? 1 : 0;
+  double barMs = 0;
+  for (const auto& st : result->recognition.timings) {
+    if (st.stage == "barlines") barMs = st.elapsed_ms;
+  }
+  const double p = tp + fp ? tp / static_cast<double>(tp + fp) : 1.0, r = tp + fn ? tp / static_cast<double>(tp + fn) : 1.0;
+  std::cout << std::fixed << std::setprecision(3) << "\n" << imagePath << " (interline " << d << " px)\n\n";
+  std::cout << "| barlines | value |\n|---|---:|\n| annotated | " << bars.size() << " |\n| detected (TP) | " << tp
+            << " |\n| false positives | " << fp << " |\n| missed | " << fn << " |\n| precision | " << p
+            << " |\n| recall | " << r << " |\n| F1 | " << (p + r > 0 ? 2 * p * r / (p + r) : 0.0)
+            << " |\n| type accuracy (matched) | " << (tp ? typed / static_cast<double>(tp) : 1.0) << " |\n";
+  std::cout << "\n| measures | value |\n|---|---:|\n| annotated | " << measuresTruth << " |\n| reconstructed | "
+            << ms.measures.size() << " |\n| systems with the right measure count | " << systemsOk << " / "
+            << (*truth)["systems"].items().size() << " |\n| systems whose first logical index matches | "
+            << numbersOk << " / " << (*truth)["systems"].items().size()
+            << " |\n| measures with an inferred or uncertain boundary | " << inferred << " |\n";
+  std::cout << std::setprecision(1) << "\n| time | ms |\n|---|---:|\n| whole page pipeline | "
+            << std::chrono::duration<double, std::milli>(t1 - t0).count() << " |\n| barline stage | " << barMs
+            << " |\n";
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -309,7 +460,7 @@ int main(int argc, char** argv) {
   int perConfig = 2;
   std::vector<int> spacings{12, 16, 20, 26}, styles{0, 1, 2};
   bool noise = false;
-  std::string json, realImage, realTruth;
+  std::string json, realImage, realTruth, barlineTruth;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto next = [&]() -> std::string {
@@ -327,12 +478,21 @@ int main(int argc, char** argv) {
     else if (a == "--json") json = next();
     else if (a == "--real") realImage = next();
     else if (a == "--truth") realTruth = next();
+    else if (a == "--barline-truth") barlineTruth = next();
     else {
       std::cerr << "usage: navasync-evaluate [--first-seed N] [--pages-per-config N] [--spacings a,b] "
                    "[--styles a,b] [--noise] [--json file]\n"
-                   "       navasync-evaluate --real IMAGE --truth ANNOTATION.json\n";
+                   "       navasync-evaluate --real IMAGE --truth ANNOTATION.json\n"
+                   "       navasync-evaluate --real IMAGE --barline-truth ANNOTATION.json\n";
       return a == "--help" || a == "-h" ? 0 : 2;
     }
+  }
+  if (!barlineTruth.empty()) {
+    if (realImage.empty()) {
+      std::cerr << "--barline-truth needs --real IMAGE\n";
+      return 2;
+    }
+    return evaluateBarlinesReal(realImage, barlineTruth);
   }
   if (!realImage.empty() || !realTruth.empty()) {
     if (realImage.empty() || realTruth.empty()) {
@@ -371,6 +531,7 @@ int main(int argc, char** argv) {
         t.recognition_ms.push_back(std::chrono::duration<double, std::milli>(t2 - t1).count());
         for (const auto& st : rec->timings) {
           if (st.stage == "accidentals") t.accidental_ms.push_back(st.elapsed_ms);
+          if (st.stage == "barlines") t.barline_ms.push_back(st.elapsed_ms);
         }
         evaluatePage(s, *rec, t);
         ++t.pages;
@@ -405,6 +566,8 @@ int main(int argc, char** argv) {
             << percentile(t.recognition_ms, 0.95) << " |\n";
   std::cout << "| accidental stage | " << mean(t.accidental_ms) << " | " << percentile(t.accidental_ms, 0.5) << " | "
             << percentile(t.accidental_ms, 0.95) << " |\n";
+  std::cout << "| barline stage | " << mean(t.barline_ms) << " | " << percentile(t.barline_ms, 0.5) << " | "
+            << percentile(t.barline_ms, 0.95) << " |\n";
   std::cout << "\npeak resident memory of the process: " << peakMb << " MiB\n";
 
   if (!json.empty()) {
@@ -429,7 +592,8 @@ int main(int argc, char** argv) {
     out << "\n  },\n  \"time_ms\": {\"phase1_mean\": " << mean(t.phase1_ms)
         << ", \"recognition_mean\": " << mean(t.recognition_ms)
         << ", \"recognition_p95\": " << percentile(t.recognition_ms, 0.95)
-        << ", \"accidental_stage_mean\": " << mean(t.accidental_ms) << "},\n  \"peak_rss_mib\": " << peakMb
+        << ", \"accidental_stage_mean\": " << mean(t.accidental_ms)
+        << ", \"barline_stage_mean\": " << mean(t.barline_ms) << "},\n  \"peak_rss_mib\": " << peakMb
         << "\n}\n";
   }
   return 0;

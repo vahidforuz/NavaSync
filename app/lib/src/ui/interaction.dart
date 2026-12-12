@@ -136,10 +136,12 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         CorrectionTool.addClef,
         CorrectionTool.addRest,
         CorrectionTool.addAccidental,
+        CorrectionTool.addBarline,
       }.contains(t);
 
   /// Tools whose drag is a line (from the press to the release point).
-  static bool _drawsLine(CorrectionTool? t) => t == CorrectionTool.addStem || t == CorrectionTool.addBeam;
+  static bool _drawsLine(CorrectionTool? t) =>
+      t == CorrectionTool.addStem || t == CorrectionTool.addBeam || t == CorrectionTool.addBarline;
 
   /// Tools that move or resize existing symbols.
   static bool _edits(CorrectionTool? t) =>
@@ -296,7 +298,12 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
           if (movedOnScreen < 5) {
             final id = s.symbolAt(up, space, tolerance: 3 / s.zoom);
             if (id == null) {
-              if (!_ctrl && !_shift) s.clearSelection();
+              final measure = _ctrl || _shift ? null : s.measureAt(up, space);
+              if (measure != null) {
+                s.selectMeasure(measure);
+              } else if (!_ctrl && !_shift) {
+                s.clearSelection();
+              }
             } else {
               s.select(id, toggle: _ctrl, additive: _shift);
             }
@@ -377,6 +384,8 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         }
       case CorrectionTool.addFlag:
         s.assistFlag(point: up, space: space);
+      case CorrectionTool.addBarline:
+        s.assistBarline(drag == null ? up : down, drag == null ? null : up, space);
       case CorrectionTool.addAccidental:
         if (drag == null) {
           s.assistAccidental(up, space);

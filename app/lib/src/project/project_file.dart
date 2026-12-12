@@ -74,6 +74,7 @@ class ProjectPage {
       this.symbols,
       this.relationships,
       this.report,
+      this.measures,
       this.corrections});
 
   factory ProjectPage.fromJson(Map<String, dynamic> j) => ProjectPage(
@@ -83,6 +84,7 @@ class ProjectPage {
         symbols: j['symbols'] as Map<String, dynamic>?,
         relationships: j['relationships'] as Map<String, dynamic>?,
         report: j['report'] as Map<String, dynamic>?,
+        measures: j['measures'] as Map<String, dynamic>?,
         corrections: j['corrections'] as Map<String, dynamic>?,
       );
 
@@ -92,6 +94,7 @@ class ProjectPage {
   final Map<String, dynamic>? symbols; // navasync.symbols/1
   final Map<String, dynamic>? relationships; // navasync.relationships/1
   final Map<String, dynamic>? report; // navasync.recognition_report/1
+  final Map<String, dynamic>? measures; // navasync.measures/1 (stage 12)
   /// Manual corrections relative to the automatic result (version 2;
   /// navasync.correction_set/1). [symbols] and [relationships] already
   /// include them.
@@ -104,6 +107,7 @@ class ProjectPage {
         if (symbols != null) 'symbols': symbols,
         if (relationships != null) 'relationships': relationships,
         if (report != null) 'report': report,
+        if (measures != null) 'measures': measures,
         if (corrections != null) 'corrections': corrections,
       };
 }

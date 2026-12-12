@@ -233,6 +233,30 @@ typed result; the results are merged into a `SymbolGraph` of
 `MusicalSymbol`s and `SymbolRelationship`s with deskewed and original-page
 coordinates. See [recognition.md](recognition.md).
 
+### Barlines and measures (step 12)
+
+`BarlineRecognizer` is the last recognition stage (`RecognitionStage::kBarlines`).
+It uses the earlier stages as context (stems, noteheads, clefs, accidentals)
+and adds `kBarline` and `kRepeatDot` symbols to the graph. Measures are
+not stored in the graph. `buildMeasures()` derives a `MeasureStructure` from
+the graph, the staves and the deskew transform whenever they are needed:
+artifact export, the C ABI JSON and views, the GUI. Detected and manual
+barlines are therefore treated the same, and every correction (add, move,
+retype, delete a barline; pin a symbol with `measure_anchor`) changes the
+measures at once without a separate measure editor. Logical numbering
+continues across pages: the C ABI counts the measures of earlier pages that
+completed stage 12, and the CLI those of the previous pages of the run.
+
+C ABI version 4 adds:
+
+* stage 12 (`NS_STAGE_BARLINES`);
+* views 17–18 (`NS_VIEW_BARLINES`, `NS_VIEW_MEASURES`);
+* JSON kinds 12–15 (barlines, measures, symbol–measure associations,
+  barline report);
+* the assist action `"barline"`.
+
+The Dart bindings check `kExpectedAbiVersion = 4`.
+
 ## Testing strategy
 
 Fixtures are generated at test time by `tests/support` (a minimal PDF writer,

@@ -27,6 +27,10 @@ class _SymbolEditorState extends State<SymbolEditor> {
   // and the courtesy flag.
   late int _context;
   late bool _courtesy;
+  // Barlines: staves spanned. Other symbols: the measure they are pinned to
+  // (null: assigned automatically).
+  late int _firstStaff, _lastStaff;
+  late String? _pin;
   final _x = TextEditingController(), _y = TextEditingController();
   final _w = TextEditingController(), _h = TextEditingController();
   String? _error;
@@ -43,7 +47,9 @@ class _SymbolEditorState extends State<SymbolEditor> {
     // Another symbol, or the engine changed this one (undo, drag, menu).
     final a = old.symbol, b = widget.symbol;
     if (a.id != b.id || a.subtype != b.subtype || a.staffIndex != b.staffIndex || a.bounds != b.bounds || a.verified != b.verified ||
-        a.attributes['context'] != b.attributes['context'] || a.attributes['courtesy'] != b.attributes['courtesy']) {
+        a.attributes['context'] != b.attributes['context'] || a.attributes['courtesy'] != b.attributes['courtesy'] ||
+        a.attributes['first_staff'] != b.attributes['first_staff'] || a.attributes['last_staff'] != b.attributes['last_staff'] ||
+        a.attributes['measure_anchor'] != b.attributes['measure_anchor']) {
       _load();
     }
   }
@@ -63,6 +69,9 @@ class _SymbolEditorState extends State<SymbolEditor> {
     _verified = x.verified;
     _context = (x.attributes['context'] ?? 0).round();
     _courtesy = (x.attributes['courtesy'] ?? 0) != 0;
+    _firstStaff = x.firstStaff;
+    _lastStaff = x.lastStaff;
+    _pin = _pinnedMeasure;
     _x.text = '${x.bounds.left.round()}';
     _y.text = '${x.bounds.top.round()}';
     _w.text = '${x.bounds.width.round()}';
@@ -91,7 +100,31 @@ class _SymbolEditorState extends State<SymbolEditor> {
         _staff != (x.staffIndex < 0 ? null : x.staffIndex) ||
         _verified != x.verified ||
         _accidentalChanges.isNotEmpty ||
+        _barlineChanges.isNotEmpty ||
         _boundsChanged;
+  }
+
+  /// The measure the symbol is pinned to (attribute measure_anchor).
+  String? get _pinnedMeasure {
+    final x = widget.symbol;
+    final anchor = x.attributes['measure_anchor'];
+    if (anchor == null) return null;
+    return widget.state.current?.measures?.ofSymbol(x.id)?.id;
+  }
+
+  Map<String, double?> get _barlineChanges {
+    final x = widget.symbol;
+    final out = <String, double?>{};
+    if (x.kind == SymbolKind.barline) {
+      if (_firstStaff != x.firstStaff || _lastStaff != x.lastStaff) {
+        out['first_staff'] = _firstStaff.toDouble();
+        out['last_staff'] = _lastStaff.toDouble();
+      }
+    } else if (_pin != _pinnedMeasure) {
+      final m = _pin == null ? null : widget.state.current?.measures?.byId(_pin!);
+      out['measure_anchor'] = m == null ? null : (m.left.xRight + m.right.xLeft) / 2;
+    }
+    return out;
   }
 
   Map<String, double> get _accidentalChanges {
@@ -116,7 +149,7 @@ class _SymbolEditorState extends State<SymbolEditor> {
       staff: _staff,
       bounds: _boundsChanged ? _bounds : null,
       verified: _verified != x.verified ? _verified : null,
-      attributes: _accidentalChanges,
+      attributes: {..._accidentalChanges, ..._barlineChanges},
     );
     setState(() => _error = ok ? null : widget.state.correctionMessage);
   }
@@ -211,6 +244,56 @@ class _SymbolEditorState extends State<SymbolEditor> {
             onChanged: editable ? (v) => setState(() => _courtesy = v ?? false) : null,
           ),
         ],
+        if (x.kind == SymbolKind.barline && staves > 0) ...[
+          row(
+            'First staff',
+            DropdownButton<int>(
+              key: const ValueKey('edit-barline-first-staff'),
+              isDense: true,
+              isExpanded: true,
+              value: _firstStaff.clamp(0, staves - 1),
+              items: [for (var i = 0; i < staves; i++) DropdownMenuItem(value: i, child: Text('staff $i'))],
+              onChanged: editable
+                  ? (v) => setState(() {
+                        _firstStaff = v ?? _firstStaff;
+                        if (_lastStaff < _firstStaff) _lastStaff = _firstStaff;
+                      })
+                  : null,
+            ),
+          ),
+          row(
+            'Last staff',
+            DropdownButton<int>(
+              key: const ValueKey('edit-barline-last-staff'),
+              isDense: true,
+              isExpanded: true,
+              value: _lastStaff.clamp(0, staves - 1),
+              items: [for (var i = 0; i < staves; i++) DropdownMenuItem(value: i, child: Text('staff $i'))],
+              onChanged: editable
+                  ? (v) => setState(() {
+                        _lastStaff = v ?? _lastStaff;
+                        if (_firstStaff > _lastStaff) _firstStaff = _lastStaff;
+                      })
+                  : null,
+            ),
+          ),
+        ],
+        if (x.kind != SymbolKind.barline && x.kind != SymbolKind.repeatDot && (s.current?.measures?.measures.isNotEmpty ?? false))
+          row(
+            'Measure',
+            DropdownButton<String?>(
+              key: const ValueKey('edit-measure'),
+              isDense: true,
+              isExpanded: true,
+              value: _pin,
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('automatic (by position and links)')),
+                for (final m in s.current!.measures!.measures)
+                  DropdownMenuItem<String?>(value: m.id, child: Text('pin to measure ${m.logicalIndex} (${m.id})')),
+              ],
+              onChanged: editable ? (v) => setState(() => _pin = v) : null,
+            ),
+          ),
         const SizedBox(height: 6),
         Text('Box on the processed (deskewed) page, pixels', style: theme.textTheme.labelSmall),
         const SizedBox(height: 4),

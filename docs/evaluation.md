@@ -241,6 +241,120 @@ system are degraded by staff removal and are not recovered. These numbers
 show that real-photo recall, especially for key signatures, is the main
 open weakness of step 11.
 
+## Step 12: barlines and measures (measured 2026-12-12)
+
+The evaluation adds:
+
+* the `barline` class: every barline the generator drew, matched within
+  0.8 d of the centre or IoU ≥ 0.3;
+* the time of the barline stage.
+
+The random pages draw plain single barlines on every staff (including the
+grand-staff pages, where each staff has its own barline). The type accuracy
+below therefore covers single barlines only. The other types are checked by
+the unit tests instead:
+
+* double, final, start, end and end-start repeats with their dots, and
+  unknown (`BarlineTypes` at interlines 12, 16, 20 and 28);
+* engraving styles;
+* system barlines spanning staves;
+* interrupted barlines;
+* stems, accidentals, clefs and text that are not barlines;
+* augmentation and staccato dots that are not repeat dots;
+* tilted and noisy scans at −2.5°, −1.2°, 0.6° and 2.0°.
+
+These are pass/fail tests, not a sampled metric.
+
+**Tuning disclosure.**
+
+* The recogniser was tuned on:
+  * the unit-test pages;
+  * the Bach page below;
+  * the six false positives the first run on the clean evaluation seeds
+    showed (stems whose notehead is joined at an end). The end-attachment
+    test was added after looking at them.
+* The clean and noisy seed numbers are therefore development numbers.
+* Seeds 2001–2018 (interlines 14, 18 and 24, not used during development)
+  were run once after tuning.
+
+| run | TP | FP | FN | precision | recall | F1 | type accuracy | stage ms (mean / median / p95) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| clean, seeds 1001–1024 | 265 | 3 | 0 | 0.989 | 1.000 | 0.994 | 1.000 (single only) | 23.4 / 22.9 / 43.3 |
+| noisy, seeds 3001–3024 | 260 | 2 | 0 | 0.992 | 1.000 | 0.996 | 1.000 (single only) | 22.1 / 20.8 / 46.9 |
+| clean, seeds 2001–2018, interlines 14/18/24 | 190 | 0 | 0 | 1.000 | 1.000 | 1.000 | 1.000 (single only) | 21.3 / 19.7 / 37.3 |
+
+The remaining false positives are stems of half notes:
+
+* the notehead stage missed the head, so no recognised stem or notehead
+  contradicts the stroke;
+* staff removal broke the open ring, so the head is not joined to the stroke;
+* the stem stays inside the staff, so the stroke reaches both outer lines.
+
+The other classes and associations on the clean grid are unchanged from
+step 11:
+
+* notehead 1987 / 23 / 104;
+* stem 1666 / 0 / 55;
+* accidental 259 / 1 / 0.
+
+Peak resident memory is 132.9 MiB clean and 133.3 MiB noisy.
+
+The synthetic generator does not yet label measures. Measure reconstruction
+is checked by:
+
+* the integration tests (`test_barline_measures.cpp`):
+  * grand-staff sharing;
+  * numbering across pages;
+  * inferred boundaries;
+  * pickup and empty flags;
+  * uncertain grouping;
+  * corrections, splits and merges;
+* the real page below.
+
+### Real page: Bach, Invention 5 (BWV 776)
+
+`example/BachInvention5.barlines.json` is a manual annotation made for this
+step by inspecting the photograph:
+
+* 23 barlines, all single, each spanning the grand staff (including the
+  barline at the start of each of the 6 systems);
+* the measure count and first measure number of each system (17 measures).
+
+```text
+build/default/tests/navasync-evaluate --real example/BachInvention5.jpg \
+    --barline-truth example/BachInvention5.barlines.json
+```
+
+| barlines | value |
+|---|---:|
+| annotated | 23 |
+| detected (TP) | 22 |
+| false positives | 0 |
+| missed | 1 (start of system 6) |
+| precision / recall / F1 | 1.000 / 0.957 / 0.978 |
+| type accuracy (matched) | 1.000 |
+
+| measures | value |
+|---|---:|
+| annotated / reconstructed | 17 / 17 |
+| systems with the right measure count | 6 / 6 |
+| systems whose first logical number matches | 6 / 6 |
+| measures with an inferred or uncertain boundary | 1 |
+
+The missed barline is at the start of the last system. There, staff
+detection places the staff start on the brace at the bottom edge of the
+photograph, and the barline beside it is taken for part of the brace. The
+measure count is still right: the system start is inferred, and this is
+shown as inferred, not as a detection.
+
+The uncertain boundary is the last barline of the page (L22). It is
+detected and correctly typed, but the recogniser marks it ambiguous
+(warning "classification ambiguous", score 0.82). The right boundary of
+measure 17 is therefore reported as ambiguous, for review.
+
+The barline stage took 223 ms on this page. The whole page pipeline took
+about 1.8 s. These are development numbers: the page was used for tuning.
+
 ## Reading the numbers
 
 * **Weakest at ≈ 12 px per interline.** Recall drops for noteheads (0.85),

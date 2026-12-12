@@ -44,6 +44,7 @@ class CorrectionToolbar extends StatelessWidget {
         CorrectionTool.addClef,
         CorrectionTool.addRest,
         CorrectionTool.addAccidental,
+        CorrectionTool.addBarline,
       ],
       [CorrectionTool.move, CorrectionTool.resize, CorrectionTool.delete],
       [CorrectionTool.link, CorrectionTool.unlink],

@@ -291,6 +291,80 @@ errors (for example an incompatible relationship) are refused.
   * When the notehead of a manual link is no longer found, the link is
     dropped. A review note (`review_relationship`) flags the accidental for checking.
 
+## Barlines and measures (step 12)
+
+Measures are derived from the barlines (detected and manual), so every
+barline correction changes the measures immediately. There is no separate
+measure editor that could disagree with the barlines.
+
+* **Add barline (L).** Click a missed barline, or drag along it from top to
+  bottom. The engine runs the barline recogniser on a window of ± 3 staff
+  spaces around the point, over the staves of the system ± 2 spaces, with
+  the page's stems, noteheads, clefs and accidentals as context. Assist
+  request: `{"action": "barline", "point": [x, y]}` (or `"from"`/`"to"`),
+  with `"space"`. The `method` field of the proposal says what was found:
+  * `detector`: a barline within 1.5 spaces that covers the point. Its type,
+    lines, staves spanned and repeat dots are proposed. The dots come back
+    in `extra_symbols` with their link kind (`repeat_dot_barline`), and
+    existing unattached repeat dots nearby are suggested as links.
+  * `candidate`: a stroke the recogniser rejected. The reason is in the
+    message, and it is proposed as a single barline.
+  * `ink` or `none`: a single barline over the staves the drawn line
+    touches.
+
+  The draft panel lets the user choose the type, the first and last staff
+  (a barline through a grand staff is one barline spanning both), and
+  whether to add the proposed dots. On confirmation the barline, its dots
+  and their links are added in one transaction (one undo step). A manual
+  barline has no confidence (`score: null`).
+* **Modify.** In the inspector (correction mode) the user can edit:
+  * the type: the line pattern is re-derived, so `final` gives thin + heavy;
+  * the first and last staff (`first_staff`/`last_staff` attributes,
+    kept as given);
+  * the box and the verification.
+
+  Move and Resize work as for other symbols. Moving a barline moves the
+  boundary between its measures.
+* **Split and merge measures.** Add a barline to split a measure; delete
+  one to merge the measures on either side. When a system's staves
+  disagree (a barline deleted on one staff only), the measures are rebuilt
+  per staff and the system's grouping is flagged uncertain rather than
+  merged silently.
+* **Correct an association.** In the inspector, choose *pin to measure N*
+  for any symbol. This sets the attribute `measure_anchor` to an x inside
+  that measure; *automatic* removes it (`"measure_anchor": null`). Pinned
+  symbols are reported with method `manual`. Linked stems, beams, flags
+  and accidentals follow their noteheads automatically.
+* **Validation warnings.**
+  * `barline_unclassified`
+  * `barline_invalid_staves`
+  * `repeat_barline_without_dots`
+  * `repeat_dots_on_plain_barline`
+  * `barline_stem_conflict` (a barline and a stem on the same stroke)
+  * `repeat_dot_unattached`
+* **Reprocessing.** Barline corrections are stored in the correction set
+  like any other symbol:
+  * deleted barlines and dots stay rejected and do not reappear;
+  * manual barlines are restored;
+  * type changes and measure pins are kept.
+
+  The integration test `BarlineCorrection.CorrectionsSurviveReprocessing`
+  checks these. Staff ranges are attributes stored the same way, but they
+  are not covered by that test.
+* **GUI.**
+  * Overlay layers: barlines, repeat dots, measures, measure numbers, and
+    inferred or uncertain boundaries (dashed orange: never shown as
+    detections).
+  * Manual barlines have a double frame.
+  * A barline spanning several staves has a bar on its left.
+  * With the Measures layer on, click inside a measure away from symbols
+    to select it. The inspector then shows:
+    * logical number (provisional while earlier pages are unprocessed);
+    * staves and boundaries (barline ids, type, inferred or not,
+      uncertainty);
+    * the number of symbols, and the empty and possible-pickup flags;
+    * warnings.
+
 ## Modifying, deleting and verifying symbols
 
 Selection works as in inspection mode: click, Ctrl+click (toggle),

@@ -63,6 +63,80 @@ std::string flagSubtypeOf(int count) {
   }
 }
 
+/// Expected heavy pattern of a barline type ("" = any).
+std::string expectedPattern(BarlineType t) {
+  switch (t) {
+    case BarlineType::kSingle: return "T";
+    case BarlineType::kDouble: return "TT";
+    case BarlineType::kFinal:
+    case BarlineType::kEndRepeat: return "TH";
+    case BarlineType::kStartRepeat: return "HT";
+    case BarlineType::kEndStartRepeat: return "THT";
+    case BarlineType::kUnknown: break;
+  }
+  return "";
+}
+
+/// Barline attributes: staves covered, lines consistent with the type and
+/// the box, system start, interline.
+void deriveBarline(MusicalSymbol& s, const StaffDetectionResult& staves, const std::set<std::string>& keep) {
+  auto set = [&](const std::string& k, double v) {
+    if (!keep.contains(k)) setSymbolAttribute(s, k, v);
+  };
+  // Staves: explicit first/last staff win; otherwise the staves the box
+  // covers, unless the user chose a staff outside them.
+  if (keep.contains("first_staff") || keep.contains("last_staff")) {
+    int first = static_cast<int>(std::lround(s.attribute("first_staff", s.staff_index)));
+    int last = static_cast<int>(std::lround(s.attribute("last_staff", first)));
+    if (last < first) std::swap(first, last);
+    setSymbolAttribute(s, "first_staff", first);
+    setSymbolAttribute(s, "last_staff", last);
+    if (s.staff_index < first || s.staff_index > last) s.staff_index = first;
+  } else {
+    auto [first, last] = stavesCoveredBy(staves, s.bounds);
+    if (first < 0 || (s.staff_index >= 0 && (s.staff_index < first || s.staff_index > last))) {
+      first = last = s.staff_index;
+    }
+    s.staff_index = first;
+    set("first_staff", first);
+    set("last_staff", last);
+  }
+  const Staff* st = staffOf(staves, s.staff_index);
+  const double il = st ? st->interlineAt(s.center.x) : interlineNear(staves, s.center, 20.0);
+  set("interline", il);
+  if (!keep.contains("system_start")) {
+    set("system_start", st && s.bounds.x <= st->bounds.x + 0.5 * il ? 1.0 : 0.0);
+  }
+  if (!hasSymbolAttribute(s, "connected")) set("connected", 1.0);
+  // Lines: kept when they match the type and lie in the box, else drawn
+  // from the type.
+  BarlineType type = BarlineType::kUnknown;
+  (void)parseBarlineType(s.subtype, type);
+  auto lines = barlineLines(s);
+  std::string pattern;
+  for (const auto& l : lines) pattern += l.heavy ? 'H' : 'T';
+  const std::string want = expectedPattern(type);
+  bool fits = hasSymbolAttribute(s, "lines") && (want.empty() || pattern == want ||
+                                                 (type == BarlineType::kEndStartRepeat && pattern == "HH"));
+  const double x0 = s.bounds.x - 1.0, x1 = s.bounds.x + s.bounds.width;
+  for (const auto& l : lines) fits = fits && l.x >= x0 && l.x <= x1;
+  if (!fits && !keep.contains("lines")) {
+    double thin = 0;
+    for (const auto& l : lines) thin = (!l.heavy && (thin == 0 || l.width < thin)) ? l.width : thin;
+    lines = synthesizeBarlineLines(type, s.bounds, thin, il);
+  }
+  for (auto& l : lines) {
+    l.top = std::max<double>(l.top, s.bounds.y);
+    l.bottom = std::min<double>(l.bottom, s.bounds.y + s.bounds.height - 1);
+    if (l.bottom < l.top) {
+      l.top = s.bounds.y;
+      l.bottom = s.bounds.y + s.bounds.height - 1;
+    }
+    l.width = std::min<double>(l.width, s.bounds.width);
+  }
+  if (!keep.contains("lines")) setBarlineLines(s, lines);
+}
+
 }  // namespace
 
 void deriveAttributes(MusicalSymbol& s, const StaffDetectionResult& staves, const std::set<std::string>& keep) {
@@ -133,6 +207,11 @@ void deriveAttributes(MusicalSymbol& s, const StaffDetectionResult& staves, cons
       if (!hasSymbolAttribute(s, "parenthesized")) set("parenthesized", 0.0);
       break;
     }
+    case SymbolType::kBarline: deriveBarline(s, staves, keep); break;
+    case SymbolType::kRepeatDot:
+      if (staff) set("staff_step", staff->stepAt(s.center.y, s.center.x));
+      else erase("staff_step");
+      break;
     default:
       break;
   }
@@ -893,6 +972,155 @@ Result<SymbolProposal> proposeAccidental(const RecognitionInput& in, const Recog
                   ? std::vector<ProposedLink>{}
                   : accidentalLinkSuggestions(current, s, il);
   out.duplicates = findDuplicates(current, SymbolType::kAccidental, s.bounds);
+  return out;
+}
+
+// --- barlines (step 12) ------------------------------------------------------------------
+
+Result<SymbolProposal> proposeBarline(const RecognitionInput& in, const RecognitionConfig& config,
+                                      const SymbolGraph& current, Point a, Point b) {
+  if (auto st = in.validate(); !st) return st.error();
+  const cv::Size size = in.binary.size();
+  for (const Point& p : {a, b}) {
+    if (p.x < 0 || p.y < 0 || p.x >= size.width || p.y >= size.height) {
+      return makeError(ErrorCode::kInvalidArgument, "the point lies outside the page");
+    }
+  }
+  if (a.y > b.y) std::swap(a, b);
+  const Point mid((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+  const double il = interlineNear(in.staves, mid, 20.0);
+  SymbolProposal out;
+  MusicalSymbol& s = out.symbol;
+  s.type = SymbolType::kBarline;
+  s.page_index = in.page_index;
+  s.origin = SymbolOrigin::kManual;
+
+  // Staves of the system around the point (all staves a drawn line touches).
+  const StaffAssociation near = associateStaff(in.staves, mid);
+  int first = -1, last = -1;
+  if (near.staff_index >= 0) {
+    const Staff* st = staffOf(in.staves, near.staff_index);
+    for (const auto& o : in.staves.staves) {
+      if (o.system_index != st->system_index) continue;
+      first = first < 0 ? o.index : std::min(first, o.index);
+      last = std::max(last, o.index);
+    }
+  }
+  // 1. The barline recogniser in a window around the point.
+  const double x0 = std::min(a.x, b.x) - 3.0 * il, x1 = std::max(a.x, b.x) + 3.0 * il;
+  double y0 = std::min(a.y, b.y) - 2.0 * il, y1 = std::max(a.y, b.y) + 2.0 * il;
+  if (first >= 0) {
+    y0 = std::min(y0, staffOf(in.staves, first)->yForStep(0, mid.x) - 2.0 * il);
+    y1 = std::max(y1, staffOf(in.staves, last)->yForStep(8, mid.x) + 2.0 * il);
+  }
+  const cv::Rect window = cv::Rect(static_cast<int>(std::floor(x0)), static_cast<int>(std::floor(y0)),
+                                   static_cast<int>(std::ceil(x1 - x0)), static_cast<int>(std::ceil(y1 - y0))) &
+                          cv::Rect(0, 0, size.width, size.height);
+  auto r = BarlineRecognizer(config.barline).recognize(maskedRecognitionInput(in, window), barlineContextOf(current));
+  if (!r) return r.error();
+  const Barline* best = nullptr;
+  double bestD = std::numeric_limits<double>::max();
+  for (const auto& bl : r->barlines) {
+    const double d = std::abs(bl.center.x - mid.x);
+    const bool coversY = mid.y >= bl.bounds.y - 1.0 * il && mid.y <= bl.bounds.br().y + 1.0 * il;
+    if (d <= 1.5 * il && coversY && d < bestD) {
+      best = &bl;
+      bestD = d;
+    }
+  }
+  if (best) {
+    s = toSymbol(*best, in.staves);
+    s.id = SymbolId{};
+    s.origin = SymbolOrigin::kManual;
+    out.method = "detector";
+    out.detector_confidence = best->confidence;
+    out.message = "The barline recogniser found a " + std::string(toString(best->type)) + " barline here (score " +
+                  std::to_string(static_cast<int>(std::lround(best->confidence * 100))) + "%)";
+    if (best->last_staff > best->first_staff) {
+      out.message += ", spanning staves " + std::to_string(best->first_staff + 1) + "–" +
+                     std::to_string(best->last_staff + 1);
+    }
+    out.message += ".";
+    for (const auto& w : best->warnings) out.message += " " + w + ".";
+    for (const auto& d : r->dots) {
+      if (d.barline != best->id) continue;
+      MusicalSymbol dot = toSymbol(d);
+      dot.id = SymbolId{};
+      placeSymbol(dot, dot.bounds, CoordinateSpace::kProcessed, in.transform);
+      if (findDuplicates(current, SymbolType::kRepeatDot, dot.bounds).empty()) out.extras.push_back(std::move(dot));
+    }
+  } else {
+    const BarlineCandidate* cand = nullptr;
+    double candD = std::numeric_limits<double>::max();
+    for (const auto& c : r->candidates) {
+      const double d = std::abs(c.bounds.x + c.bounds.width / 2.0 - mid.x);
+      if (!c.accepted && d <= 1.0 * il && d < candD) {
+        cand = &c;
+        candD = d;
+      }
+    }
+    if (cand) {
+      s.bounds = cand->bounds;
+      s.subtype = "single";
+      out.method = "candidate";
+      out.message = "A vertical stroke was examined here but not accepted as a barline (" + cand->rejection +
+                    "). Check that it really is a barline before adding it.";
+      if (cand->first_staff >= 0) {
+        setSymbolAttribute(s, "first_staff", cand->first_staff);
+        setSymbolAttribute(s, "last_staff", cand->last_staff);
+      }
+    } else {
+      // Along the drawn line (or the click) over the staves it touches.
+      int f = -1, l = -1;
+      for (const auto& st : in.staves.staves) {
+        const double top = st.yForStep(0, mid.x), bottom = st.yForStep(8, mid.x);
+        if (b.y >= top - 0.5 * il && a.y <= bottom + 0.5 * il) {
+          f = f < 0 ? st.index : std::min(f, st.index);
+          l = std::max(l, st.index);
+        }
+      }
+      if (f < 0) {
+        f = l = near.staff_index;
+      }
+      const double w = std::max(2.0, std::round(0.12 * il));
+      if (f >= 0) {
+        const double top = staffOf(in.staves, f)->yForStep(0, mid.x);
+        const double bottom = staffOf(in.staves, l)->yForStep(8, mid.x);
+        s.bounds = cv::Rect(static_cast<int>(std::lround(mid.x - w / 2)), static_cast<int>(std::floor(top)),
+                            static_cast<int>(w), static_cast<int>(std::ceil(bottom - top)) + 1);
+        setSymbolAttribute(s, "first_staff", f);
+        setSymbolAttribute(s, "last_staff", l);
+      } else {
+        s.bounds = cv::Rect(static_cast<int>(std::lround(mid.x - w / 2)), static_cast<int>(std::lround(mid.y - 2 * il)),
+                            static_cast<int>(w), static_cast<int>(4 * il));
+      }
+      s.subtype = "single";
+      const bool inked = in.binary.at<unsigned char>(static_cast<int>(mid.y), static_cast<int>(mid.x)) != 0;
+      out.method = inked ? "ink" : "none";
+      out.message = inked ? "No barline was recognised here; a single barline is proposed along the line."
+                          : "No ink was found here; a single barline is proposed over the staff.";
+    }
+  }
+  s.bounds &= cv::Rect(0, 0, size.width, size.height);
+  placeSymbol(s, s.bounds, CoordinateSpace::kProcessed, in.transform);
+  out.staff = associateStaff(in.staves, s.center);
+  const auto [f, l] = barlineStaffRange(s);
+  s.staff_index = f >= 0 ? f : out.staff.staff_index;
+  std::set<std::string> keep;
+  if (hasSymbolAttribute(s, "first_staff")) keep = {"first_staff", "last_staff"};
+  deriveAttributes(s, in.staves, keep);
+  s.confidence = 0.0;  // a confirmed manual barline carries no recognition score
+  out.duplicates = findDuplicates(current, SymbolType::kBarline, s.bounds);
+  // Existing unattached repeat dots right next to it.
+  for (const auto* d : current.ofType(SymbolType::kRepeatDot)) {
+    bool attached = false;
+    for (const auto& rel : current.relationshipsOf(d->id)) attached = attached || rel.from == d->id;
+    const double gap = std::max(s.bounds.x - d->bounds.br().x, d->bounds.x - s.bounds.br().x);
+    if (!attached && gap <= 1.3 * il && d->center.y >= s.bounds.y && d->center.y <= s.bounds.br().y) {
+      out.links.push_back({d->id, RelationshipKind::kRepeatDotBarline, false, "an unattached repeat dot beside it",
+                           gap / il});
+    }
+  }
   return out;
 }
 

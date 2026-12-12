@@ -34,6 +34,11 @@ enum OverlayLayer {
   clefs('Clefs'),
   rests('Rests'),
   accidentals('Accidentals'),
+  barlines('Barlines'),
+  repeatDots('Repeat dots'),
+  measures('Measures'),
+  measureNumbers('Measure numbers'),
+  uncertainBoundaries('Inferred or uncertain boundaries'),
   relationships('Relationships'),
   labels('Symbol identifiers'),
   confidence('Confidence scores');
@@ -49,6 +54,8 @@ enum OverlayLayer {
         SymbolKind.clef => OverlayLayer.clefs,
         SymbolKind.rest => OverlayLayer.rests,
         SymbolKind.accidental => OverlayLayer.accidentals,
+        SymbolKind.barline => OverlayLayer.barlines,
+        SymbolKind.repeatDot => OverlayLayer.repeatDots,
         SymbolKind.other => null,
       };
 }
@@ -167,6 +174,9 @@ class AppState extends ChangeNotifier {
 
   // --- selection & filters -----------------------------------------------------
   final Set<String> selection = {};
+
+  /// Measure selected on the page (stage 12); exclusive with [selection].
+  String? selectedMeasure;
   String? hovered;
   final Set<SymbolKind> visibleKinds = {...SymbolKind.values};
 
@@ -374,6 +384,7 @@ class AppState extends ChangeNotifier {
       symbols: e.tryJson(index, JsonKind.symbols),
       relationships: e.tryJson(index, JsonKind.relationships),
       report: e.tryJson(index, JsonKind.report),
+      measures: e.stageState(index, Stage.barlines) == StageState.completed ? e.tryJson(index, JsonKind.measures) : null,
     );
   }
 
@@ -399,6 +410,7 @@ class AppState extends ChangeNotifier {
         report: old.report,
         symbolsJson: old.symbolsJson,
         relationshipsJson: old.relationshipsJson,
+        measuresJson: old.measuresJson,
         restored: true,
       );
     } else {
@@ -411,7 +423,38 @@ class AppState extends ChangeNotifier {
     _images.removeWhere((k, _) => k.startsWith('$index:'));
     _loadCorrectionInfo(index);
     selection.removeWhere((id) => _pages[index]?.symbol(id) == null);
+    if (index == currentPage && selectedMeasure != null && _pages[index]?.measures?.byId(selectedMeasure!) == null) {
+      selectedMeasure = null;
+    }
     if (hovered != null && _pages[index]?.symbol(hovered!) == null) hovered = null;
+    // Measure numbers continue across pages: later pages are renumbered.
+    for (var j = index + 1; j < pageCount; j++) {
+      _reloadMeasures(j);
+    }
+  }
+
+  /// Re-reads only the measures of page [index] (logical numbering depends
+  /// on the measure counts of earlier pages).
+  void _reloadMeasures(int index) {
+    final e = _engine;
+    final pr = _pages[index];
+    if (e == null || pr == null || pr.restored || pr.measuresJson == null) return;
+    if (e.stageState(index, Stage.barlines) != StageState.completed) return;
+    final m = e.tryJson(index, JsonKind.measures);
+    if (m == null) return;
+    _pages[index] = PageRecognition(
+      pageIndex: pr.pageIndex,
+      stages: pr.stages,
+      originalSize: pr.originalSize,
+      processedSize: pr.processedSize,
+      geometry: pr.geometry,
+      symbols: pr.symbols,
+      relationships: pr.relationships,
+      report: pr.report,
+      symbolsJson: pr.symbolsJson,
+      relationshipsJson: pr.relationshipsJson,
+      measuresJson: m,
+    );
   }
 
   void refreshAllPages() {
@@ -695,6 +738,7 @@ class AppState extends ChangeNotifier {
         report: pr.report,
         symbolsJson: pr.symbolsJson,
         relationshipsJson: pr.relationshipsJson,
+        measuresJson: pr.measuresJson,
         restored: true,
       );
     }
@@ -889,6 +933,7 @@ class AppState extends ChangeNotifier {
   }
 
   void select(String id, {bool additive = false, bool toggle = false}) {
+    selectedMeasure = null;
     if (!additive && !toggle) selection.clear();
     if (toggle && selection.contains(id)) {
       selection.remove(id);
@@ -899,6 +944,7 @@ class AppState extends ChangeNotifier {
   }
 
   void selectMany(Iterable<String> ids, {bool additive = false}) {
+    selectedMeasure = null;
     if (!additive) selection.clear();
     selection.addAll(ids);
     notifyListeners();
@@ -907,9 +953,32 @@ class AppState extends ChangeNotifier {
   void selectAll() => selectMany(visibleSymbols.map((s) => s.id));
 
   void clearSelection() {
-    if (selection.isEmpty) return;
+    if (selection.isEmpty && selectedMeasure == null) return;
     selection.clear();
+    selectedMeasure = null;
     notifyListeners();
+  }
+
+  /// Selects measure [id] of the current page (null clears it).
+  void selectMeasure(String? id) {
+    selection.clear();
+    selectedMeasure = id;
+    if (id != null) inspectorRequests++;
+    notifyListeners();
+  }
+
+  /// The selected measure of the current page.
+  Measure? get currentMeasure => selectedMeasure == null ? null : current?.measures?.byId(selectedMeasure!);
+
+  /// The measure whose staff region contains [point] (shown measures only).
+  String? measureAt(Offset point, CoordinateSpace space) {
+    if (!(overlays[OverlayLayer.measures] ?? false)) return null;
+    for (final m in current?.measures?.measures ?? const <Measure>[]) {
+      for (final r in m.regions) {
+        if ((space == CoordinateSpace.original ? r.originalBounds : r.bounds).contains(point)) return m.id;
+      }
+    }
+    return null;
   }
 
   /// Symbols whose box in [space] intersects [r].
@@ -1088,6 +1157,7 @@ class AppState extends ChangeNotifier {
           symbols: pp.symbols,
           relationships: pp.relationships,
           report: pp.report,
+          measures: pp.measures,
           corrections: corrections,
         ));
       } else {
@@ -1098,6 +1168,7 @@ class AppState extends ChangeNotifier {
           symbols: e.tryJson(i, JsonKind.symbols),
           relationships: e.tryJson(i, JsonKind.relationships),
           report: e.tryJson(i, JsonKind.report),
+          measures: _pages[i]?.measuresJson,
           corrections: corrections,
         ));
       }
@@ -1183,6 +1254,7 @@ class AppState extends ChangeNotifier {
             symbols: pg.symbols,
             relationships: pg.relationships,
             report: pg.report,
+            measures: pg.measures,
             restored: true,
           );
           if (pr.stages.values.any((s) => s.state == StageState.restored)) {
@@ -1201,6 +1273,7 @@ class AppState extends ChangeNotifier {
               report: pr.report,
               symbolsJson: pr.symbolsJson,
               relationshipsJson: pr.relationshipsJson,
+              measuresJson: pr.measuresJson,
               restored: true,
             );
             restored++;
@@ -1271,6 +1344,9 @@ class AppState extends ChangeNotifier {
         if (pp.report != null) {
           await File(p.join(out, 'recognition', 'recognition_report.json')).writeAsString(enc.convert(pp.report));
         }
+        if (pp.measures != null) {
+          await File(p.join(out, 'recognition', 'recognized_measures.json')).writeAsString(enc.convert(pp.measures));
+        }
         final corrections = correctionSetOf(pg);
         if (corrections != null) {
           await File(p.join(out, 'recognition', 'manual_corrections.json')).writeAsString(enc.convert(corrections));
@@ -1313,6 +1389,7 @@ PageRecognition pageFromEngineJson({
   Map<String, dynamic>? symbols,
   Map<String, dynamic>? relationships,
   Map<String, dynamic>? report,
+  Map<String, dynamic>? measures,
   bool restored = false,
 }) {
   final stages = <Stage, StageStatus>{};
@@ -1345,6 +1422,7 @@ PageRecognition pageFromEngineJson({
     report: report,
     symbolsJson: symbols,
     relationshipsJson: relationships,
+    measuresJson: measures,
     restored: restored,
   );
 }
@@ -1375,5 +1453,6 @@ ProjectPage projectPageFromRecognition(PageRecognition pr) {
     symbols: pr.symbolsJson,
     relationships: pr.relationshipsJson,
     report: pr.report,
+    measures: pr.measuresJson,
   );
 }

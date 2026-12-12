@@ -14,6 +14,7 @@
 
 #include "navasync/common/logging.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
+#include "navasync/recognition/measure/measure.hpp"
 
 namespace fs = std::filesystem;
 using namespace navasync;
@@ -62,7 +63,7 @@ Staff lines:
 Symbol recognition:
       --no-recognition      stop after staff removal
       --stages LIST         stages to run, comma separated: noteheads, stems,
-                            beams_flags, clefs, rests | all
+                            beams_flags, clefs, rests, accidentals, barlines | all
                             (a stage also runs the stages it depends on)
                             (stages a selected stage depends on are added; default all)
       --min-confidence X    minimum confidence of every recognition stage
@@ -119,6 +120,8 @@ void setMinConfidence(RecognitionConfig& r, double value) {
   r.beam.min_confidence = value;
   r.clef.min_confidence = value;
   r.rest.min_confidence = value;
+  r.accidental.min_confidence = value;
+  r.barline.min_confidence = value;
 }
 
 /// Returns an exit code when the program should stop (help, version, error).
@@ -307,6 +310,7 @@ int main(int argc, char** argv) {
   const OmrPipeline pipeline(opt.config);
   std::vector<PageResult> results;
   int exitCode = kExitOk;
+  int nextMeasure = 1;
   for (std::size_t index : pages) {
     auto page = doc->loadPage(index);
     Result<PageResult> result = page ? pipeline.processPage(*page) : Result<PageResult>(page.error());
@@ -317,7 +321,15 @@ int main(int argc, char** argv) {
     }
     std::ostringstream dirName;
     dirName << "page-" << std::setw(3) << std::setfill('0') << index + 1;
-    auto written = writePageArtifacts(*result, opt.output / dirName.str(), opt.debug, opt.overlays);
+    // Measures are numbered over the whole document.
+    auto written = writePageArtifacts(*result, opt.output / dirName.str(), opt.debug, opt.overlays, nextMeasure);
+    std::size_t measureCount = 0;
+    if (result->recognition.performed && result->recognition.graph.count(SymbolType::kBarline) > 0) {
+      measureCount = buildMeasures(result->recognition.graph, result->staves, result->deskew.transform, index,
+                                   nextMeasure, nextMeasure == 1)
+                         .measures.size();
+      nextMeasure += static_cast<int>(measureCount);
+    }
     if (!written) {
       std::cerr << "page " << index + 1 << ": " << written.error().describe() << '\n';
       return kExitProcessing;
@@ -352,6 +364,10 @@ int main(int argc, char** argv) {
           case RecognitionStage::kAccidentals:
             std::cout << ", accidentals " << r.recognition.accidentals.accidentals.size() << " ("
                       << r.recognition.accidentals.associations.size() << " notehead links)";
+            break;
+          case RecognitionStage::kBarlines:
+            std::cout << ", barlines " << r.recognition.barlines.barlines.size() << " ("
+                      << r.recognition.barlines.dots.size() << " repeat dots), measures " << measureCount;
             break;
         }
       }

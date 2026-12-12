@@ -40,7 +40,8 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 3  /* 2: manual correction; 3: accidental recognition (stage 11) */
+#define NS_ABI_VERSION 4  /* 2: manual correction; 3: accidental recognition (stage 11);
+                             4: barlines and measures (stage 12) */
 
 typedef int32_t ns_status;
 enum {
@@ -67,7 +68,8 @@ enum {
   NS_STAGE_CLEFS = 9,
   NS_STAGE_RESTS = 10,
   NS_STAGE_ACCIDENTALS = 11, /* accidentals, notehead association, key signature context */
-  NS_STAGE_COUNT = 11
+  NS_STAGE_BARLINES = 12,    /* barlines, repeat dots, measure reconstruction */
+  NS_STAGE_COUNT = 12
 };
 
 /* Execution state of a stage on one page. */
@@ -108,7 +110,9 @@ enum {
   NS_VIEW_RESTS = 14,
   NS_VIEW_ALL_SYMBOLS = 15,
   NS_VIEW_ACCIDENTALS = 16,      /* accidentals with their notehead links */
-  NS_VIEW_COUNT = 17
+  NS_VIEW_BARLINES = 17,         /* barlines (type, id, score) and repeat dots */
+  NS_VIEW_MEASURES = 18,         /* measure regions, boundaries and numbers */
+  NS_VIEW_COUNT = 19
 };
 
 /* JSON documents that ns_session_json can return. */
@@ -128,7 +132,13 @@ enum {
                                   association status, context, provenance and warnings (needs stage 11;
                                   corrections included) */
   NS_JSON_ACCIDENTAL_ASSOCIATIONS = 10, /* navasync.accidental_associations/1 */
-  NS_JSON_ACCIDENTAL_REPORT = 11        /* navasync.accidental_report/1 */
+  NS_JSON_ACCIDENTAL_REPORT = 11,       /* navasync.accidental_report/1 */
+  NS_JSON_BARLINES = 12,       /* navasync.barlines/1: barlines with type, staves, lines, dots */
+  NS_JSON_MEASURES = 13,       /* navasync.measures/1: measures (numbered over the document:
+                                  pages before this one must have completed stage 12, otherwise
+                                  "numbering_provisional" is true) */
+  NS_JSON_SYMBOL_MEASURES = 14, /* navasync.symbol_measures/1: symbol-to-measure associations */
+  NS_JSON_BARLINE_REPORT = 15   /* navasync.barline_report/1 */
 };
 
 /* RGBA image, 8 bits per channel, rows of `stride` bytes. */
@@ -239,6 +249,19 @@ NS_API ns_status ns_session_discard_corrections(ns_session* session, int32_t pag
    0 local / 1 key signature / 2 unknown, "courtesy" 0/1), "delete", and
    "relate"/"unrelate" with kind "accidental_notehead" (from the accidental
    to the notehead; "replace": true moves an existing association).
+   {"action":"barline","point":[x,y]} or {"action":"barline","from":[x,y],
+   "to":[x,y]} runs barline recognition around a click or a drawn line ->
+   navasync.proposal/1 with the detected type, staves and, in
+   "extra_symbols", its repeat dots (to be added with a "repeat_dot_barline"
+   relation to the barline). Barlines are corrected with ns_session_edit:
+   "add"/"update" (type "barline", subtype unknown|single|double|final|
+   start_repeat|end_repeat|end_start_repeat, bounds, attributes
+   "first_staff"/"last_staff", "verified"), "delete"; repeat dots are type
+   "repeat_dot". A symbol is pinned to a measure with the attribute
+   "measure_anchor" (an x inside the measure; an attribute set to null is
+   removed, which unpins it). Measures follow from the
+   barlines (NS_JSON_MEASURES), so splitting or merging a measure is adding
+   or deleting a barline.
    Returns JSON (caller frees) or NULL (see ns_last_error). */
 NS_API char* ns_session_assist(ns_session* session, int32_t page, const char* request_json);
 

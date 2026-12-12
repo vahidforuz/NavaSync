@@ -33,6 +33,8 @@ Color symbolColor(SymbolKind k) => switch (k) {
       SymbolKind.clef => const Color(0xFF00897B), // teal
       SymbolKind.rest => const Color(0xFF43A047), // green
       SymbolKind.accidental => const Color(0xFFD81B60), // magenta
+      SymbolKind.barline => const Color(0xFF1565C0), // blue
+      SymbolKind.repeatDot => const Color(0xFF00ACC1), // cyan
       SymbolKind.other => const Color(0xFF757575),
     };
 
@@ -45,6 +47,13 @@ const Color hoverColor = Color(0xFF00E5FF);
 /// 11_accidentals.png uses the same scheme).
 const Color keySignatureColor = Color(0xFF3949AB); // indigo: potential key signature
 const Color unassociatedAccidentalColor = Color(0xFFE65100); // dark orange: needs a notehead
+
+/// Measure overlay colours (the engine's 12_measures.png uses the same idea:
+/// resolved measures blue-grey, uncertain ones red, inferred boundaries
+/// orange and dashed).
+const Color measureColor = Color(0xFF546E7A);
+const Color uncertainMeasureColor = Color(0xFFC62828);
+const Color inferredBoundaryColor = Color(0xFFEF6C00);
 
 IconData stageStateIcon(StageState s) => switch (s) {
       StageState.notStarted => Icons.radio_button_unchecked,

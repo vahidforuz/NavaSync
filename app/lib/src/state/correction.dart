@@ -30,6 +30,8 @@ enum CorrectionTool {
   addRest('Add rest', 'R', 'Drag a box around a missed rest.'),
   addAccidental('Add accidental', 'A',
       'Click a missed accidental to detect it there, or drag a box around it to place it manually.'),
+  addBarline('Add barline', 'L',
+      'Click a missed barline to detect it there (type, staves and repeat dots), or drag along it from top to bottom.'),
   move('Move symbol', null, 'Drag a symbol to move it.'),
   resize('Resize symbol', null,
       'Select a symbol, then drag one of its corners or edges.'),
@@ -57,6 +59,7 @@ enum CorrectionTool {
         addClef => Icons.music_note_outlined,
         addRest => Icons.pause_outlined,
         addAccidental => Icons.tag,
+        addBarline => Icons.view_column_outlined,
         move => Icons.open_with,
         resize => Icons.aspect_ratio,
         delete => Icons.delete_outline,
@@ -75,7 +78,7 @@ enum CorrectionTool {
   MouseCursor get cursor => switch (this) {
         select => SystemMouseCursors.basic,
         pan => SystemMouseCursors.grab,
-        addNotehead || addStem || addBeam || addFlag || addClef || addRest || addAccidental =>
+        addNotehead || addStem || addBeam || addFlag || addClef || addRest || addAccidental || addBarline =>
           SystemMouseCursors.precise,
         move => SystemMouseCursors.move,
         resize => SystemMouseCursors.resizeUpLeftDownRight,
@@ -97,6 +100,7 @@ enum CorrectionTool {
         'C' => LogicalKeyboardKey.keyC,
         'R' => LogicalKeyboardKey.keyR,
         'A' => LogicalKeyboardKey.keyA,
+        'L' => LogicalKeyboardKey.keyL,
         _ => null,
       };
 }
@@ -143,6 +147,7 @@ const Set<CorrectionTool> availableCorrectionTools = {
   CorrectionTool.addClef,
   CorrectionTool.addRest,
   CorrectionTool.addAccidental,
+  CorrectionTool.addBarline,
   CorrectionTool.move,
   CorrectionTool.resize,
   CorrectionTool.delete,
@@ -293,6 +298,7 @@ const regionStageNames = {
   'clefs': 'Clefs',
   'rests': 'Rests',
   'accidentals': 'Accidentals',
+  'barlines': 'Barlines and repeat dots',
 };
 
 /// One detection of a region re-recognition.
@@ -405,8 +411,11 @@ class SymbolDraft {
     Map<String, double>? attributes,
     List<DraftLink>? links,
     this.anchor,
+    List<RecognizedSymbol>? extras,
+    this.extraKind = 'repeat_dot_barline',
   })  : attributes = attributes ?? {},
-        links = links ?? [];
+        links = links ?? [],
+        extras = extras ?? [];
 
   /// From a navasync.proposal/1 document.
   factory SymbolDraft.fromProposal(Map<String, dynamic> j) {
@@ -428,6 +437,13 @@ class SymbolDraft {
               ? DraftLink(l['to'] as String, l['kind'] as String, true, l['reason'] as String? ?? '')
               : DraftLink(l['from'] as String, l['kind'] as String, false, l['reason'] as String? ?? ''),
       ],
+      extras: [
+        for (final x in (j['extra_symbols'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          RecognizedSymbol.fromJson(x['symbol'] as Map<String, dynamic>),
+      ],
+      extraKind: ((j['extra_symbols'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>().firstOrNull?['link_kind']
+              as String?) ??
+          'repeat_dot_barline',
     );
   }
 
@@ -447,6 +463,12 @@ class SymbolDraft {
 
   /// Stem a flag draft hangs from (re-proposed when its count changes).
   String? anchor;
+
+  /// Symbols proposed with it (a barline's repeat dots), added in the same
+  /// transaction and linked to it with [extraKind] when [addExtras].
+  final List<RecognizedSymbol> extras;
+  final String extraKind;
+  bool addExtras = true;
 
   /// Changes the class; a stem's head and free ends follow its direction.
   void setSubtype(String value) {
@@ -506,5 +528,7 @@ List<String> subtypesOf(SymbolKind kind) => switch (kind) {
       SymbolKind.clef => const ['treble', 'bass', 'alto', 'tenor'],
       SymbolKind.rest => const ['whole', 'half', 'quarter', 'eighth', 'sixteenth', 'thirty_second'],
       SymbolKind.accidental => accidentalTypes,
+      SymbolKind.barline => barlineTypes,
+      SymbolKind.repeatDot => const ['dot'],
       SymbolKind.other => const [],
     };

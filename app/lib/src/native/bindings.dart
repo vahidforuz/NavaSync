@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
-const int kExpectedAbiVersion = 3; // 3: accidental recognition (stage 11, view 16, JSON 9-11)
+const int kExpectedAbiVersion = 4; // 4: barlines and measures (stage 12, views 17-18, JSON 12-15)
 
 /// ns_status values.
 abstract final class NsStatus {

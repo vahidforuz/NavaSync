@@ -34,6 +34,7 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_clef_recognition.cpp
   unit/test_rest_recognition.cpp
   unit/test_accidental_recognition.cpp
+  unit/test_barline_recognition.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests
@@ -45,6 +46,7 @@ navasync_add_test_suite(navasync_integration_tests
   integration/test_recognition_pipeline.cpp
   integration/test_correction_pipeline.cpp
   integration/test_accidental_pipeline.cpp
+  integration/test_barline_measures.cpp
 )
 
 # The end-to-end tests also run the command line tool when it is built.

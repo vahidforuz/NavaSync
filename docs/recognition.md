@@ -446,6 +446,135 @@ Known limitations (measured, see [evaluation.md](evaluation.md)):
 * At a 12 px interline, double flats in heavy or narrow fonts are sometimes
   read as flats. The synthetic test allows this (documented in the test).
 
+## Barline and measure detection (step 12)
+
+Sources: `recognition/barline/barline_recognition.{hpp,cpp}` (strokes,
+grouping, types, repeat dots), `recognition/measure/measure.hpp`,
+`measure_reconstruction.cpp` (measures, numbering, symbol association) and
+`measure_export.cpp` (JSON, overlays). The algorithms were written for
+NavaSync. Audiveris (AGPL-3.0) was consulted only as a description of the
+problem, and no code, templates or parameters were taken from it. Every
+length is in interlines `d` of the staff concerned, so the stage does not
+depend on the resolution.
+
+```text
+BarlineRecognizer::recognize(input, context: stems, noteheads, clefs, accidentals)
+  0. staff extents: the detected staves, extended along the page while at
+     least 4 of the 5 lines are inked and at most one space is (gaps up to
+     2 d bridged). Scanned staff lines often fade before the real end.
+  1. candidate columns per staff: columns inked over >= 85 % of the staff
+     height (min_coverage); adjacent columns form one stroke (width <= 0.85 d)
+  2. each stroke is traced up and down on the binary page (gaps <= 0.3 d;
+     1 px of horizontal slack for noisy thin lines) and classified:
+       - ends must reach the outer staff lines (+-0.5 d) of the staff, or of
+         other staves of the same system (a system barline)
+       - free-standing: little ink beside it along the staff (clef, text,
+         accidental strokes), no notehead, flag or beam attached near an end
+         (measured on the staff-free image, line stubs ignored, open noteheads
+         included through the glyph's connected component)
+       - staff lines must run into it (>= 60 % of the lines); a brace,
+         bracket or slur fragment fails this
+       - a stem the stem stage confirmed with a notehead is never taken:
+         the stroke is accepted only with stronger evidence (both ends on
+         staff lines and aligned with a barline on another staff), flagged
+         ambiguous; a manually verified stem is never reclassified
+  3. a stroke stopping just below its staff that continues on the next
+     staff of the system after a gap (<= 3 d, |dx| <= 0.75 d) is joined:
+     an interrupted system barline ("interrupted or faded" warning)
+  4. lines closer than group_gap (1 d) form one barline; a line is heavy if
+     >= 1.8 x the page's thin width (median of the accepted lines) and >= 0.28 d
+  5. repeat dots: compact blobs (0.22-0.8 d) within 1.3 d of the outer line,
+     centred on the 2nd and 3rd spaces (steps 3 and 5 +-0.8 step), in pairs.
+     A single dot just right of a notehead at its height is an augmentation
+     dot; staccato dots (above or below heads) do not form such pairs.
+  6. system starts: dots left of a system-start barline are rejected, and a
+     leading heavy line without dots on the right is a brace or bracket edge
+  7. type from the line pattern and dots (single T, double TT, final TH,
+     start repeat HT+dots right, end repeat dots left+TH, end-start repeat
+     dots on both sides); alternatives and their scores are kept, and a
+     margin < 0.15 between the best two makes the barline ambiguous.
+     A barline on one staff of a multi-staff system with nothing aligned on
+     the other staves is kept but marked ambiguous (confidence x 0.7).
+  8. confidence = sqrt(stroke evidence x type certainty); below
+     min_confidence (0.35) the barline is a rejected candidate (kept with
+     its reason in the report). Ids in reading order (staff, then x).
+```
+
+Barlines become `SymbolType::kBarline` (prefix `L`) with the attributes
+`first_staff`, `last_staff`, `system_start`, `connected`, `interline`,
+`lines` and `line{i}_x/_width/_top_y/_bottom_y/_heavy`; repeat dots are
+`SymbolType::kRepeatDot` (prefix `D`) linked to their barline
+(`repeat_dot_barline`). Manual barlines get no confidence (`null` score).
+
+### Measures
+
+`buildMeasures(graph, staves, transform, page_index, first_measure_index,
+is_first_page)` reconstructs the measures from the graph (detected and
+manual barlines alike), so every correction is reflected at once.
+
+* **Systems.** Staves sharing a `system_index` share measures (a grand
+  staff has one measure across both staves). When the staves' barlines
+  rarely align (fewer than half the boundaries cover every staff), the
+  grouping is marked uncertain and measures are built per staff. Nothing is
+  merged silently.
+* **Boundaries.** Barlines touching the system's staves are clustered by x
+  (tolerance 1 d). A boundary is `observed` (barline ids, type, complete or
+  missing some staves). A system start without a barline, or a system end
+  without one, becomes an `inferred` boundary. It is never presented as a
+  detection: it has no barline id, is drawn dashed orange, and the measure
+  status is `inferred`. Statuses are `resolved`, `partial`, `inferred`
+  and `ambiguous`.
+* **Header.** Clef, key and time signature before the first internal barline
+  belong to the first measure. A start repeat placed after the key signature
+  opens the first measure.
+* **Numbering.** Logical numbers run on through systems and pages
+  (`first_logical_index` = 1 + the measures of earlier pages; the C ABI and
+  GUI mark the numbering `numbering_provisional` while an earlier page has
+  not been through stage 12). Printed measure numbers are not read
+  (`displayed_number` null).
+* **Flags.** An empty measure (no notehead or rest) and a possible pickup
+  (first measure of the first page narrower than 0.6 x the median width)
+  are flagged, never removed.
+* **Symbol association.** The assignment follows the structure, not only x:
+  * a manual pin (`measure_anchor`) wins;
+  * noteheads, rests, clefs and other free symbols go by position on their staff;
+  * stems follow their noteheads;
+  * beams and flags follow their stems;
+  * accidentals follow their notehead;
+  * a beam crossing a boundary is listed with `crosses_boundary`.
+
+  `symbol_measure_associations.json` records the method used: `manual`, `position`, `header`,
+  `notehead` (through a linked notehead) or `stem` (through a linked stem).
+  A symbol whose links point into several measures is marked `ambiguous` and its candidates are listed.
+
+### Outputs
+
+| File | Content |
+|------|---------|
+| `recognized_barlines.json` | `navasync.barlines/1`: barlines (type, staves, lines, dots, score or null, provenance, warnings) and repeat dots |
+| `recognized_measures.json` | `navasync.measures/1`: measures, staff regions, boundaries, symbols, flags; systems with their boundaries |
+| `symbol_measure_associations.json` | `navasync.symbol_measures/1`: per symbol its measure and the method |
+| `barline_recognition_report.json` | `navasync.barline_report/1`: counts by type/status, rejected candidates and dots with reasons, inferred and partial boundaries, timings |
+| `12_barlines.png` | barlines by type (thin/heavy lines, dots, ambiguous dashed) (`--debug` / `--overlays`) |
+| `12_measures.png` | measure regions, logical numbers, inferred boundaries dashed orange (`--debug` / `--overlays`) |
+
+Parameters: `barline.*` (`--list-params`): `min_coverage`, `end_tolerance`,
+`max_gap`, `max_line_width`, `group_gap`, `heavy_ratio`, `min_heavy_width`,
+`dot_min_size`, `dot_max_size`, `dot_max_distance`, `dot_step_tolerance`,
+`side_margin`, `min_confidence`, `ambiguity_margin`,
+`resolve_stem_conflicts`, `keep_rejected`.
+
+### Known limits
+
+* A system-start barline is missed when staff detection merges it with the
+  brace (Bach page, last system: the staff starts at the brace).
+* An open notehead whose ring is broken by staff removal and whose stem
+  stays inside the staff can pass as a single barline when the notehead
+  stage also missed it (2-3 cases in 268 on the synthetic evaluation).
+* Barlines drawn only between staves (Mensurstrich) are not recognised.
+* Printed measure numbers are not read. Multi-measure rests, volta brackets
+  and invisible barlines are not detected.
+
 ## Evaluation
 
 See [evaluation.md](evaluation.md) for the held-out evaluation tool and
@@ -472,6 +601,8 @@ Per page, `recognition/` receives:
 | `10_rests.png` | rests with type and confidence; rejected candidates grey (`--debug` / `--overlays`) |
 | `recognized_accidentals.json`, `accidental_associations.json`, `accidental_recognition_report.json` | accidentals, notehead associations, stage report (when step 11 ran) |
 | `11_accidentals.png` | accidentals by role with notehead arrows (`--debug` / `--overlays`) |
+| `recognized_barlines.json`, `recognized_measures.json`, `symbol_measure_associations.json`, `barline_recognition_report.json` | barlines and repeat dots, measures, symbol-to-measure associations, stage report (when step 12 ran) |
+| `12_barlines.png`, `12_measures.png` | barlines by type and measures with numbers and inferred boundaries (`--debug` / `--overlays`) |
 | `all_detected_symbols.png` | every symbol and relationship (`--debug` / `--overlays`) |
 
 CLI: `--no-recognition`, `--stages LIST`, `--min-confidence X`,

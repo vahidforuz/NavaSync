@@ -12,7 +12,8 @@ enum Stage {
   beamsFlags(8, 'Beams & flags', 'Beam and flag detection with stem links'),
   clefs(9, 'Clefs', 'Clef recognition and staff association'),
   rests(10, 'Rests', 'Rest detection and classification'),
-  accidentals(11, 'Accidental recognition', 'Accidental recognition and notehead association');
+  accidentals(11, 'Accidental recognition', 'Accidental recognition and notehead association'),
+  barlines(12, 'Barline and Measure Detection', 'Barline detection, repeat dots and measure reconstruction');
 
   const Stage(this.id, this.label, this.description);
   final int id;
@@ -43,6 +44,7 @@ enum Stage {
         Stage.clefs => 'clefs',
         Stage.rests => 'rests',
         Stage.accidentals => 'accidentals',
+        Stage.barlines => 'barlines',
       };
 
   bool get isRecognition => id >= Stage.noteheads.id;
@@ -108,7 +110,9 @@ enum ScoreView {
   clefs(13, 'Clef recognition', Stage.clefs, CoordinateSpace.processed),
   rests(14, 'Rest recognition', Stage.rests, CoordinateSpace.processed),
   allSymbols(15, 'Combined recognition (engine render)', Stage.noteheads, CoordinateSpace.processed),
-  accidentals(16, 'Accidental recognition', Stage.accidentals, CoordinateSpace.processed);
+  accidentals(16, 'Accidental recognition', Stage.accidentals, CoordinateSpace.processed),
+  barlines(17, 'Barline detection', Stage.barlines, CoordinateSpace.processed),
+  measures(18, 'Measure reconstruction', Stage.barlines, CoordinateSpace.processed);
 
   const ScoreView(this.code, this.label, this.requires, this.space);
   final int code;
@@ -136,4 +140,8 @@ abstract final class JsonKind {
   static const accidentals = 9; // navasync.accidentals/1
   static const accidentalAssociations = 10; // navasync.accidental_associations/1
   static const accidentalReport = 11; // navasync.accidental_report/1
+  static const barlines = 12; // navasync.barlines/1
+  static const measures = 13; // navasync.measures/1
+  static const symbolMeasures = 14; // navasync.symbol_measures/1
+  static const barlineReport = 15; // navasync.barline_report/1
 }

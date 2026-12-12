@@ -1,6 +1,7 @@
 // Recognition results as delivered by the engine's JSON documents
 // (navasync.symbols/1, navasync.relationships/1, navasync.page/1,
-// navasync.page_status/1, navasync.recognition_report/1).
+// navasync.page_status/1, navasync.recognition_report/1,
+// navasync.measures/1).
 
 import 'dart:ui';
 
@@ -26,6 +27,8 @@ enum SymbolKind {
   clef('clef', 'Clef'),
   rest('rest', 'Rest'),
   accidental('accidental', 'Accidental'),
+  barline('barline', 'Barline'),
+  repeatDot('repeat_dot', 'Repeat dot'),
   other('unknown', 'Other');
 
   const SymbolKind(this.engineName, this.label);
@@ -43,6 +46,7 @@ enum SymbolKind {
         SymbolKind.clef => Stage.clefs,
         SymbolKind.rest => Stage.rests,
         SymbolKind.accidental => Stage.accidentals,
+        SymbolKind.barline || SymbolKind.repeatDot => Stage.barlines,
         SymbolKind.other => null,
       };
 }
@@ -153,7 +157,7 @@ class SymbolRelationship {
       );
   final String from;
   final String to;
-  final String kind; // notehead_stem | beam_stem | flag_stem | clef_staff | accidental_notehead
+  final String kind; // notehead_stem | beam_stem | flag_stem | clef_staff | accidental_notehead | repeat_dot_barline
   final double confidence;
   final bool ambiguous;
 
@@ -203,6 +207,241 @@ enum AccidentalAssociation {
   const AccidentalAssociation(this.engineName, this.label);
   final String engineName;
   final String label;
+}
+
+/// Barline types (subtypes of [SymbolKind.barline]); "unknown" marks a
+/// barline whose line pattern could not be classified.
+const barlineTypes = ['single', 'double', 'final', 'start_repeat', 'end_repeat', 'end_start_repeat', 'unknown'];
+
+String barlineTypeLabel(String type) => switch (type) {
+      'single' => 'Single',
+      'double' => 'Double',
+      'final' => 'Final',
+      'start_repeat' => 'Start repeat',
+      'end_repeat' => 'End repeat',
+      'end_start_repeat' => 'End + start repeat',
+      _ => 'Unknown / ambiguous',
+    };
+
+/// Repeat-dot sides a barline type expects (left, right).
+(bool, bool) barlineDotSides(String type) => switch (type) {
+      'start_repeat' => (false, true),
+      'end_repeat' => (true, false),
+      'end_start_repeat' => (true, true),
+      _ => (false, false),
+    };
+
+/// One vertical line of a barline (attributes line{i}_*).
+class BarlineLine {
+  const BarlineLine(this.x, this.width, this.top, this.bottom, this.heavy);
+  final double x, width, top, bottom;
+  final bool heavy;
+}
+
+/// Barline-specific view of a [RecognizedSymbol] of kind barline.
+extension BarlineView on RecognizedSymbol {
+  int get firstStaff => (attributes['first_staff'] ?? staffIndex.toDouble()).round();
+  int get lastStaff => (attributes['last_staff'] ?? attributes['first_staff'] ?? staffIndex.toDouble()).round();
+  bool get systemStart => (attributes['system_start'] ?? 0) > 0.5;
+  bool get connected => (attributes['connected'] ?? 1) > 0.5;
+  List<BarlineLine> get barlineLines {
+    final n = (attributes['lines'] ?? 0).round();
+    return [
+      for (var i = 0; i < n; i++)
+        BarlineLine(attributes['line${i}_x'] ?? center.dx, attributes['line${i}_width'] ?? 1,
+            attributes['line${i}_top_y'] ?? bounds.top, attributes['line${i}_bottom_y'] ?? bounds.bottom,
+            (attributes['line${i}_heavy'] ?? 0) > 0.5),
+    ];
+  }
+}
+
+/// A measure boundary (navasync.measures/1 "left_boundary"/"right_boundary"
+/// and system "boundaries").
+class MeasureBoundary {
+  MeasureBoundary({
+    required this.key,
+    required this.source,
+    required this.barlineIds,
+    required this.type,
+    required this.staffIds,
+    required this.complete,
+    required this.xLeft,
+    required this.xRight,
+    required this.verified,
+    required this.uncertainty,
+    required this.warnings,
+  });
+  factory MeasureBoundary.fromJson(Map<String, dynamic> j) => MeasureBoundary(
+        key: j['key'] as String? ?? '',
+        source: j['source'] as String? ?? 'observed',
+        barlineIds: (j['barline_ids'] as List<dynamic>? ?? const []).cast<String>(),
+        type: j['type'] as String? ?? 'none',
+        staffIds: (j['staff_ids'] as List<dynamic>? ?? const []).cast<String>(),
+        complete: j['complete'] as bool? ?? true,
+        xLeft: (j['x_left'] as num?)?.toDouble() ?? 0,
+        xRight: (j['x_right'] as num?)?.toDouble() ?? 0,
+        verified: j['verified'] as bool? ?? false,
+        uncertainty: (j['uncertainty'] as num?)?.toDouble() ?? 0,
+        warnings: (j['warnings'] as List<dynamic>? ?? const []).cast<String>(),
+      );
+  final String key;
+
+  /// "observed" (a barline) or "inferred" (a system end without one).
+  final String source;
+  final List<String> barlineIds;
+  final String type;
+  final List<String> staffIds;
+
+  /// False when the barline misses some staves of the system.
+  final bool complete;
+  final double xLeft, xRight; // processed coordinates
+  final bool verified;
+  final double uncertainty;
+  final List<String> warnings;
+
+  bool get inferred => source == 'inferred';
+  double get x => (xLeft + xRight) / 2;
+}
+
+/// The part of a measure on one staff.
+class MeasureRegion {
+  MeasureRegion(this.staffId, this.bounds, this.originalBounds, this.symbolIds);
+  final String staffId;
+  final Rect bounds;
+  final Rect originalBounds;
+  final List<String> symbolIds;
+}
+
+/// One reconstructed measure (navasync.measures/1).
+class Measure {
+  Measure({
+    required this.id,
+    required this.logicalIndex,
+    required this.displayedNumber,
+    required this.systemId,
+    required this.staffIds,
+    required this.left,
+    required this.right,
+    required this.regions,
+    required this.symbolIds,
+    required this.status,
+    required this.uncertainty,
+    required this.verified,
+    required this.possiblePickup,
+    required this.empty,
+    required this.warnings,
+  });
+  factory Measure.fromJson(Map<String, dynamic> j) => Measure(
+        id: j['id'] as String? ?? '',
+        logicalIndex: (j['logical_index'] as num?)?.toInt() ?? 0,
+        displayedNumber: j['displayed_number']?.toString(),
+        systemId: j['system_id'] as String? ?? '',
+        staffIds: (j['staff_ids'] as List<dynamic>? ?? const []).cast<String>(),
+        left: MeasureBoundary.fromJson(j['left_boundary'] as Map<String, dynamic>? ?? const {}),
+        right: MeasureBoundary.fromJson(j['right_boundary'] as Map<String, dynamic>? ?? const {}),
+        regions: [
+          for (final r in (j['regions'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+            MeasureRegion(r['staff_id'] as String? ?? '', _rect(r['bounds'] as Map<String, dynamic>?),
+                _rect(r['original_bounds'] as Map<String, dynamic>?),
+                (r['symbol_ids'] as List<dynamic>? ?? const []).cast<String>()),
+        ],
+        symbolIds: (j['symbol_ids'] as List<dynamic>? ?? const []).cast<String>(),
+        status: j['boundary_status'] as String? ?? 'resolved',
+        uncertainty: (j['uncertainty'] as num?)?.toDouble() ?? 0,
+        verified: j['verified'] as bool? ?? false,
+        possiblePickup: j['possible_pickup'] as bool? ?? false,
+        empty: j['empty'] as bool? ?? false,
+        warnings: (j['warnings'] as List<dynamic>? ?? const []).cast<String>(),
+      );
+
+  final String id;
+
+  /// Logical number in the document (1-based); independent of printed numbers.
+  final int logicalIndex;
+  final String? displayedNumber;
+  final String systemId;
+  final List<String> staffIds;
+  final MeasureBoundary left, right;
+  final List<MeasureRegion> regions;
+  final List<String> symbolIds;
+
+  /// resolved | partial | inferred | ambiguous
+  final String status;
+  final double uncertainty;
+  final bool verified;
+  final bool possiblePickup;
+  final bool empty;
+  final List<String> warnings;
+
+  bool get uncertain => status != 'resolved';
+
+  /// Union of the staff regions in [space].
+  Rect boundsIn(CoordinateSpace space) {
+    Rect? r;
+    for (final g in regions) {
+      final b = space == CoordinateSpace.original ? g.originalBounds : g.bounds;
+      r = r == null ? b : r.expandToInclude(b);
+    }
+    return r ?? Rect.zero;
+  }
+}
+
+/// navasync.measures/1 of a page.
+class MeasureSet {
+  MeasureSet({
+    required this.measures,
+    required this.firstLogicalIndex,
+    required this.provisional,
+    required this.unassigned,
+    required this.uncertainSystems,
+    required this.warnings,
+  });
+  factory MeasureSet.fromJson(Map<String, dynamic> j) {
+    final uncertain = <String>{};
+    for (final sy in (j['systems'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) {
+      if (sy['grouping_uncertain'] as bool? ?? false) uncertain.add(sy['system_id'] as String? ?? '');
+    }
+    return MeasureSet(
+      measures: [
+        for (final m in (j['measures'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) Measure.fromJson(m),
+      ],
+      firstLogicalIndex: (j['first_logical_index'] as num?)?.toInt() ?? 1,
+      provisional: j['numbering_provisional'] as bool? ?? false,
+      unassigned: (j['unassigned_symbol_ids'] as List<dynamic>? ?? const []).cast<String>(),
+      uncertainSystems: uncertain,
+      warnings: (j['warnings'] as List<dynamic>? ?? const []).cast<String>(),
+    );
+  }
+  final List<Measure> measures;
+  final int firstLogicalIndex;
+
+  /// True when earlier pages have not been processed to stage 12, so the
+  /// logical numbers may still change.
+  final bool provisional;
+  final List<String> unassigned;
+  final Set<String> uncertainSystems;
+  final List<String> warnings;
+
+  Measure? byId(String id) {
+    for (final m in measures) {
+      if (m.id == id) return m;
+    }
+    return null;
+  }
+
+  /// The measure symbol [id] is assigned to.
+  Measure? ofSymbol(String id) {
+    for (final m in measures) {
+      if (m.symbolIds.contains(id)) return m;
+    }
+    return null;
+  }
+
+  /// Measures bounded by barline [id].
+  List<Measure> ofBarline(String id) => [
+        for (final m in measures)
+          if (m.left.barlineIds.contains(id) || m.right.barlineIds.contains(id)) m,
+      ];
 }
 
 /// One staff line as sampled by the engine (processed coordinates).
@@ -355,8 +594,9 @@ class PageRecognition {
     this.report,
     this.symbolsJson,
     this.relationshipsJson,
+    this.measuresJson,
     this.restored = false,
-  }) {
+  }) : measures = measuresJson == null ? null : MeasureSet.fromJson(measuresJson) {
     for (final s in symbols) {
       _byId[s.id] = s;
     }
@@ -372,6 +612,10 @@ class PageRecognition {
   final Map<String, dynamic>? report;
   final Map<String, dynamic>? symbolsJson;
   final Map<String, dynamic>? relationshipsJson;
+
+  /// navasync.measures/1 (stage 12) and its parsed form.
+  final Map<String, dynamic>? measuresJson;
+  final MeasureSet? measures;
 
   /// True when this data comes from a project file rather than the engine.
   final bool restored;
@@ -460,6 +704,42 @@ class PageRecognition {
     if (manual && links == 1) return AccidentalAssociation.manual;
     if (ambiguous || links > 1) return AccidentalAssociation.ambiguous;
     return AccidentalAssociation.associated;
+  }
+
+  /// Repeat dots linked to barline [id].
+  List<String> repeatDotsOf(String id) => [
+        for (final r in relationships)
+          if (r.kind == 'repeat_dot_barline' && r.to == id) r.from,
+      ];
+
+  /// The barline repeat dot [id] belongs to.
+  String? dotBarline(String id) {
+    for (final r in relationships) {
+      if (r.kind == 'repeat_dot_barline' && r.from == id) return r.to;
+    }
+    return null;
+  }
+
+  /// Interpretation warnings of a barline (follow corrections; computed here
+  /// like [accidentalWarnings]).
+  List<String> barlineWarnings(RecognizedSymbol b) {
+    final out = <String>[];
+    if (b.subtype == 'unknown' || !barlineTypes.contains(b.subtype)) out.add('type not determined');
+    if (b.status == 'ambiguous' && !b.verified) {
+      out.add(b.alternatives.isEmpty
+          ? 'classification ambiguous'
+          : 'classification ambiguous with ${b.alternatives.first.label}');
+    }
+    final dots = [for (final id in repeatDotsOf(b.id)) symbol(id)].whereType<RecognizedSymbol>().toList();
+    final (wantLeft, wantRight) = barlineDotSides(b.subtype);
+    final left = dots.where((d) => d.center.dx < b.center.dx).length;
+    final right = dots.length - left;
+    if (wantLeft && left == 0) out.add('repeat dots expected on the left are missing');
+    if (wantRight && right == 0) out.add('repeat dots expected on the right are missing');
+    if (!wantLeft && left > 0) out.add('repeat dots on the left do not match the type');
+    if (!wantRight && right > 0) out.add('repeat dots on the right do not match the type');
+    if (b.lastStaff < b.firstStaff) out.add('staff range is inverted');
+    return out;
   }
 
   /// Symbols connected to [id] through relationships, up to [depth] hops

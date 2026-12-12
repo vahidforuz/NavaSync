@@ -19,6 +19,7 @@ std::string_view toString(SymbolType type) noexcept {
     case SymbolType::kKeySignature: return "key_signature";
     case SymbolType::kTimeSignature: return "time_signature";
     case SymbolType::kLedgerLine: return "ledger_line";
+    case SymbolType::kRepeatDot: return "repeat_dot";
     case SymbolType::kUnknown: break;
   }
   return "unknown";
@@ -37,6 +38,7 @@ char idPrefix(SymbolType type) noexcept {
     case SymbolType::kKeySignature: return 'K';
     case SymbolType::kTimeSignature: return 'T';
     case SymbolType::kLedgerLine: return 'G';
+    case SymbolType::kRepeatDot: return 'D';
     case SymbolType::kUnknown: break;
   }
   return 'U';
@@ -48,7 +50,7 @@ std::optional<SymbolId> SymbolId::parse(std::string_view text) {
   if (text.size() < 2) return std::nullopt;
   SymbolType type = SymbolType::kUnknown;
   bool found = false;
-  for (int t = 0; t <= static_cast<int>(SymbolType::kLedgerLine); ++t) {
+  for (int t = 0; t <= static_cast<int>(kLastSymbolType); ++t) {
     if (idPrefix(static_cast<SymbolType>(t)) == text[0]) {
       type = static_cast<SymbolType>(t);
       found = true;
@@ -87,6 +89,7 @@ std::string_view toString(RelationshipKind kind) noexcept {
     case RelationshipKind::kFlagStem: return "flag_stem";
     case RelationshipKind::kClefStaff: return "clef_staff";
     case RelationshipKind::kAccidentalNotehead: return "accidental_notehead";
+    case RelationshipKind::kRepeatDotBarline: return "repeat_dot_barline";
   }
   return "unknown";
 }

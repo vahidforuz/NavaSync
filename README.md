@@ -10,6 +10,11 @@ application through a C ABI and Dart FFI.
 > Step 11 adds accidentals (sharp, flat, natural, double sharp, double flat)
 > with their notehead association, preliminary key-signature context and
 > manual correction.
+> Step 12 adds barlines (single, double, final, start/end/end-start repeat,
+> with repeat dots) and reconstructs measures: shared across grand staves,
+> numbered across systems and pages, with inferred boundaries and pickup or
+> empty measures flagged. Barlines and measure assignments can be corrected
+> in the GUI.
 > Pitch/duration semantics, MusicXML export, editing and audio
 > synchronisation are out of scope so far.
 
@@ -28,6 +33,7 @@ application through a C ABI and Dart FFI.
 | 9 | Clef recognition and staff association | `feature/09-clef-recognition` |
 | 10 | Rest detection and classification, phase-2 evaluation | `feature/10-rest-recognition` |
 | 11 | Accidental recognition and interactive notehead association | `feature/11-accidental-recognition` |
+| 12 | Barline detection and musical measure reconstruction | `feature/12-barline-measure-detection` |
 
 See [docs/architecture.md](docs/architecture.md) for the design,
 [docs/recognition.md](docs/recognition.md) for symbol recognition,
@@ -112,7 +118,7 @@ build/default/tools/navasync-cli score.pdf -o out --pages 1,3-4 \
     --no-deskew
 
 # Symbol recognition: selected stages, tuned parameters, overlays only.
-build/default/tools/navasync-cli score.png -o out --stages noteheads,stems,beams_flags,clefs,rests,accidentals \
+build/default/tools/navasync-cli score.png -o out --stages noteheads,stems,beams_flags,clefs,rests,accidentals,barlines \
     --overlays --min-confidence 0.5 --param notehead.opening_size=0.6 \
     --param stem.max_gap=0.4
 build/default/tools/navasync-cli --list-params   # recognition parameters
@@ -132,7 +138,11 @@ out/page-001/recognition/symbol_relationships.json   symbol relationships
 out/page-001/recognition/recognition_report.json     counts, confidences, timings
 out/page-001/recognition/recognized_accidentals.json, accidental_associations.json,
                          accidental_recognition_report.json  (when step 11 ran)
-out/page-001/recognition/06_noteheads.png … 11_accidentals.png, all_detected_symbols.png  (--debug/--overlays)
+out/page-001/recognition/recognized_barlines.json, recognized_measures.json,
+                         symbol_measure_associations.json,
+                         barline_recognition_report.json  (when step 12 ran)
+out/page-001/recognition/06_noteheads.png … 12_barlines.png, 12_measures.png,
+                         all_detected_symbols.png  (--debug/--overlays)
 ```
 
 Debug images: original, grayscale, normalized (contrast), binary, deskewed,
