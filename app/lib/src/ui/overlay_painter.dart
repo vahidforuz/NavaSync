@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import '../models/pipeline.dart';
 import '../models/recognition.dart';
 import '../state/app_state.dart';
+import '../state/correction.dart';
 import 'theme.dart';
 
 class OverlayPainter extends CustomPainter {
@@ -28,6 +29,8 @@ class OverlayPainter extends CustomPainter {
     required this.associated,
     required this.hovered,
     required this.scale,
+    this.colorMode = OverlayColorMode.symbolType,
+    this.lowConfidenceThreshold = 0.6,
   });
 
   final PageRecognition page;
@@ -39,6 +42,8 @@ class OverlayPainter extends CustomPainter {
   final Set<String> associated;
   final String? hovered;
   final double scale; // current zoom, keeps strokes and labels legible
+  final OverlayColorMode colorMode;
+  final double lowConfidenceThreshold;
 
   bool _on(OverlayLayer l) => layers[l] ?? false;
 
@@ -96,7 +101,9 @@ class OverlayPainter extends CustomPainter {
       final layer = OverlayLayer.forKind(s.kind);
       if (layer != null && !_on(layer)) continue;
       final r = s.boundsIn(space);
-      final color = symbolColor(s.kind);
+      final status = CorrectionStatus.of(s, lowConfidenceThreshold);
+      final byStatus = colorMode == OverlayColorMode.correctionStatus;
+      final color = byStatus ? status.color : symbolColor(s.kind);
       final isSel = selection.contains(s.id);
       final isAssoc = associated.contains(s.id);
       final isHover = hovered == s.id;
@@ -105,11 +112,13 @@ class OverlayPainter extends CustomPainter {
       boxPaint
         ..color = color.withValues(alpha: opacity)
         ..strokeWidth = math.max(1.0, 1.5 * px);
-      if (s.status != 'recognized') {
+      final dashed = byStatus ? status == CorrectionStatus.lowConfidence : s.status != 'recognized';
+      if (dashed) {
         _dashedRect(canvas, r, boxPaint, 3 * px);
       } else {
         canvas.drawRect(r, boxPaint);
       }
+      if (s.verified) _check(canvas, r, px);
       if (isAssoc || isSel || isHover) {
         final hp = Paint()
           ..style = PaintingStyle.stroke
@@ -119,13 +128,29 @@ class OverlayPainter extends CustomPainter {
       }
       final parts = <String>[
         if (_on(OverlayLayer.labels)) s.id,
-        if (_on(OverlayLayer.confidence)) s.confidence.toStringAsFixed(2),
+        if (_on(OverlayLayer.confidence)) s.hasConfidence ? s.confidence.toStringAsFixed(2) : 'manual',
       ];
       if (parts.isNotEmpty && (scale > 0.35 || isSel)) {
         _label(canvas, parts.join(' '), r.topLeft + Offset(0, -12 * px), color, px);
       }
     }
 
+  }
+
+  /// Small check mark at the top-right corner of a verified symbol.
+  void _check(Canvas canvas, Rect r, double px) {
+    final o = r.topRight + Offset(-1 * px, 1 * px);
+    final u = 3.0 * px;
+    final path = Path()
+      ..moveTo(o.dx - 3 * u, o.dy + 1.5 * u)
+      ..lineTo(o.dx - 1.8 * u, o.dy + 2.7 * u)
+      ..lineTo(o.dx, o.dy);
+    canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, 2 * px)
+          ..color = CorrectionStatus.verified.color.withValues(alpha: opacity));
   }
 
   void _label(Canvas canvas, String text, Offset at, Color color, double px) {
@@ -169,6 +194,8 @@ class OverlayPainter extends CustomPainter {
       old.visible != visible ||
       old.hovered != hovered ||
       old.scale != scale ||
+      old.colorMode != colorMode ||
+      old.lowConfidenceThreshold != lowConfidenceThreshold ||
       old.selection.length != selection.length ||
       !old.selection.containsAll(selection) ||
       old.associated.length != associated.length ||

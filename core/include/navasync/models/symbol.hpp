@@ -81,6 +81,16 @@ enum class RecognitionStatus : int {
 };
 std::string_view toString(RecognitionStatus status) noexcept;
 
+/// Where a symbol comes from. Values are serialised ("automatic", "manual");
+/// never renumber.
+enum class SymbolOrigin : int {
+  kAutomatic = 0,  // produced by a recogniser (possibly corrected since: user_edited)
+  kManual = 1,     // added by a user during manual correction
+};
+std::string_view toString(SymbolOrigin origin) noexcept;
+/// Parse "automatic"/"manual"; false if unknown.
+bool parseSymbolOrigin(std::string_view text, SymbolOrigin& origin);
+
 /// A symbol in the common, recogniser-independent representation consumed by
 /// later stages (pitch, rhythm, MusicXML) and by future editing tools.
 ///
@@ -108,9 +118,14 @@ struct MusicalSymbol {
   /// numeric; booleans are 0/1. Kept generic so that later stages and
   /// editing tools can read them without knowing every recogniser.
   std::vector<std::pair<std::string, double>> attributes;
-  /// True when the symbol was created or changed by a user (future manual
-  /// correction); recognisers always set false.
+  /// True when the symbol was created or changed by a user during manual
+  /// correction; recognisers always set false.
   bool user_edited = false;
+  /// Automatic detection or manual addition. Manual symbols carry no
+  /// recognition confidence (`confidence` is 0 and serialised as null).
+  SymbolOrigin origin = SymbolOrigin::kAutomatic;
+  /// Confirmed as correct by a user.
+  bool verified = false;
 
   /// Value of an attribute, or `fallback` when absent.
   [[nodiscard]] double attribute(std::string_view key, double fallback = 0.0) const;

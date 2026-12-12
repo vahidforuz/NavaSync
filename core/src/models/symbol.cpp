@@ -133,6 +133,21 @@ bool SymbolGraph::remove(const SymbolId& id) {
   return true;
 }
 
+std::string_view toString(SymbolOrigin origin) noexcept {
+  switch (origin) {
+    case SymbolOrigin::kAutomatic: return "automatic";
+    case SymbolOrigin::kManual: return "manual";
+  }
+  return "automatic";
+}
+
+bool parseSymbolOrigin(std::string_view text, SymbolOrigin& origin) {
+  if (text == "automatic") origin = SymbolOrigin::kAutomatic;
+  else if (text == "manual") origin = SymbolOrigin::kManual;
+  else return false;
+  return true;
+}
+
 BoundingBox mapRectToSource(const CoordinateTransform& t, const BoundingBox& r) {
   if (t.isIdentity()) return r;
   const cv::Point2d corners[4] = {{static_cast<double>(r.x), static_cast<double>(r.y)},

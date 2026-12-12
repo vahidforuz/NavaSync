@@ -35,7 +35,10 @@ SymbolRecognizer::recognize(input)
   coordinates (`original_bounds`/`original_center`, mapped through the
   inverse deskew transform), confidence, `alternatives` (other labels with
   their scores), numeric `attributes` (kind-specific measurements such as
-  `staff_step`) and a `user_edited` flag for future manual correction.
+  `staff_step`) and provenance for manual correction (see
+  [correction.md](correction.md)): `origin` (`automatic` or `manual`),
+  `user_edited` (changed by a user) and `verified`. Manual symbols have no
+  recognition confidence; it is serialised as `null`.
 * `SymbolRelationship`: directed `from → to` with a kind
   (`notehead_stem`, `beam_stem`, `flag_stem`), a confidence and an
   `ambiguous` flag; competing candidate relationships are all kept.

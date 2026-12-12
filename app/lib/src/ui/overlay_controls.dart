@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/recognition.dart';
 import '../state/app_state.dart';
+import '../state/correction.dart';
 import 'app_scope.dart';
 import 'theme.dart';
 
@@ -39,6 +40,26 @@ class OverlayControls extends StatelessWidget {
                 ? const SizedBox(width: 14)
                 : Container(width: 14, height: 14, decoration: BoxDecoration(color: layerColor(l), borderRadius: BorderRadius.circular(3))),
           ),
+        const Divider(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: Text('Colour symbols', style: theme.textTheme.labelMedium),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: SegmentedButton<OverlayColorMode>(
+            key: const ValueKey('color-mode'),
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: OverlayColorMode.symbolType, label: Text('By type')),
+              ButtonSegment(value: OverlayColorMode.correctionStatus, label: Text('By correction status')),
+            ],
+            selected: {s.colorMode},
+            onSelectionChanged: (v) => s.setColorMode(v.first),
+          ),
+        ),
+        const CorrectionLegend(),
+        const Divider(),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: Text('Overlay opacity ${(s.overlayOpacity * 100).round()}%', style: theme.textTheme.labelMedium),
@@ -62,4 +83,58 @@ class OverlayControls extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Legend and visibility switches of the correction states. The colours are
+/// used when symbols are coloured by correction status; the switches filter
+/// symbols in either colour mode.
+class CorrectionLegend extends StatelessWidget {
+  const CorrectionLegend({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final c in CorrectionStatus.values)
+          CheckboxListTile(
+            key: ValueKey('status-toggle-${c.name}'),
+            dense: true,
+            value: s.statusLayers[c] ?? true,
+            onChanged: (v) => s.setStatusLayer(c, v ?? true),
+            title: Text(c.label),
+            secondary: _Swatch(color: c.color, dashed: c == CorrectionStatus.lowConfidence, check: c == CorrectionStatus.verified),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: Text(
+            'Low confidence: below ${s.lowConfidenceThreshold.toStringAsFixed(2)} (Inspector). '
+            'Selected symbols get a highlighted outline; dashed links are ambiguous relationships.',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Swatch extends StatelessWidget {
+  const _Swatch({required this.color, this.dashed = false, this.check = false});
+  final Color color;
+  final bool dashed;
+  final bool check;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 16,
+        height: 14,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.15),
+          border: Border.all(color: color, width: dashed ? 1 : 2),
+          borderRadius: BorderRadius.circular(2),
+        ),
+        child: check ? Icon(Icons.check, size: 11, color: color) : (dashed ? Icon(Icons.more_horiz, size: 11, color: color) : null),
+      );
 }

@@ -108,3 +108,30 @@ TEST(RecognitionConfig, StageSelection) {
   c.enabled = false;
   EXPECT_FALSE(c.stageEnabled(RecognitionStage::kNoteheads));
 }
+
+TEST(SymbolModel, ProvenanceIsSerialised) {
+  SymbolRecognitionResult r;
+  MusicalSymbol automatic;
+  automatic.id = {SymbolType::kNotehead, 1};
+  automatic.type = SymbolType::kNotehead;
+  automatic.confidence = 0.8;
+  MusicalSymbol manual = automatic;
+  manual.id = {SymbolType::kNotehead, 2};
+  manual.origin = SymbolOrigin::kManual;
+  manual.user_edited = true;
+  manual.verified = true;
+  manual.confidence = 0.0;
+  r.graph.add(automatic);
+  r.graph.add(manual);
+  const std::string json = recognizedSymbolsToJson(r, 0);
+  EXPECT_NE(json.find(R"("confidence":0.8)"), std::string::npos) << json;
+  EXPECT_NE(json.find(R"("origin":"automatic","verified":false)"), std::string::npos) << json;
+  // No artificial confidence for manual symbols.
+  EXPECT_NE(json.find(R"("confidence":null)"), std::string::npos) << json;
+  EXPECT_NE(json.find(R"("user_edited":true,"origin":"manual","verified":true)"), std::string::npos) << json;
+
+  SymbolOrigin o = SymbolOrigin::kAutomatic;
+  EXPECT_TRUE(parseSymbolOrigin("manual", o));
+  EXPECT_EQ(o, SymbolOrigin::kManual);
+  EXPECT_FALSE(parseSymbolOrigin("other", o));
+}

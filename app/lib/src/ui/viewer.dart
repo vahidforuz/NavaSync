@@ -178,7 +178,7 @@ class _PaneBody extends StatelessWidget {
         minScale: 0.02,
         maxScale: 16,
         boundaryMargin: const EdgeInsets.all(double.infinity),
-        panEnabled: s.tool == ViewerTool.pan,
+        panEnabled: s.panActive,
         child: SizedBox(
           width: image.width.toDouble(),
           height: image.height.toDouble(),
@@ -263,6 +263,8 @@ class ScoreOverlay extends StatelessWidget {
             associated: associated,
             hovered: s.hovered,
             scale: s.zoom,
+            colorMode: s.colorMode,
+            lowConfidenceThreshold: s.lowConfidenceThreshold,
           ),
         ),
       ),

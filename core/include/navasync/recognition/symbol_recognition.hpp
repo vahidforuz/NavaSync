@@ -125,6 +125,10 @@ class SymbolRecognizer {
 /// status, staff, bounds and centre in deskewed and original coordinates,
 /// confidence, alternatives, attributes).
 std::string recognizedSymbolsToJson(const SymbolRecognitionResult& result, int indent = 2);
+class JsonWriter;
+/// One symbol object as written in `navasync.symbols/1` (for embedding in
+/// other documents, e.g. correction sets).
+void writeSymbolJson(JsonWriter& writer, const MusicalSymbol& symbol);
 /// `navasync.relationships/1`: the relationships of the graph.
 std::string symbolRelationshipsToJson(const SymbolRecognitionResult& result, int indent = 2);
 /// `navasync.recognition_report/1`: stages, timings, counts per type,

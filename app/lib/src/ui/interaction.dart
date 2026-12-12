@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 
 import '../models/pipeline.dart';
 import '../state/app_state.dart';
+import '../state/correction.dart';
 import 'app_scope.dart';
 import 'overlay_painter.dart';
 
@@ -36,10 +37,18 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final space = widget.view.space;
-    final selecting = s.tool == ViewerTool.select;
+    final selecting = s.correcting ? s.correctionTool == CorrectionTool.select : s.tool == ViewerTool.select;
+    final MouseCursor cursor;
+    if (s.correcting) {
+      cursor = s.correctionTool == CorrectionTool.select && s.hovered != null
+          ? SystemMouseCursors.click
+          : s.correctionTool.cursor;
+    } else {
+      cursor = selecting ? SystemMouseCursors.precise : (s.hovered != null ? SystemMouseCursors.click : MouseCursor.defer);
+    }
     return MouseRegion(
       key: ValueKey('interaction-${widget.view.name}'),
-      cursor: selecting ? SystemMouseCursors.precise : (s.hovered != null ? SystemMouseCursors.click : MouseCursor.defer),
+      cursor: cursor,
       onHover: (e) => s.setHovered(s.symbolAt(e.localPosition, space, tolerance: 3 / s.zoom)),
       onExit: (_) => s.setHovered(null),
       child: Listener(

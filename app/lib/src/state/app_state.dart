@@ -17,6 +17,7 @@ import '../models/pipeline.dart';
 import '../models/recognition.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
+import 'correction.dart';
 import 'log.dart';
 
 const String kAppVersion = '0.1.0';
@@ -135,6 +136,24 @@ class AppState extends ChangeNotifier {
   final Set<String> selection = {};
   String? hovered;
   final Set<SymbolKind> visibleKinds = {...SymbolKind.values};
+
+  // Manual correction (see correction.dart). Inspection is read-only.
+  InteractionMode mode = InteractionMode.inspection;
+  CorrectionTool correctionTool = CorrectionTool.select;
+  OverlayColorMode colorMode = OverlayColorMode.symbolType;
+  final Map<CorrectionStatus, bool> statusLayers = {for (final c in CorrectionStatus.values) c: true};
+  bool get correcting => mode == InteractionMode.correction;
+
+  /// Feedback of the last correction operation (shown in the toolbar).
+  String? correctionMessage;
+
+  /// Correction history of the current page.
+  CorrectionInfo get corrections => CorrectionInfo.empty;
+  void undoCorrection() {}
+  void redoCorrection() {}
+
+  /// True when panning the page with the primary button is active.
+  bool get panActive => correcting ? correctionTool == CorrectionTool.pan : tool == ViewerTool.pan;
   double minConfidence = 0.0;
   double lowConfidenceThreshold = 0.6;
 
@@ -683,6 +702,47 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Enters or leaves correction mode. Recognition results are untouched;
+  /// leaving only resets the active tool.
+  void setMode(InteractionMode m) {
+    if (mode == m) return;
+    mode = m;
+    correctionTool = CorrectionTool.select;
+    correctionMessage = null;
+    addLog(LogLevel.info, 'app', m == InteractionMode.correction ? 'Correction mode on' : 'Correction mode off');
+    notifyListeners();
+  }
+
+  /// Escape in correction mode: abandons the operation in progress, then
+  /// returns to the selection tool, then clears the selection.
+  void cancelCorrectionOperation() {
+    if (correctionMessage != null) {
+      correctionMessage = null;
+    } else if (correctionTool != CorrectionTool.select) {
+      correctionTool = CorrectionTool.select;
+    } else {
+      selection.clear();
+    }
+    notifyListeners();
+  }
+
+  void setCorrectionTool(CorrectionTool t) {
+    if (!correcting) mode = InteractionMode.correction;
+    correctionTool = t;
+    correctionMessage = null;
+    notifyListeners();
+  }
+
+  void setColorMode(OverlayColorMode m) {
+    colorMode = m;
+    notifyListeners();
+  }
+
+  void setStatusLayer(CorrectionStatus c, bool on) {
+    statusLayers[c] = on;
+    notifyListeners();
+  }
+
   void setThemeMode(ThemeMode m) {
     themeMode = m;
     notifyListeners();
@@ -768,7 +828,9 @@ class AppState extends ChangeNotifier {
 
   bool symbolVisible(RecognizedSymbol s) {
     if (!visibleKinds.contains(s.kind)) return false;
-    if (s.confidence < minConfidence) return false;
+    // Manual symbols have no confidence: the threshold does not apply.
+    if (s.hasConfidence && s.confidence < minConfidence) return false;
+    if (!(statusLayers[CorrectionStatus.of(s, lowConfidenceThreshold)] ?? true)) return false;
     final layer = OverlayLayer.forKind(s.kind);
     return layer == null || (overlays[layer] ?? true);
   }
@@ -842,7 +904,10 @@ class AppState extends ChangeNotifier {
   }
 
   List<RecognizedSymbol> get lowConfidenceSymbols {
-    final list = [for (final s in visibleSymbols) if (s.confidence < lowConfidenceThreshold || s.status != 'recognized') s];
+    final list = [
+      for (final s in visibleSymbols)
+        if (!s.verified && s.hasConfidence && (s.confidence < lowConfidenceThreshold || s.status != 'recognized')) s
+    ];
     list.sort((a, b) {
       final sa = a.staffIndex.compareTo(b.staffIndex);
       return sa != 0 ? sa : a.center.dx.compareTo(b.center.dx);
@@ -881,6 +946,8 @@ class AppState extends ChangeNotifier {
 
   Map<String, dynamic> workspaceToJson() => {
         'current_page': currentPage,
+        'color_mode': colorMode.name,
+        'status_layers': {for (final e in statusLayers.entries) e.key.name: e.value},
         'primary_view': primaryView.name,
         'secondary_view': secondaryView.name,
         'side_by_side': sideBySide,
@@ -901,6 +968,13 @@ class AppState extends ChangeNotifier {
 
   void applyWorkspace(Map<String, dynamic> w) {
     T? pick<T>(String k) => w[k] is T ? w[k] as T : null;
+    for (final m in OverlayColorMode.values) {
+      if (m.name == w['color_mode']) colorMode = m;
+    }
+    final sl = pick<Map<String, dynamic>>('status_layers');
+    for (final c in CorrectionStatus.values) {
+      if (sl?[c.name] is bool) statusLayers[c] = sl![c.name] as bool;
+    }
     ScoreView? view(String? n) {
       for (final v in ScoreView.values) {
         if (v.name == n) return v;

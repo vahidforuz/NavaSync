@@ -68,6 +68,9 @@ class RecognizedSymbol {
     required this.alternatives,
     required this.attributes,
     required this.userEdited,
+    this.origin = 'automatic',
+    this.verified = false,
+    this.hasConfidence = true,
   });
 
   factory RecognizedSymbol.fromJson(Map<String, dynamic> j) => RecognizedSymbol(
@@ -78,7 +81,9 @@ class RecognizedSymbol {
         status: j['status'] as String? ?? 'recognized',
         pageIndex: (j['page_index'] as num?)?.toInt() ?? 0,
         staffIndex: (j['staff_index'] as num?)?.toInt() ?? -1,
+        // Manual symbols have no recognition confidence (null).
         confidence: (j['confidence'] as num?)?.toDouble() ?? 0,
+        hasConfidence: j['confidence'] != null,
         bounds: _rect(j['bounds'] as Map<String, dynamic>?),
         center: _point(j['center'] as List<dynamic>?),
         originalBounds: _rect(j['original_bounds'] as Map<String, dynamic>?),
@@ -92,6 +97,8 @@ class RecognizedSymbol {
             e.key: (e.value as num).toDouble(),
         },
         userEdited: j['user_edited'] as bool? ?? false,
+        origin: j['origin'] as String? ?? 'automatic',
+        verified: j['verified'] as bool? ?? false,
       );
 
   final String id;
@@ -109,6 +116,24 @@ class RecognizedSymbol {
   final List<Alternative> alternatives;
   final Map<String, double> attributes;
   final bool userEdited;
+
+  /// "automatic" (a recogniser) or "manual" (added by a user).
+  final String origin;
+
+  /// Confirmed as correct by a user.
+  final bool verified;
+
+  /// False for manual symbols, which carry no recognition confidence.
+  final bool hasConfidence;
+
+  bool get isManual => origin == 'manual';
+
+  /// Human-readable provenance.
+  String get provenance => isManual
+      ? 'manually added'
+      : userEdited
+          ? 'automatic, modified by the user'
+          : 'automatic detection';
 
   Rect boundsIn(CoordinateSpace space) => space == CoordinateSpace.original ? originalBounds : bounds;
   Offset centerIn(CoordinateSpace space) => space == CoordinateSpace.original ? originalCenter : center;

@@ -9,9 +9,11 @@ import 'package:path/path.dart' as p;
 
 import '../models/pipeline.dart';
 import '../state/app_state.dart';
+import '../state/correction.dart';
 import 'actions.dart';
 import 'app_scope.dart';
 import 'bottom_panel.dart';
+import 'correction_toolbar.dart';
 import 'left_sidebar.dart';
 import 'parameters_dialog.dart';
 import 'right_sidebar.dart';
@@ -68,6 +70,7 @@ class _WorkspaceState extends State<Workspace> {
                 const Divider(height: 1),
                 MainToolbar(commands: cmd),
                 const Divider(height: 1),
+                if (s.correcting && s.hasDocument) ...[const CorrectionToolbar(), const Divider(height: 1)],
                 Expanded(child: _Body(state: s)),
                 StatusBar(state: s),
               ],
@@ -87,7 +90,19 @@ Map<ShortcutActivator, VoidCallback> buildShortcuts(AppCommands cmd, AppState s)
       const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true): () => cmd.saveProject(saveAs: true),
       const SingleActivator(LogicalKeyboardKey.f5): cmd.runPage,
       const SingleActivator(LogicalKeyboardKey.f5, shift: true): cmd.runAll,
-      const SingleActivator(LogicalKeyboardKey.escape): () => s.running ? cmd.stop() : s.clearSelection(),
+      const SingleActivator(LogicalKeyboardKey.escape): () => s.running
+          ? cmd.stop()
+          : s.correcting
+              ? s.cancelCorrectionOperation()
+              : s.clearSelection(),
+      const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
+        if (s.hasDocument) s.setMode(s.correcting ? InteractionMode.inspection : InteractionMode.correction);
+      },
+      // Single-letter tool keys exist only in correction mode.
+      if (s.correcting)
+        for (final t in CorrectionTool.values)
+          if (t.logicalKey != null && availableCorrectionTools.contains(t))
+            SingleActivator(t.logicalKey!): () => s.setCorrectionTool(t),
       const SingleActivator(LogicalKeyboardKey.pageUp): cmd.previousPage,
       const SingleActivator(LogicalKeyboardKey.pageDown): cmd.nextPage,
       const SingleActivator(LogicalKeyboardKey.equal, control: true): () => s.zoomBy(1.25),
@@ -337,6 +352,16 @@ List<Widget> editMenu(BuildContext context, AppCommands cmd) {
   final has = s.current?.symbols.isNotEmpty ?? false;
   return [
     MenuItemButton(
+      key: const ValueKey('menu-correction-mode'),
+      leadingIcon: Icon(s.correcting ? Icons.check_box : Icons.check_box_outline_blank, size: 18),
+      shortcut: const SingleActivator(LogicalKeyboardKey.keyE, control: true),
+      onPressed: s.hasDocument
+          ? () => s.setMode(s.correcting ? InteractionMode.inspection : InteractionMode.correction)
+          : null,
+      child: const Text('Correction mode'),
+    ),
+    const Divider(),
+    MenuItemButton(
       leadingIcon: const Icon(Icons.select_all, size: 18),
       shortcut: const SingleActivator(LogicalKeyboardKey.keyA, control: true),
       onPressed: has ? s.selectAll : null,
@@ -523,6 +548,23 @@ List<Widget> toolbarViewExtras(BuildContext context) {
   final s = AppScope.of(context);
   return [
     const SizedBox(height: 24, child: VerticalDivider(width: 12)),
+    Tooltip(
+      message: s.correcting
+          ? 'Back to read-only inspection (Ctrl+E)'
+          : 'Correct recognition results: add, move, delete and link symbols (Ctrl+E)',
+      child: FilterChip(
+        key: const ValueKey('tb-correct'),
+        avatar: const Icon(Icons.edit_note, size: 18),
+        label: const Text('Correct'),
+        selected: s.correcting,
+        visualDensity: VisualDensity.compact,
+        onSelected: s.hasDocument
+            ? (v) => s.setMode(v ? InteractionMode.correction : InteractionMode.inspection)
+            : null,
+      ),
+    ),
+    if (!s.correcting) ...[
+    const SizedBox(width: 8),
     SegmentedButton<ViewerTool>(
       key: const ValueKey('tb-tool'),
       showSelectedIcon: false,
@@ -534,6 +576,7 @@ List<Widget> toolbarViewExtras(BuildContext context) {
       selected: {s.tool},
       onSelectionChanged: (v) => s.setTool(v.first),
     ),
+    ],
   ];
 }
 

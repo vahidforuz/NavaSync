@@ -38,7 +38,9 @@ void writeSymbol(JsonWriter& w, const MusicalSymbol& s) {
   w.field("page_index", static_cast<std::uint64_t>(s.page_index));
   if (s.staff_index >= 0) w.field("staff_index", s.staff_index);
   else w.key("staff_index").null();
-  w.field("confidence", s.confidence, 3);
+  // Manual symbols have no recognition confidence.
+  if (s.origin == SymbolOrigin::kManual) w.key("confidence").null();
+  else w.field("confidence", s.confidence, 3);
   writeRect(w, "bounds", s.bounds);
   writePoint(w, "center", s.center);
   writeRect(w, "original_bounds", s.original_bounds);
@@ -52,10 +54,14 @@ void writeSymbol(JsonWriter& w, const MusicalSymbol& s) {
   for (const auto& [k, v] : s.attributes) w.field(k, v, 4);
   w.endObject();
   w.field("user_edited", s.user_edited);
+  w.field("origin", std::string(toString(s.origin)));
+  w.field("verified", s.verified);
   w.endObject();
 }
 
 }  // namespace
+
+void writeSymbolJson(JsonWriter& w, const MusicalSymbol& s) { writeSymbol(w, s); }
 
 std::string recognizedSymbolsToJson(const SymbolRecognitionResult& r, int indent) {
   JsonWriter w(indent);

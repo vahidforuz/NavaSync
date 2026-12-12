@@ -124,6 +124,8 @@ Future<String?> exportViewPng(AppState s, ScoreView view, String path) async {
     associated: s.associatedWithSelection,
     hovered: null,
     scale: 1,
+    colorMode: s.colorMode,
+    lowConfidenceThreshold: s.lowConfidenceThreshold,
   ).paint(canvas, size);
   final picture = recorder.endRecording();
   final out = await picture.toImage(image.width, image.height);
