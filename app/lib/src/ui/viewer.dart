@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../models/pipeline.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
+import 'correction_panel.dart';
 import 'interaction.dart';
 import 'overlay_painter.dart';
 
@@ -41,7 +42,10 @@ class CentralWorkspace extends StatelessWidget {
       if (s.sideBySide) const VerticalDivider(width: 1),
       if (s.sideBySide) Expanded(child: ScorePane(view: s.secondaryView, primary: false, onChanged: s.setSecondaryView)),
     ];
-    return Row(children: panes);
+    return Stack(children: [
+      Row(children: panes),
+      if (s.draft != null) const Positioned(left: 12, bottom: 12, child: DraftPanel()),
+    ]);
   }
 }
 

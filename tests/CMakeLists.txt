@@ -27,6 +27,7 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_staff_removal.cpp
   unit/test_json_writer.cpp
   unit/test_symbol_model.cpp
+  unit/test_correction.cpp
   unit/test_notehead_detection.cpp
   unit/test_stem_detection.cpp
   unit/test_beam_flag_detection.cpp
@@ -41,6 +42,7 @@ navasync_add_test_suite(navasync_integration_tests
   integration/test_staff_pipeline.cpp
   integration/test_end_to_end.cpp
   integration/test_recognition_pipeline.cpp
+  integration/test_correction_pipeline.cpp
 )
 
 # The end-to-end tests also run the command line tool when it is built.

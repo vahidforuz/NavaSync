@@ -1,0 +1,157 @@
+// Panel of the symbol being added (the draft): how it was found, its class,
+// staff and size, duplicate warnings, and Add / Cancel.
+
+import 'package:flutter/material.dart';
+
+import '../state/app_state.dart';
+import '../state/correction.dart';
+import 'app_scope.dart';
+
+String methodLabel(String method) => switch (method) {
+      'detector' => 'detected',
+      'candidate' => 'rejected candidate',
+      'ink' => 'estimated from the ink',
+      'none' => 'no detection',
+      _ => 'drawn by hand',
+    };
+
+class DraftPanel extends StatelessWidget {
+  const DraftPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final d = s.draft;
+    if (d == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final staves = s.current?.geometry?.staves.length ?? 0;
+    final blockedByDuplicate = d.duplicates.isNotEmpty && !d.allowDuplicate;
+    final staffItems = <int?>[
+      null,
+      if (d.staffIndex != null) d.staffIndex,
+      ...d.staffAlternatives.where((x) => x != d.staffIndex),
+      for (var i = 0; i < staves; i++)
+        if (i != d.staffIndex && !d.staffAlternatives.contains(i)) i,
+    ];
+    return Card(
+      key: const ValueKey('draft-panel'),
+      elevation: 6,
+      child: Container(
+        width: 380,
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.add_circle_outline, size: 18, color: CorrectionStatus.manual.color),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('New ${d.kind.label.toLowerCase()} — ${methodLabel(d.method)}',
+                    style: theme.textTheme.titleSmall),
+              ),
+              if (s.correctionBusy) const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+            ]),
+            if (d.message.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(d.message, key: const ValueKey('draft-message'), style: theme.textTheme.bodySmall),
+              ),
+            if (d.detectorConfidence != null && d.method == 'detector')
+              Text('Detector score ${d.detectorConfidence!.toStringAsFixed(2)} (not stored: manual symbols have no confidence)',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+            const SizedBox(height: 8),
+            Row(children: [
+              SizedBox(width: 82, child: Text('Class', style: theme.textTheme.labelMedium)),
+              Expanded(
+                child: DropdownButton<String>(
+                  key: const ValueKey('draft-subtype'),
+                  isDense: true,
+                  isExpanded: true,
+                  value: d.subtypes.contains(d.subtype) ? d.subtype : null,
+                  items: [for (final t in d.subtypes) DropdownMenuItem(value: t, child: Text(t))],
+                  onChanged: (v) => s.updateDraft((x) => x.subtype = v ?? x.subtype),
+                ),
+              ),
+            ]),
+            Row(children: [
+              SizedBox(width: 82, child: Text('Staff', style: theme.textTheme.labelMedium)),
+              Expanded(
+                child: DropdownButton<int?>(
+                  key: const ValueKey('draft-staff'),
+                  isDense: true,
+                  isExpanded: true,
+                  value: d.staffIndex,
+                  items: [
+                    for (final i in staffItems)
+                      DropdownMenuItem(
+                        value: i,
+                        child: Text(i == null
+                            ? 'none'
+                            : 'staff $i${i == d.staffIndex ? '' : d.staffAlternatives.contains(i) ? ' (also close)' : ''}'),
+                      ),
+                  ],
+                  onChanged: (v) => s.updateDraft((x) => x.staffIndex = v),
+                ),
+              ),
+            ]),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Box ${d.bounds.width.round()} × ${d.bounds.height.round()} px at '
+                '(${d.bounds.left.round()}, ${d.bounds.top.round()}) on the processed page. '
+                'Drag inside the box to move it, or its handles to resize it.',
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+              ),
+            ),
+            if (d.duplicates.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: CorrectionStatus.modified.color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Possible duplicate of ${d.duplicates.join(', ')} (outlined in orange).',
+                      key: const ValueKey('draft-duplicate'), style: theme.textTheme.bodySmall),
+                  Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    TextButton(
+                      key: const ValueKey('draft-use-existing'),
+                      onPressed: () => s.useExistingInstead(d.duplicates.first),
+                      child: Text('Select ${d.duplicates.first} instead'),
+                    ),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Checkbox(
+                        key: const ValueKey('draft-allow-duplicate'),
+                        value: d.allowDuplicate,
+                        onChanged: (v) => s.updateDraft((x) => x.allowDuplicate = v ?? false),
+                      ),
+                      Flexible(child: Text('Add anyway (intended overlap)', style: theme.textTheme.bodySmall)),
+                    ]),
+                  ]),
+                ]),
+              ),
+            ],
+            if (d.error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(d.error!,
+                    key: const ValueKey('draft-error'),
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+              ),
+            const SizedBox(height: 4),
+            Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 4, children: [
+              TextButton(key: const ValueKey('draft-cancel'), onPressed: s.cancelDraft, child: const Text('Cancel (Esc)')),
+              FilledButton(
+                key: const ValueKey('draft-confirm'),
+                onPressed: s.correctionBusy || blockedByDuplicate || d.subtype.isEmpty ? null : () => s.confirmDraft(),
+                child: const Text('Add (Enter)'),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+}

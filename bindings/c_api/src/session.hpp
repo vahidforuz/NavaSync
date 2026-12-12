@@ -19,6 +19,7 @@
 #include <opencv2/core/mat.hpp>
 
 #include "navasync/common/result.hpp"
+#include "navasync/correction/symbol_editor.hpp"
 #include "navasync/document/document.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 
@@ -46,7 +47,14 @@ struct PageData {
   /// Recognition result produced by running stage s (6..10): the engine
   /// runs every recognition stage up to s, so each entry is self-contained.
   std::array<SymbolRecognitionResult, kStageCount + 1> recognition{};
+  /// Manual corrections of the current recognition result (created on the
+  /// first correction request; null while the page has no recognition).
+  std::shared_ptr<CorrectionEditor> editor;
 };
+
+/// The page's current recognition result with manual corrections applied:
+/// what JSON, overlays and exports show.
+SymbolRecognitionResult effectiveRecognition(const PageData& d);
 
 /// Highest completed recognition stage of a page (0 if none); its entry in
 /// PageData::recognition is the page's current recognition result.
@@ -84,11 +92,22 @@ class Session {
   Result<cv::Mat> thumbnail(int page) const;         // RGBA, low resolution
   Status exportArtifacts(int page, const std::string& directory, bool debug, bool overlays) const;
 
+  // Manual correction (see navasync/correction/correction_json.hpp).
+  Result<std::string> edit(int page, const std::string& request);
+  Result<std::string> undo(int page);
+  Result<std::string> redo(int page);
+  /// Proposals computed from the page images (e.g. single-click notehead
+  /// detection); changes nothing.
+  Result<std::string> assist(int page, const std::string& request) const;
+
  private:
   Status checkPage(int page) const;
   void invalidateLocked(int page, int from_stage, bool reset);
   Status runStage(int page, int stage, const PipelineConfig& config);
   PageResult assemble(const PageData& d) const;  // caller holds mutex_
+  /// The page's correction editor, created from its current recognition
+  /// result on first use. Caller holds mutex_.
+  Result<CorrectionEditor*> editorLocked(int page);
 
   mutable std::mutex mutex_;
   PipelineConfig config_;

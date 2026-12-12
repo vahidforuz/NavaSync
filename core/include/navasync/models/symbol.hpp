@@ -171,6 +171,16 @@ class SymbolGraph {
   /// if the id is unknown. (Used for consolidation and future editing.)
   bool remove(const SymbolId& id);
 
+  // Primitive edits used by manual correction (no consistency checks; see
+  // CorrectionEditor for validated, undoable editing).
+  /// Replace the symbol with the same id; false if unknown.
+  bool replace(const MusicalSymbol& symbol);
+  /// Remove only the symbol (relationships are left untouched).
+  bool erase(const SymbolId& id);
+  /// Remove the first relationship with the same ends and kind.
+  bool unrelate(const SymbolRelationship& relationship);
+  [[nodiscard]] bool hasRelationship(const SymbolId& from, const SymbolId& to, RelationshipKind kind) const;
+
   /// Fill original_bounds/original_center from bounds/center through the
   /// inverse of `transform` (processed → original page).
   void mapToOriginal(const CoordinateTransform& transform);

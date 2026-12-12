@@ -66,6 +66,18 @@ Pointer<NsSession> _session(int address) => Pointer<NsSession>.fromAddress(addre
 
 // --- functions executed on worker isolates (address = native session) --------
 
+String _assistWorker(int address, int page, String request) {
+  final b = loadNavaSync();
+  final q = request.toNativeUtf8();
+  try {
+    final r = b.sessionAssist(_session(address), page, q);
+    if (r == nullptr) throw EngineException(NsStatus.invalidArgument, b.takeLastError());
+    return b.takeString(r)!;
+  } finally {
+    calloc.free(q);
+  }
+}
+
 void _openWorker(int address, String path) {
   final b = loadNavaSync();
   final p = path.toNativeUtf8();
@@ -215,6 +227,47 @@ class NativeEngine {
   Map<String, dynamic> json(int page, int kind) => jsonDecode(jsonText(page, kind)) as Map<String, dynamic>;
 
   /// A JSON document, or null when the engine has none (e.g. stage not run).
+  // --- manual correction -------------------------------------------------------
+
+  /// Applies an edit request (navasync.edit/1) as one undoable transaction and
+  /// returns the navasync.edit_result/1 document. Throws [EngineException]
+  /// (nothing changed) when the request is refused.
+  Map<String, dynamic> edit(int page, Map<String, dynamic> request) {
+    final q = jsonEncode(request).toNativeUtf8();
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionEdit(_s, page, q, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}') as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+      calloc.free(out);
+    }
+  }
+
+  String _history(int page, bool redo) {
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, redo ? _b.sessionRedo(_s, page, out) : _b.sessionUndo(_s, page, out));
+      return _b.takeString(out.value) ?? '';
+    } finally {
+      calloc.free(out);
+    }
+  }
+
+  /// Undoes the page's last correction; returns its label.
+  String undo(int page) => _history(page, false);
+
+  /// Redoes the page's last undone correction; returns its label.
+  String redo(int page) => _history(page, true);
+
+  /// Proposals from the page images (runs local recognition on a worker
+  /// isolate); changes nothing.
+  Future<Map<String, dynamic>> assist(int page, Map<String, dynamic> request) async {
+    final a = _address, q = jsonEncode(request);
+    final text = await _worker(() => _assistWorker(a, page, q));
+    return jsonDecode(text) as Map<String, dynamic>;
+  }
+
   Map<String, dynamic>? tryJson(int page, int kind) {
     try {
       return json(page, kind);

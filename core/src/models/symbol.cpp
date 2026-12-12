@@ -148,6 +148,38 @@ bool parseSymbolOrigin(std::string_view text, SymbolOrigin& origin) {
   return true;
 }
 
+bool SymbolGraph::replace(const MusicalSymbol& symbol) {
+  for (auto& s : symbols_) {
+    if (s.id == symbol.id) {
+      s = symbol;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool SymbolGraph::erase(const SymbolId& id) {
+  const auto it = std::find_if(symbols_.begin(), symbols_.end(), [&](const MusicalSymbol& s) { return s.id == id; });
+  if (it == symbols_.end()) return false;
+  symbols_.erase(it);
+  return true;
+}
+
+bool SymbolGraph::unrelate(const SymbolRelationship& r) {
+  const auto it = std::find_if(relationships_.begin(), relationships_.end(), [&](const SymbolRelationship& x) {
+    return x.from == r.from && x.to == r.to && x.kind == r.kind;
+  });
+  if (it == relationships_.end()) return false;
+  relationships_.erase(it);
+  return true;
+}
+
+bool SymbolGraph::hasRelationship(const SymbolId& from, const SymbolId& to, RelationshipKind kind) const {
+  return std::any_of(relationships_.begin(), relationships_.end(), [&](const SymbolRelationship& x) {
+    return x.from == from && x.to == to && x.kind == kind;
+  });
+}
+
 BoundingBox mapRectToSource(const CoordinateTransform& t, const BoundingBox& r) {
   if (t.isIdentity()) return r;
   const cv::Point2d corners[4] = {{static_cast<double>(r.x), static_cast<double>(r.y)},

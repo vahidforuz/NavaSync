@@ -40,7 +40,7 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 1
+#define NS_ABI_VERSION 2  /* 2: manual correction */
 
 typedef int32_t ns_status;
 enum {
@@ -117,7 +117,9 @@ enum {
   NS_JSON_PAGE = 3,           /* navasync.page/1: deskew transform, staff geometry (needs staff removal) */
   NS_JSON_SYMBOLS = 4,        /* navasync.symbols/1 (needs a recognition stage) */
   NS_JSON_RELATIONSHIPS = 5,  /* navasync.relationships/1 */
-  NS_JSON_REPORT = 6          /* navasync.recognition_report/1 */
+  NS_JSON_REPORT = 6,         /* navasync.recognition_report/1 */
+  NS_JSON_CORRECTIONS = 7     /* navasync.corrections/1: undo/redo state, history, provenance
+                                 counts and validation issues (needs a recognition stage) */
 };
 
 /* RGBA image, 8 bits per channel, rows of `stride` bytes. */
@@ -195,6 +197,26 @@ NS_API ns_status ns_session_thumbnail(ns_session* session, int32_t page, int32_t
    removal to be completed. */
 NS_API ns_status ns_session_export(ns_session* session, int32_t page, const char* directory, int32_t debug,
                                    int32_t overlays);
+
+/* --- manual correction ---------------------------------------------------
+ * Symbols, relationships, overlays and exports of a page reflect its manual
+ * corrections. Corrections are refused (NS_ERR_STATE) while a run is in
+ * progress, so a background run never overwrites them, and need a completed
+ * recognition stage. Request and result formats: see
+ * core/include/navasync/correction/correction_json.hpp and docs/correction.md. */
+
+/* Apply a navasync.edit/1 request as one undoable transaction. On success
+   *result_json (if not NULL) receives a navasync.edit_result/1 document
+   (caller frees). Nothing changes on failure. */
+NS_API ns_status ns_session_edit(ns_session* session, int32_t page, const char* request_json, char** result_json);
+/* Undo / redo the last correction of a page; *label (if not NULL) receives its
+   label (caller frees). NS_ERR_INVALID_ARGUMENT when there is nothing to undo. */
+NS_API ns_status ns_session_undo(ns_session* session, int32_t page, char** label);
+NS_API ns_status ns_session_redo(ns_session* session, int32_t page, char** label);
+/* Proposals computed from the page images without changing anything, e.g.
+   {"action":"notehead","point":[x,y],"space":"original"} -> navasync.proposal/1.
+   Returns JSON (caller frees) or NULL (see ns_last_error). */
+NS_API char* ns_session_assist(ns_session* session, int32_t page, const char* request_json);
 
 #ifdef __cplusplus
 }

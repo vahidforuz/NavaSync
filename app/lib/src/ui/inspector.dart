@@ -214,8 +214,12 @@ class SymbolDetails extends StatelessWidget {
     final associated = page.associated(x.id).toList()..sort();
     final warnings = <String>[
       if (x.status != 'recognized') 'Recognition status: ${x.status}',
-      if (x.confidence < s.lowConfidenceThreshold) 'Confidence below ${s.lowConfidenceThreshold.toStringAsFixed(2)}',
-      if (x.staffIndex < 0) 'Not associated with a staff',
+      if (x.hasConfidence && x.confidence < s.lowConfidenceThreshold)
+        'Confidence below ${s.lowConfidenceThreshold.toStringAsFixed(2)}',
+      // Validation of the (corrected) symbol graph by the engine.
+      for (final i in s.corrections.issuesOf(x.id)) i.message,
+      if (x.staffIndex < 0 && s.corrections.issuesOf(x.id).every((i) => i.code != 'symbol_without_staff'))
+        'Not associated with a staff',
       for (final r in rels)
         if (r.ambiguous) 'Ambiguous ${r.kind.replaceAll('_', '–')} relationship ${r.from} → ${r.to}',
       for (final w in page.warnings)
@@ -263,7 +267,9 @@ class SymbolDetails extends StatelessWidget {
           ('Type', x.typeName),
           ('Class', x.subtype.isEmpty ? '—' : x.subtype),
           ('Status', x.status),
-          ('Confidence', x.confidence.toStringAsFixed(3)),
+          ('Confidence', x.hasConfidence ? x.confidence.toStringAsFixed(3) : 'none (manual symbol)'),
+          ('Detection source', x.provenance),
+          ('Verified', x.verified ? 'yes' : 'no'),
           ('Page', '${x.pageIndex + 1}'),
           ('Staff', x.staffIndex < 0 ? 'none' : '${x.staffIndex}'),
           ('Bounds (deskewed)', _r(x.bounds)),

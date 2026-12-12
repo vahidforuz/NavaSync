@@ -20,6 +20,8 @@ import '../project/project_file.dart';
 import 'correction.dart';
 import 'log.dart';
 
+part 'correction_ops.dart';
+
 const String kAppVersion = '0.1.0';
 
 /// GUI overlay layers drawn on top of the page images.
@@ -110,6 +112,18 @@ class AppState extends ChangeNotifier {
   // --- results --------------------------------------------------------------
   final Map<int, PageRecognition> _pages = {};
   final Map<int, int> _pageRevision = {};
+  // Bumped by corrections: only the engine-rendered recognition views of the
+  // page are re-read, not its page images.
+  final Map<int, int> _overlayRevision = {};
+  final Map<int, CorrectionInfo> _correctionInfo = {};
+
+  /// Symbol being added in correction mode (shown on the page until it is
+  /// confirmed or cancelled).
+  SymbolDraft? draft;
+  bool correctionBusy = false;
+
+  /// Lets helpers outside this class (correction operations) notify.
+  void changed() => notifyListeners();
   final Map<int, ui.Image> thumbnails = {};
   final Set<int> _thumbnailRequested = {};
   final LinkedHashMap<String, ImageSlot> _images = LinkedHashMap();
@@ -148,9 +162,7 @@ class AppState extends ChangeNotifier {
   String? correctionMessage;
 
   /// Correction history of the current page.
-  CorrectionInfo get corrections => CorrectionInfo.empty;
-  void undoCorrection() {}
-  void redoCorrection() {}
+  CorrectionInfo get corrections => _correctionInfo[currentPage] ?? CorrectionInfo.empty;
 
   /// True when panning the page with the primary button is active.
   bool get panActive => correcting ? correctionTool == CorrectionTool.pan : tool == ViewerTool.pan;
@@ -378,6 +390,7 @@ class AppState extends ChangeNotifier {
     }
     _pageRevision[index] = (_pageRevision[index] ?? 0) + 1;
     _images.removeWhere((k, _) => k.startsWith('$index:'));
+    _loadCorrectionInfo(index);
     selection.removeWhere((id) => _pages[index]?.symbol(id) == null);
     if (hovered != null && _pages[index]?.symbol(hovered!) == null) hovered = null;
   }
@@ -398,7 +411,8 @@ class AppState extends ChangeNotifier {
         e.stageState(pageIndex, Stage.noteheads) != StageState.completed) {
       return null;
     }
-    final key = '$pageIndex:${view.code}:${_pageRevision[pageIndex] ?? 0}';
+    final overlayRev = view.requires.index >= Stage.noteheads.index ? '.${_overlayRevision[pageIndex] ?? 0}' : '';
+    final key = '$pageIndex:${view.code}:${_pageRevision[pageIndex] ?? 0}$overlayRev';
     final existing = _images.remove(key);
     if (existing != null) {
       _images[key] = existing; // most recently used
@@ -709,6 +723,7 @@ class AppState extends ChangeNotifier {
     mode = m;
     correctionTool = CorrectionTool.select;
     correctionMessage = null;
+    draft = null;
     addLog(LogLevel.info, 'app', m == InteractionMode.correction ? 'Correction mode on' : 'Correction mode off');
     notifyListeners();
   }
@@ -716,7 +731,10 @@ class AppState extends ChangeNotifier {
   /// Escape in correction mode: abandons the operation in progress, then
   /// returns to the selection tool, then clears the selection.
   void cancelCorrectionOperation() {
-    if (correctionMessage != null) {
+    if (draft != null) {
+      draft = null;
+      correctionMessage = null;
+    } else if (correctionMessage != null) {
       correctionMessage = null;
     } else if (correctionTool != CorrectionTool.select) {
       correctionTool = CorrectionTool.select;
@@ -730,6 +748,7 @@ class AppState extends ChangeNotifier {
     if (!correcting) mode = InteractionMode.correction;
     correctionTool = t;
     correctionMessage = null;
+    draft = null;
     notifyListeners();
   }
 

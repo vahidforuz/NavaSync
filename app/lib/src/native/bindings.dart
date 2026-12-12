@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
-const int kExpectedAbiVersion = 1;
+const int kExpectedAbiVersion = 2;
 
 /// ns_status values.
 abstract final class NsStatus {
@@ -68,6 +68,12 @@ typedef _ImageC = Int32 Function(Pointer<NsSession>, Int32, Int32, Int32, Pointe
 typedef _Image = int Function(Pointer<NsSession>, int, int, int, Pointer<NsImage>);
 typedef _ThumbC = Int32 Function(Pointer<NsSession>, Int32, Int32, Pointer<NsImage>);
 typedef _Thumb = int Function(Pointer<NsSession>, int, int, Pointer<NsImage>);
+typedef _EditC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Utf8>, Pointer<Pointer<Utf8>>);
+typedef _Edit = int Function(Pointer<NsSession>, int, Pointer<Utf8>, Pointer<Pointer<Utf8>>);
+typedef _UndoC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Pointer<Utf8>>);
+typedef _Undo = int Function(Pointer<NsSession>, int, Pointer<Pointer<Utf8>>);
+typedef _AssistC = Pointer<Utf8> Function(Pointer<NsSession>, Int32, Pointer<Utf8>);
+typedef _Assist = Pointer<Utf8> Function(Pointer<NsSession>, int, Pointer<Utf8>);
 typedef _ExportC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Utf8>, Int32, Int32);
 typedef _Export = int Function(Pointer<NsSession>, int, Pointer<Utf8>, int, int);
 
@@ -98,7 +104,11 @@ class NavaSyncBindings {
         sessionJson = library.lookupFunction<_JsonC, _Json>('ns_session_json'),
         sessionImage = library.lookupFunction<_ImageC, _Image>('ns_session_image'),
         sessionThumbnail = library.lookupFunction<_ThumbC, _Thumb>('ns_session_thumbnail'),
-        sessionExport = library.lookupFunction<_ExportC, _Export>('ns_session_export');
+        sessionExport = library.lookupFunction<_ExportC, _Export>('ns_session_export'),
+        sessionEdit = library.lookupFunction<_EditC, _Edit>('ns_session_edit'),
+        sessionUndo = library.lookupFunction<_UndoC, _Undo>('ns_session_undo'),
+        sessionRedo = library.lookupFunction<_UndoC, _Undo>('ns_session_redo'),
+        sessionAssist = library.lookupFunction<_AssistC, _Assist>('ns_session_assist');
 
   final DynamicLibrary library;
   final _IntVoid abiVersion;
@@ -125,6 +135,10 @@ class NavaSyncBindings {
   final _Image sessionImage;
   final _Thumb sessionThumbnail;
   final _Export sessionExport;
+  final _Edit sessionEdit;
+  final _Undo sessionUndo;
+  final _Undo sessionRedo;
+  final _Assist sessionAssist;
 
   /// Takes ownership of a string returned by the library.
   String? takeString(Pointer<Utf8> p) {

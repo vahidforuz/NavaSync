@@ -95,6 +95,13 @@ Map<ShortcutActivator, VoidCallback> buildShortcuts(AppCommands cmd, AppState s)
           : s.correcting
               ? s.cancelCorrectionOperation()
               : s.clearSelection(),
+      // Confirm the symbol being added.
+      if (s.draft != null) const SingleActivator(LogicalKeyboardKey.enter): () => s.confirmDraft(),
+      if (s.correcting) ...{
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): s.undoCorrection,
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): s.redoCorrection,
+        const SingleActivator(LogicalKeyboardKey.keyY, control: true): s.redoCorrection,
+      },
       const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
         if (s.hasDocument) s.setMode(s.correcting ? InteractionMode.inspection : InteractionMode.correction);
       },

@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../state/app_state.dart';
 import '../state/correction.dart';
 import 'app_scope.dart';
 

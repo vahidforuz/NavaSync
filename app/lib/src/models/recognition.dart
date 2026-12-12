@@ -248,6 +248,10 @@ class PageGeometry {
 
   Offset toSpace(Offset processedPoint, CoordinateSpace space) =>
       space == CoordinateSpace.original ? inverse.apply(processedPoint) : processedPoint;
+
+  /// Inverse of [toSpace]: a point of [space] in processed coordinates.
+  Offset fromSpace(Offset point, CoordinateSpace space) =>
+      space == CoordinateSpace.original ? forward.apply(point) : point;
 }
 
 class StageStatus {

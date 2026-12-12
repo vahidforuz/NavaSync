@@ -121,6 +121,21 @@ void installLogSink() {
   });
 }
 
+/// Wraps a Result<std::string>-returning call: stores the string in *out.
+template <typename F>
+ns_status stringResult(char** out, F&& body) {
+  if (out) *out = nullptr;
+  return guarded([&] {
+    auto r = body();
+    if (!r) return mapError(r.error());
+    if (out) {
+      *out = dupString(*r);
+      if (!*out) return fail(NS_ERR_PROCESSING, "out of memory");
+    }
+    return ok();
+  });
+}
+
 }  // namespace
 
 extern "C" {
@@ -318,6 +333,34 @@ ns_status ns_session_export(ns_session* session, int32_t page, const char* direc
     auto st = session->impl.exportArtifacts(page, directory, debug != 0, overlays != 0);
     return st ? ok() : mapError(st.error());
   });
+}
+
+ns_status ns_session_edit(ns_session* session, int32_t page, const char* request_json, char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session || !request_json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(result_json, [&] { return session->impl.edit(page, request_json); });
+}
+
+ns_status ns_session_undo(ns_session* session, int32_t page, char** label) {
+  if (label) *label = nullptr;
+  if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(label, [&] { return session->impl.undo(page); });
+}
+
+ns_status ns_session_redo(ns_session* session, int32_t page, char** label) {
+  if (label) *label = nullptr;
+  if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(label, [&] { return session->impl.redo(page); });
+}
+
+char* ns_session_assist(ns_session* session, int32_t page, const char* request_json) {
+  if (!session || !request_json) {
+    g_last_error = "null argument";
+    return nullptr;
+  }
+  char* out = nullptr;
+  stringResult(&out, [&] { return session->impl.assist(page, request_json); });
+  return out;
 }
 
 }  // extern "C"

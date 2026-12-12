@@ -8,6 +8,8 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <fstream>
+#include <sstream>
 #include <thread>
 
 #include "fixtures.hpp"
@@ -255,3 +257,89 @@ TEST_F(CApi, CloseReleasesDocument) {
 }
 
 }  // namespace
+
+namespace {
+
+std::string readText(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  std::stringstream ss;
+  ss << in.rdbuf();
+  return ss.str();
+}
+
+}  // namespace
+
+TEST_F(CApi, ManualCorrectionsWithUndoRedo) {
+  openScore();
+  const char* add = R"({"label":"Add notehead","operations":[{"op":"add","type":"notehead","subtype":"filled",
+      "bounds":{"x":600,"y":260,"width":24,"height":18},"space":"original","allow_duplicate":true}]})";
+  // No recognition yet.
+  char* result = nullptr;
+  EXPECT_EQ(ns_session_edit(s_, 0, add, &result), NS_ERR_STATE);
+  EXPECT_EQ(result, nullptr);
+  EXPECT_NE(lastError().find("recognition"), std::string::npos);
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_CORRECTIONS), nullptr);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK) << lastError();
+  const std::string before = takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS));
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_CORRECTIONS)).find("\"can_undo\": false"), std::string::npos);
+
+  ASSERT_EQ(ns_session_edit(s_, 0, add, &result), NS_OK) << lastError();
+  const std::string r = takeString(result);
+  EXPECT_NE(r.find("\"added\":[\"N100001\"]"), std::string::npos) << r;
+  std::string symbols = takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS));
+  EXPECT_NE(symbols.find("\"id\": \"N100001\""), std::string::npos);
+  EXPECT_NE(symbols.find("\"origin\": \"manual\""), std::string::npos);
+  const std::string status = takeString(ns_session_json(s_, 0, NS_JSON_CORRECTIONS));
+  EXPECT_NE(status.find("\"undo_label\": \"Add notehead\""), std::string::npos) << status;
+  EXPECT_NE(status.find("\"manual\": 1"), std::string::npos);
+  // Exports and engine overlays use the corrected model.
+  const fs::path out = dir_ / "export-corrected";
+  fs::remove_all(out);
+  ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 0, 0), NS_OK) << lastError();
+  EXPECT_NE(readText(out / "recognition" / "recognized_symbols.json").find("N100001"), std::string::npos);
+
+  char* label = nullptr;
+  ASSERT_EQ(ns_session_undo(s_, 0, &label), NS_OK);
+  EXPECT_EQ(takeString(label), "Add notehead");
+  EXPECT_EQ(takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS)), before);
+  ASSERT_EQ(ns_session_redo(s_, 0, nullptr), NS_OK);  // label is optional
+  EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS)).find("N100001"), std::string::npos);
+  ASSERT_EQ(ns_session_redo(s_, 0, &label), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(label, nullptr);
+
+  // Invalid requests change nothing.
+  EXPECT_EQ(ns_session_edit(s_, 0, "{not json", nullptr), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_edit(s_, 0, R"({"operations":[{"op":"delete","id":"N99999"}]})", nullptr),
+            NS_ERR_INVALID_ARGUMENT);
+  EXPECT_NE(lastError().find("N99999"), std::string::npos);
+  EXPECT_EQ(ns_session_edit(s_, 7, add, nullptr), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_edit(nullptr, 0, add, nullptr), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_edit(s_, 0, nullptr, nullptr), NS_ERR_INVALID_ARGUMENT);
+  symbols = takeString(ns_session_json(s_, 0, NS_JSON_SYMBOLS));
+  EXPECT_NE(symbols.find("N100001"), std::string::npos);
+}
+
+TEST_F(CApi, AssistedNoteheadProposal) {
+  openScore();
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"notehead","point":[600,260]})"), nullptr);
+  EXPECT_NE(lastError().find("staff removal"), std::string::npos);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK) << lastError();
+  const std::string p = takeString(ns_session_assist(s_, 0, R"({"action":"notehead","point":[600,260],"space":"original"})"));
+  EXPECT_NE(p.find("\"format\":\"navasync.proposal/1\""), std::string::npos) << lastError();
+  EXPECT_NE(p.find("\"method\":"), std::string::npos);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"teleport"})"), nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"notehead","point":[1]})"), nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, "]"), nullptr);
+  EXPECT_EQ(ns_session_assist(nullptr, 0, "{}"), nullptr);
+}
+
+TEST_F(CApi, CorrectionsFollowTheRecognitionResult) {
+  openScore();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);
+  ASSERT_EQ(ns_session_edit(s_, 0, R"({"operations":[{"op":"add","type":"rest","subtype":"quarter",
+      "bounds":{"x":500,"y":250,"width":12,"height":40},"allow_duplicate":true}]})", nullptr), NS_OK) << lastError();
+  // Discarding the recognition discards the page's corrections with it.
+  ASSERT_EQ(ns_session_invalidate(s_, 0, NS_STAGE_NOTEHEADS, 1), NS_OK);
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_CORRECTIONS), nullptr);
+  EXPECT_EQ(ns_session_undo(s_, 0, nullptr), NS_ERR_STATE);
+}

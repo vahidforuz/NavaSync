@@ -8,6 +8,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/pipeline.dart';
 import '../models/recognition.dart';
 
 /// Inspection is read-only; correction mode lets the user change results.
@@ -105,16 +106,63 @@ enum CorrectionStatus {
 const Set<CorrectionTool> availableCorrectionTools = {
   CorrectionTool.select,
   CorrectionTool.pan,
+  CorrectionTool.addNotehead,
 };
 
-/// Correction history and provenance of one page, as reported by the engine.
+/// A validation issue of the corrected symbol graph (engine).
+class GraphIssueInfo {
+  const GraphIssueInfo(this.severity, this.code, this.message, this.symbols);
+  factory GraphIssueInfo.fromJson(Map<String, dynamic> j) => GraphIssueInfo(
+        j['severity'] as String? ?? 'warning',
+        j['code'] as String? ?? '',
+        j['message'] as String? ?? '',
+        [for (final s in (j['symbols'] as List<dynamic>? ?? const [])) s as String],
+      );
+  final String severity; // error | warning
+  final String code;
+  final String message;
+  final List<String> symbols;
+  bool get isError => severity == 'error';
+}
+
+/// Correction history and provenance of one page, as reported by the engine
+/// (navasync.corrections/1).
 class CorrectionInfo {
   const CorrectionInfo({
     this.canUndo = false,
     this.canRedo = false,
     this.undoLabel,
     this.redoLabel,
+    this.history = const [],
+    this.manual = 0,
+    this.modified = 0,
+    this.verified = 0,
+    this.deletedAutomatic = 0,
+    this.issues = const [],
   });
+
+  factory CorrectionInfo.fromJson(Map<String, dynamic> j) {
+    final summary = j['summary'] as Map<String, dynamic>? ?? const {};
+    int n(String k) => (summary[k] as num?)?.toInt() ?? 0;
+    String? label(String k) => (j[k] as String?)?.isEmpty ?? true ? null : j[k] as String;
+    return CorrectionInfo(
+      canUndo: j['can_undo'] as bool? ?? false,
+      canRedo: j['can_redo'] as bool? ?? false,
+      undoLabel: label('undo_label'),
+      redoLabel: label('redo_label'),
+      history: [
+        for (final h in (j['history'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          (h['label'] as String? ?? '', DateTime.fromMillisecondsSinceEpoch((h['time_ms'] as num?)?.toInt() ?? 0)),
+      ],
+      manual: n('manual'),
+      modified: n('modified'),
+      verified: n('verified'),
+      deletedAutomatic: n('deleted_automatic'),
+      issues: [
+        for (final i in (j['issues'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) GraphIssueInfo.fromJson(i)
+      ],
+    );
+  }
 
   static const empty = CorrectionInfo();
 
@@ -122,4 +170,92 @@ class CorrectionInfo {
   final bool canRedo;
   final String? undoLabel;
   final String? redoLabel;
+  final List<(String, DateTime)> history;
+  final int manual;
+  final int modified;
+  final int verified;
+  final int deletedAutomatic;
+  final List<GraphIssueInfo> issues;
+
+  /// Issues that involve [id].
+  List<GraphIssueInfo> issuesOf(String id) => [for (final i in issues) if (i.symbols.contains(id)) i];
 }
+
+/// A symbol being added: proposed by the engine (assisted detection) or
+/// drawn by the user, adjustable until confirmed. Geometry is kept in
+/// processed (deskewed) page coordinates, like the engine's model; boxes
+/// drawn on the original page are converted (centre mapped, size kept).
+class SymbolDraft {
+  SymbolDraft({
+    required this.kind,
+    required this.subtype,
+    required this.bounds,
+    this.staffIndex,
+    this.staffAlternatives = const [],
+    this.duplicates = const [],
+    this.method = 'manual',
+    this.message = '',
+    this.detectorConfidence,
+    this.attributes = const {},
+  });
+
+  /// From a navasync.proposal/1 document.
+  factory SymbolDraft.fromProposal(Map<String, dynamic> j) {
+    final sym = RecognizedSymbol.fromJson(j['symbol'] as Map<String, dynamic>);
+    return SymbolDraft(
+      kind: sym.kind,
+      subtype: sym.subtype,
+      bounds: sym.bounds,
+      staffIndex: sym.staffIndex < 0 ? null : sym.staffIndex,
+      staffAlternatives: [for (final s in (j['staff_alternatives'] as List<dynamic>? ?? const [])) (s as num).toInt()],
+      duplicates: [for (final d in (j['duplicates'] as List<dynamic>? ?? const [])) d as String],
+      method: j['method'] as String? ?? 'manual',
+      message: j['message'] as String? ?? '',
+      detectorConfidence: (j['detector_confidence'] as num?)?.toDouble(),
+      attributes: Map.of(sym.attributes)..remove('staff_step'),
+    );
+  }
+
+  final SymbolKind kind;
+  String subtype;
+  Rect bounds; // processed page
+  int? staffIndex; // null: none
+  List<int> staffAlternatives;
+  List<String> duplicates;
+  String method; // detector | candidate | ink | none | manual
+  String message;
+  final double? detectorConfidence;
+  Map<String, double> attributes;
+
+  /// Explicit override of the duplicate warning (e.g. a unison).
+  bool allowDuplicate = false;
+
+  /// Error of the last attempt to add it, shown with the draft.
+  String? error;
+
+  Rect boundsIn(CoordinateSpace space, PageGeometry? g) {
+    if (space == CoordinateSpace.processed || g == null) return bounds;
+    final c = g.toSpace(bounds.center, space);
+    return Rect.fromCenter(center: c, width: bounds.width, height: bounds.height);
+  }
+
+  /// Sets the geometry from a rectangle drawn in [space].
+  void setBoundsFrom(Rect r, CoordinateSpace space, PageGeometry? g) {
+    final c = g == null ? r.center : g.fromSpace(r.center, space);
+    bounds = Rect.fromCenter(center: c, width: r.width.abs().clamp(2, 4000), height: r.height.abs().clamp(2, 4000));
+  }
+
+  /// Subtypes offered for this kind (the classes the engine recognises).
+  List<String> get subtypes => subtypesOf(kind);
+}
+
+/// Classes of each symbol kind, as produced by the engine's recognisers.
+List<String> subtypesOf(SymbolKind kind) => switch (kind) {
+      SymbolKind.notehead => const ['filled', 'half', 'whole', 'hollow'],
+      SymbolKind.stem => const ['up', 'down', 'unknown'],
+      SymbolKind.beam => const ['full', 'partial'],
+      SymbolKind.flag => const ['single', 'double', 'triple', 'quadruple'],
+      SymbolKind.clef => const ['treble', 'bass', 'alto', 'tenor'],
+      SymbolKind.rest => const ['whole', 'half', 'quarter', 'eighth', 'sixteenth', 'thirty_second'],
+      SymbolKind.other => const [],
+    };

@@ -1,0 +1,304 @@
+#include "navasync/correction/correction_json.hpp"
+
+#include <cmath>
+#include <map>
+#include <optional>
+
+#include "navasync/io/json_writer.hpp"
+#include "navasync/recognition/symbol_recognition.hpp"
+
+namespace navasync {
+
+bool parseSymbolType(std::string_view name, SymbolType& type) {
+  for (int t = 1; t <= static_cast<int>(SymbolType::kLedgerLine); ++t) {
+    if (toString(static_cast<SymbolType>(t)) == name) {
+      type = static_cast<SymbolType>(t);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool parseRelationshipKind(std::string_view name, RelationshipKind& kind) {
+  for (int k = 0; k <= static_cast<int>(RelationshipKind::kClefStaff); ++k) {
+    if (toString(static_cast<RelationshipKind>(k)) == name) {
+      kind = static_cast<RelationshipKind>(k);
+      return true;
+    }
+  }
+  return false;
+}
+
+namespace {
+
+Error bad(const std::string& what) { return makeError(ErrorCode::kInvalidArgument, what); }
+
+std::optional<BoundingBox> readBox(const JsonValue& v) {
+  if (!v.isObject()) return std::nullopt;
+  const double w = v["width"].asNumber(-1), h = v["height"].asNumber(-1);
+  if (!v["x"].isNumber() || !v["y"].isNumber() || !(w > 0) || !(h > 0)) return std::nullopt;
+  return BoundingBox(static_cast<int>(std::lround(v["x"].asNumber())), static_cast<int>(std::lround(v["y"].asNumber())),
+                     std::max(1, static_cast<int>(std::lround(w))), std::max(1, static_cast<int>(std::lround(h))));
+}
+
+void setAttribute(MusicalSymbol& s, const std::string& key, double value) {
+  for (auto& [k, v] : s.attributes) {
+    if (k == key) {
+      v = value;
+      return;
+    }
+  }
+  s.attributes.emplace_back(key, value);
+}
+
+bool hasAttribute(const MusicalSymbol& s, std::string_view key) {
+  for (const auto& a : s.attributes) {
+    if (a.first == key) return true;
+  }
+  return false;
+}
+
+/// staff_step of noteheads and rests on their staff (geometric position).
+void updateStaffStep(MusicalSymbol& s, const CorrectionContext& ctx) {
+  if (s.type != SymbolType::kNotehead && s.type != SymbolType::kRest) return;
+  for (const auto& staff : ctx.staves.staves) {
+    if (staff.index == s.staff_index) setAttribute(s, "staff_step", staff.stepAt(s.center.y, s.center.x));
+  }
+}
+
+/// Reads "staff_index": absent or "auto" → nearest staff; null → none.
+Status readStaff(const JsonValue* v, MusicalSymbol& s, const CorrectionContext& ctx, bool absent_is_auto) {
+  if ((!v && absent_is_auto) || (v && v->isString() && v->asString() == "auto")) {
+    s.staff_index = associateStaff(ctx.staves, s.center).staff_index;
+  } else if (v && v->isNull()) {
+    s.staff_index = -1;
+  } else if (v && v->isNumber()) {
+    s.staff_index = v->asInt(-1);
+  } else if (v) {
+    return bad("staff_index must be a number, null or \"auto\"");
+  }
+  return okStatus();
+}
+
+Status readAttributes(const JsonValue& v, MusicalSymbol& s) {
+  if (v.isNull()) return okStatus();
+  if (!v.isObject()) return bad("attributes must be an object of numbers");
+  for (const auto& [k, x] : v.members()) {
+    if (x.isNumber()) setAttribute(s, k, x.asNumber());
+    else if (x.isBool()) setAttribute(s, k, x.asBool() ? 1.0 : 0.0);
+    else return bad("attribute '" + k + "' must be a number");
+  }
+  return okStatus();
+}
+
+}  // namespace
+
+Result<CommitResult> applyEditRequest(CorrectionEditor& editor, std::string_view request_json) {
+  auto parsed = parseJson(request_json);
+  if (!parsed) return parsed.error();
+  const JsonValue& req = *parsed;
+  if (!req.isObject()) return bad("the edit request must be a JSON object");
+  const auto& ops = req["operations"];
+  if (!ops.isArray() || ops.items().empty()) return bad("the edit request has no operations");
+  const CorrectionContext& ctx = editor.context();
+  CorrectionDraft draft = editor.begin(req["label"].asString("Correction"));
+  std::vector<SymbolId> added;
+
+  auto idOf = [&](const JsonValue& v, const char* what) -> Result<SymbolId> {
+    const std::string text = v.asString();
+    if (text.size() > 1 && text[0] == '$') {
+      const int k = std::atoi(text.c_str() + 1);
+      if (k < 0 || k >= static_cast<int>(added.size())) return bad(std::string("unknown placeholder ") + text);
+      return added[static_cast<std::size_t>(k)];
+    }
+    auto id = SymbolId::parse(text);
+    if (!id) return bad(std::string("missing or malformed ") + what + " id '" + text + "'");
+    return *id;
+  };
+  auto spaceOf = [&](const JsonValue& op) -> Result<CoordinateSpace> {
+    CoordinateSpace sp = CoordinateSpace::kProcessed;
+    if (op.has("space") && !parseCoordinateSpace(op["space"].asString(), sp)) {
+      return bad("space must be \"original\" or \"processed\"");
+    }
+    return sp;
+  };
+
+  for (const auto& op : ops.items()) {
+    const std::string kind = op["op"].asString();
+    if (kind == "add") {
+      MusicalSymbol s;
+      if (!parseSymbolType(op["type"].asString(), s.type)) return bad("unknown symbol type '" + op["type"].asString() + "'");
+      s.subtype = op["subtype"].asString();
+      const auto box = readBox(op["bounds"]);
+      if (!box) return bad("add: bounds {x, y, width, height} with a positive size are required");
+      auto sp = spaceOf(op);
+      if (!sp) return sp.error();
+      placeSymbol(s, *box, *sp, ctx.transform);
+      if (auto st = readStaff(op.find("staff_index"), s, ctx, true); !st) return st.error();
+      if (auto st = readAttributes(op["attributes"], s); !st) return st.error();
+      if (!hasAttribute(s, "staff_step")) updateStaffStep(s, ctx);
+      s.verified = op["verified"].asBool(false);
+      auto id = draft.add(std::move(s), op["allow_duplicate"].asBool(false));
+      if (!id) return id.error();
+      added.push_back(*id);
+    } else if (kind == "update") {
+      auto id = idOf(op["id"], "symbol");
+      if (!id) return id.error();
+      const MusicalSymbol* cur = draft.graph().find(*id);
+      if (!cur) return bad("unknown symbol " + id->str());
+      MusicalSymbol s = *cur;
+      if (op.has("subtype")) s.subtype = op["subtype"].asString();
+      bool moved = false;
+      if (op.has("bounds")) {
+        const auto box = readBox(op["bounds"]);
+        if (!box) return bad("update: bounds need a positive size");
+        auto sp = spaceOf(op);
+        if (!sp) return sp.error();
+        placeSymbol(s, *box, *sp, ctx.transform);
+        moved = true;
+      }
+      if (auto st = readStaff(op.find("staff_index"), s, ctx, false); !st) return st.error();
+      if (auto st = readAttributes(op["attributes"], s); !st) return st.error();
+      if ((moved || op.has("staff_index")) && !op["attributes"].has("staff_step")) updateStaffStep(s, ctx);
+      if (op.has("verified")) s.verified = op["verified"].asBool();
+      if (auto st = draft.update(std::move(s)); !st) return st.error();
+    } else if (kind == "reset") {
+      auto id = idOf(op["id"], "symbol");
+      if (!id) return id.error();
+      if (auto st = draft.restore(*id); !st) return st.error();
+    } else if (kind == "delete") {
+      auto id = idOf(op["id"], "symbol");
+      if (!id) return id.error();
+      if (auto st = draft.remove(*id); !st) return st.error();
+    } else if (kind == "relate") {
+      auto from = idOf(op["from"], "from");
+      if (!from) return from.error();
+      auto to = idOf(op["to"], "to");
+      if (!to) return to.error();
+      SymbolRelationship r{*from, *to, RelationshipKind::kNoteheadStem, 1.0, false};
+      if (op.has("kind")) {
+        if (!parseRelationshipKind(op["kind"].asString(), r.kind)) return bad("unknown relationship kind");
+      } else {
+        const auto k = relationshipKindFor(from->type, to->type);
+        if (!k) {
+          return bad("a " + std::string(toString(from->type)) + " cannot be linked to a " +
+                     std::string(toString(to->type)));
+        }
+        r.kind = *k;
+      }
+      if (auto st = draft.relate(r, op["replace"].asBool(false)); !st) return st.error();
+    } else if (kind == "unrelate") {
+      auto a = idOf(op.has("a") ? op["a"] : op["from"], "first");
+      if (!a) return a.error();
+      auto b = idOf(op.has("b") ? op["b"] : op["to"], "second");
+      if (!b) return b.error();
+      std::optional<RelationshipKind> k;
+      if (op.has("kind")) {
+        RelationshipKind rk{};
+        if (!parseRelationshipKind(op["kind"].asString(), rk)) return bad("unknown relationship kind");
+        k = rk;
+      }
+      if (auto st = draft.unrelate(*a, *b, k); !st) return st.error();
+    } else {
+      return bad("unknown operation '" + kind + "'");
+    }
+  }
+  if (draft.empty()) return bad("nothing to change");
+  return editor.commit(std::move(draft));
+}
+
+namespace {
+
+void writeIds(JsonWriter& w, std::string_view key, const std::vector<SymbolId>& ids) {
+  w.key(key).beginArray();
+  for (const auto& id : ids) w.value(id.str());
+  w.endArray();
+}
+
+void writeIssues(JsonWriter& w, const std::vector<GraphIssue>& issues) {
+  w.beginArray();
+  for (const auto& i : issues) {
+    w.beginObject();
+    w.field("severity", i.severity == GraphIssue::Severity::kError ? "error" : "warning");
+    w.field("code", i.code);
+    w.field("message", i.message);
+    writeIds(w, "symbols", i.symbols);
+    w.endObject();
+  }
+  w.endArray();
+}
+
+}  // namespace
+
+std::string commitResultToJson(const CommitResult& r) {
+  JsonWriter w(0);
+  w.beginObject();
+  w.field("format", "navasync.edit_result/1");
+  w.field("label", r.label);
+  writeIds(w, "added", r.added);
+  writeIds(w, "changed", r.changed);
+  writeIds(w, "removed", r.removed);
+  w.key("warnings");
+  writeIssues(w, r.warnings);
+  w.endObject();
+  return w.str();
+}
+
+std::string graphIssuesToJson(const std::vector<GraphIssue>& issues) {
+  JsonWriter w(0);
+  writeIssues(w, issues);
+  return w.str();
+}
+
+std::string correctionStatusToJson(const CorrectionEditor& e) {
+  JsonWriter w(2);
+  w.beginObject();
+  w.field("format", "navasync.corrections/1");
+  w.field("page_index", static_cast<std::uint64_t>(e.context().page_index));
+  w.field("can_undo", e.canUndo());
+  w.field("undo_label", e.undoLabel());
+  w.field("can_redo", e.canRedo());
+  w.field("redo_label", e.redoLabel());
+  w.key("history").beginArray();
+  for (const auto& t : e.history()) {
+    w.beginObject().field("label", t.label).field("time_ms", static_cast<std::int64_t>(t.time_ms));
+    w.field("changes", static_cast<std::uint64_t>(t.changes.size())).endObject();
+  }
+  w.endArray();
+  int manual = 0, modified = 0, verified = 0;
+  for (const auto& s : e.graph().symbols()) {
+    if (s.origin == SymbolOrigin::kManual) ++manual;
+    else if (s.user_edited) ++modified;
+    if (s.verified) ++verified;
+  }
+  int deleted = 0;
+  for (const auto& s : e.automatic().symbols()) {
+    if (!e.graph().find(s.id)) ++deleted;
+  }
+  w.key("summary").beginObject();
+  w.field("manual", manual).field("modified", modified).field("verified", verified).field("deleted_automatic", deleted);
+  w.endObject();
+  w.key("issues");
+  writeIssues(w, validateGraph(e.graph(), static_cast<int>(e.context().staves.staves.size())));
+  w.endObject();
+  return w.str();
+}
+
+std::string proposalToJson(const SymbolProposal& p) {
+  JsonWriter w(0);
+  w.beginObject();
+  w.field("format", "navasync.proposal/1");
+  w.field("method", p.method);
+  w.field("message", p.message);
+  w.field("detector_confidence", p.detector_confidence, 3);
+  w.key("symbol");
+  writeSymbolJson(w, p.symbol);
+  w.key("staff_alternatives").beginArray();
+  for (int s : p.staff.alternatives) w.value(s);
+  w.endArray();
+  writeIds(w, "duplicates", p.duplicates);
+  w.endObject();
+  return w.str();
+}
+
+}  // namespace navasync

@@ -125,4 +125,5 @@ abstract final class JsonKind {
   static const symbols = 4;
   static const relationships = 5;
   static const report = 6;
+  static const corrections = 7;
 }

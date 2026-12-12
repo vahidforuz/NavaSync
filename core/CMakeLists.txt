@@ -28,6 +28,10 @@ add_library(navasync_core
   src/staff/staff_overlay.cpp
   src/staff/staff_removal.cpp
   src/io/json_writer.cpp
+  src/io/json_reader.cpp
+  src/correction/symbol_editor.cpp
+  src/correction/local_recognition.cpp
+  src/correction/correction_json.cpp
   src/pipeline/omr_pipeline.cpp
   src/pipeline/page_json.cpp
   src/pipeline/artifacts.cpp

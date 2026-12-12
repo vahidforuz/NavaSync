@@ -1,11 +1,14 @@
 #include "session.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 #include <opencv2/imgproc.hpp>
 
 #include "navasync/common/logging.hpp"
+#include "navasync/correction/correction_json.hpp"
+#include "navasync/io/json_reader.hpp"
 #include "navasync/io/json_writer.hpp"
 #include "navasync/navasync_c.h"
 #include "parameters.hpp"
@@ -107,6 +110,14 @@ double msSince(std::chrono::steady_clock::time_point t) {
 }  // namespace
 
 Error stateError(std::string message) { return makeError(kStateCode, std::move(message)); }
+
+SymbolRecognitionResult effectiveRecognition(const PageData& d) {
+  const int rs = recognitionStageOf(d);
+  if (rs == 0) return {};
+  SymbolRecognitionResult r = d.recognition[static_cast<std::size_t>(rs)];
+  if (d.editor) r.graph = d.editor->graph();
+  return r;
+}
 
 int recognitionStageOf(const PageData& d) {
   for (int s = kStageCount; s >= NS_STAGE_NOTEHEADS; --s) {
@@ -322,6 +333,7 @@ void Session::invalidateLocked(int page, int from_stage, bool reset) {
   for (int st = std::max(from_stage, static_cast<int>(NS_STAGE_NOTEHEADS)); st <= kStageCount; ++st) {
     d.recognition[static_cast<std::size_t>(st)] = {};
   }
+  d.editor.reset();
 }
 
 Status Session::invalidate(int page, int from_stage, bool reset) {
@@ -553,7 +565,10 @@ Status Session::runStage(int page, int stage, const PipelineConfig& config) {
     case NS_STAGE_DESKEW: d.deskew = std::move(out.deskew); break;
     case NS_STAGE_STAFF_DETECTION: d.staves = std::move(out.staves); break;
     case NS_STAGE_STAFF_REMOVAL: d.removal = std::move(out.removal); break;
-    default: d.recognition[static_cast<std::size_t>(stage)] = std::move(out.recognition[0]); break;
+    default:
+      d.recognition[static_cast<std::size_t>(stage)] = std::move(out.recognition[0]);
+      d.editor.reset();  // the current recognition result changed
+      break;
   }
   NAVASYNC_LOG(kInfo, "session", "page " << page + 1 << ": " << stageName(stage) << " completed in "
                                          << rec.elapsed_ms << " ms");
@@ -571,7 +586,7 @@ PageResult Session::assemble(const PageData& d) const {
   p.deskew = d.deskew;
   p.staves = d.staves;
   p.removal = d.removal;
-  if (const int rs = recognitionStageOf(d); rs != 0) p.recognition = d.recognition[static_cast<std::size_t>(rs)];
+  if (recognitionStageOf(d) != 0) p.recognition = effectiveRecognition(d);
   for (int s = 1; s <= kStageCount; ++s) {
     const auto& r = d.stages[static_cast<std::size_t>(s)];
     if (r.state != NS_STATE_COMPLETED) continue;
@@ -631,11 +646,20 @@ Result<std::string> Session::json(int page, int kind) const {
         return stateError("no recognition stage is completed on this page");
       }
       {
-        const auto& rec = d.recognition[static_cast<std::size_t>(recognitionStageOf(d))];
+        const SymbolRecognitionResult rec = effectiveRecognition(d);
         if (kind == NS_JSON_SYMBOLS) return recognizedSymbolsToJson(rec);
         if (kind == NS_JSON_RELATIONSHIPS) return symbolRelationshipsToJson(rec);
         return recognitionReportToJson(rec);
       }
+    case NS_JSON_CORRECTIONS: {
+      if (recognitionStageOf(d) == 0) return stateError("no recognition stage is completed on this page");
+      if (d.editor) return correctionStatusToJson(*d.editor);
+      // No correction yet: report the automatic result.
+      const int rs = recognitionStageOf(d);
+      CorrectionEditor fresh(d.recognition[static_cast<std::size_t>(rs)].graph,
+                             CorrectionContext{static_cast<std::size_t>(page), d.deskew.transform, d.staves});
+      return correctionStatusToJson(fresh);
+    }
     default: return makeError(ErrorCode::kInvalidArgument, "unknown JSON kind");
   }
 }
@@ -660,7 +684,7 @@ Result<cv::Mat> Session::image(int page, int view) const {
     d.staves = live.staves;
     d.removal = live.removal;
     recognitionStage = recognitionStageOf(live);
-    if (recognitionStage != 0) recognition = live.recognition[static_cast<std::size_t>(recognitionStage)];
+    if (recognitionStage != 0) recognition = effectiveRecognition(live);
   }
   OverlayBackground bg;
   bg.image = d.deskew.gray.empty() ? d.deskew.binary : d.deskew.gray;
@@ -722,6 +746,143 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
   auto written = writePageArtifacts(p, fromUtf8(directory), debug, overlays);
   if (!written) return written.error();
   return okStatus();
+}
+
+}  // namespace navasync::capi
+
+namespace navasync::capi {
+
+Result<CorrectionEditor*> Session::editorLocked(int page) {
+  if (auto st = checkPage(page); !st) return st.error();
+  PageData& d = pages_[static_cast<std::size_t>(page)];
+  const int rs = recognitionStageOf(d);
+  if (rs == 0) return stateError("corrections need recognition results: run a recognition stage on this page first");
+  if (!d.editor) {
+    d.editor = std::make_shared<CorrectionEditor>(
+        d.recognition[static_cast<std::size_t>(rs)].graph,
+        CorrectionContext{static_cast<std::size_t>(page), d.deskew.transform, d.staves});
+  }
+  return d.editor.get();
+}
+
+Result<std::string> Session::edit(int page, const std::string& request) {
+  if (run_active_) return stateError("busy: corrections are not possible while a recognition run is in progress");
+  std::lock_guard lock(mutex_);
+  if (!document_) return stateError("no document is open");
+  auto e = editorLocked(page);
+  if (!e) return e.error();
+  auto r = applyEditRequest(**e, request);
+  if (!r) return r.error();
+  NAVASYNC_LOG(kInfo, "correction", "page " << page + 1 << ": " << r->label);
+  return commitResultToJson(*r);
+}
+
+Result<std::string> Session::undo(int page) {
+  if (run_active_) return stateError("busy: a recognition run is in progress");
+  std::lock_guard lock(mutex_);
+  if (!document_) return stateError("no document is open");
+  auto e = editorLocked(page);
+  if (!e) return e.error();
+  auto r = (*e)->undo();
+  if (r) NAVASYNC_LOG(kInfo, "correction", "page " << page + 1 << ": undo " << *r);
+  return r;
+}
+
+Result<std::string> Session::redo(int page) {
+  if (run_active_) return stateError("busy: a recognition run is in progress");
+  std::lock_guard lock(mutex_);
+  if (!document_) return stateError("no document is open");
+  auto e = editorLocked(page);
+  if (!e) return e.error();
+  auto r = (*e)->redo();
+  if (r) NAVASYNC_LOG(kInfo, "correction", "page " << page + 1 << ": redo " << *r);
+  return r;
+}
+
+Result<std::string> Session::assist(int page, const std::string& request) const {
+  if (run_active_) return stateError("busy: a recognition run is in progress");
+  auto parsed = parseJson(request);
+  if (!parsed) return parsed.error();
+  const JsonValue& req = *parsed;
+  // Copy what the computation needs, then work without the lock.
+  RecognitionInput input;
+  RecognitionConfig config;
+  SymbolGraph graph;
+  {
+    std::lock_guard lock(mutex_);
+    if (!document_) return stateError("no document is open");
+    if (auto st = checkPage(page); !st) return st.error();
+    const PageData& d = pages_[static_cast<std::size_t>(page)];
+    if (d.stages[NS_STAGE_STAFF_REMOVAL].state != NS_STATE_COMPLETED) {
+      return stateError("assisted correction needs staff removal to be completed on this page");
+    }
+    PageResult pr;
+    pr.page_index = static_cast<std::size_t>(page);
+    pr.deskew = d.deskew;
+    pr.staves = d.staves;
+    pr.removal = d.removal;
+    input = recognitionInput(pr);
+    config = config_.recognition;
+    graph = effectiveRecognition(d).graph;
+  }
+  auto pointOf = [&](const JsonValue& v) -> Result<Point> {
+    const auto& xy = v.items();
+    if (xy.size() != 2 || !xy[0].isNumber() || !xy[1].isNumber()) {
+      return makeError(ErrorCode::kInvalidArgument, "point must be [x, y]");
+    }
+    Point p(xy[0].asNumber(), xy[1].asNumber());
+    CoordinateSpace sp = CoordinateSpace::kProcessed;
+    if (req.has("space") && !parseCoordinateSpace(req["space"].asString(), sp)) {
+      return makeError(ErrorCode::kInvalidArgument, "space must be \"original\" or \"processed\"");
+    }
+    return sp == CoordinateSpace::kOriginal ? input.transform.toTarget(p) : p;
+  };
+  const std::string action = req["action"].asString();
+  if (action == "notehead") {
+    auto p = pointOf(req["point"]);
+    if (!p) return p.error();
+    auto r = proposeNotehead(input, config, graph, *p);
+    if (!r) return r.error();
+    return proposalToJson(*r);
+  }
+  if (action == "describe") {
+    // A box drawn by the user: staff association, duplicates and (noteheads)
+    // filled/hollow from the ink.
+    SymbolProposal p;
+    p.method = "manual";
+    MusicalSymbol& sym = p.symbol;
+    if (!parseSymbolType(req["type"].asString(), sym.type)) {
+      return makeError(ErrorCode::kInvalidArgument, "unknown symbol type");
+    }
+    const JsonValue& b = req["bounds"];
+    const double w = b["width"].asNumber(0), h = b["height"].asNumber(0);
+    if (!(w > 0 && h > 0)) return makeError(ErrorCode::kInvalidArgument, "bounds need a positive size");
+    CoordinateSpace sp = CoordinateSpace::kProcessed;
+    if (req.has("space") && !parseCoordinateSpace(req["space"].asString(), sp)) {
+      return makeError(ErrorCode::kInvalidArgument, "space must be \"original\" or \"processed\"");
+    }
+    placeSymbol(sym,
+                BoundingBox(static_cast<int>(std::lround(b["x"].asNumber())), static_cast<int>(std::lround(b["y"].asNumber())),
+                            static_cast<int>(std::lround(w)), static_cast<int>(std::lround(h))),
+                sp, input.transform);
+    sym.subtype = req["subtype"].asString();
+    sym.page_index = static_cast<std::size_t>(page);
+    sym.origin = SymbolOrigin::kManual;
+    p.staff = associateStaff(input.staves, sym.center);
+    sym.staff_index = p.staff.staff_index;
+    if (sym.staff_index >= 0 && (sym.type == SymbolType::kNotehead || sym.type == SymbolType::kRest)) {
+      sym.attributes.emplace_back("staff_step", p.staff.staff_step);
+    }
+    if (sym.type == SymbolType::kNotehead && sym.subtype.empty()) {
+      const cv::Mat healed = input.staff_mask.empty() ? input.staff_removed
+                                                      : healStaffGaps(input.staff_removed, input.staff_mask);
+      sym.subtype = estimateNoteheadFill(healed, sym.bounds).first;
+    }
+    p.duplicates = findDuplicates(graph, sym.type, sym.bounds);
+    p.message = "Manually drawn " + std::string(toString(sym.type)) + ".";
+    return proposalToJson(p);
+  }
+  return makeError(ErrorCode::kInvalidArgument, "unknown assist action '" + action + "'");
 }
 
 }  // namespace navasync::capi
