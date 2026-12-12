@@ -97,8 +97,9 @@ only what the C++ engine computes.
 | C++ engine and CLI | **Complete and verified**: 238/238 ctest (173 unit, 54 integration, 11 C ABI). CLI run on a real PDF. |
 | C ABI, library build and loading, memory ownership, errors | **Complete and verified**: C ABI tests, ASan/UBSan with leak detection (11/11, no leaks), Dart FFI tests |
 | Flutter application, state, workspace, pipeline control, overlays, selection, inspector, persistence, export | **Complete and verified by widget tests** (35 tests, `flutter analyze` clean) running against the real native engine. No engine results are mocked. |
-| Flutter Linux desktop build | **Blocked by environment**: `flutter doctor` still reports missing `clang++` and GTK 3 development files. The CMake configuration of `app/linux` was written but has not been built. |
-| Graphical launch and manual GUI testing | **Not performed**, because of the build blocker. No screenshots of the running application exist. |
+| Flutter Linux desktop build | **Complete and verified**: after `clang` and `libgtk-3-dev` were installed, `flutter build linux --release` built `build/linux/x64/release/bundle/navasync_app`. The bundle contains `libnavasync_c.so` and `libpdfium.so`. |
+| Graphical launch | **Verified to start**: under WSLg the bundle ran with a PDF argument, using Impeller on OpenGL ES, until a 12 s timeout stopped it. There was no crash and no engine-loading error; only the usual WSL Mesa/EGL driver warnings appeared. |
+| Manual GUI testing and screenshots | **Not performed by the assistant**: the WSLg display cannot be captured from the shell. The interactive behaviour is covered by the widget tests above. |
 
 ### 2.3 Bugs found and fixed during verification
 
@@ -167,5 +168,5 @@ signatures, pitch, durations) need three things:
 * an inspector field.
 
 Rendering, selection, persistence and export already handle unknown kinds
-generically. The open item before release is building and launching the
-Linux desktop binary once `clang` and `libgtk-3-dev` are installed.
+generically. The remaining open item is a manual check of the running
+desktop application.
