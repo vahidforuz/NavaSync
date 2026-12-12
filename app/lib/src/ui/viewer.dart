@@ -42,10 +42,13 @@ class CentralWorkspace extends StatelessWidget {
       if (s.sideBySide) const VerticalDivider(width: 1),
       if (s.sideBySide) Expanded(child: ScorePane(view: s.secondaryView, primary: false, onChanged: s.setSecondaryView)),
     ];
-    return Stack(children: [
-      Row(children: panes),
-      if (s.draft != null) const Positioned(left: 12, bottom: 12, child: DraftPanel()),
-    ]);
+    return LayoutBuilder(
+      builder: (context, box) => Stack(children: [
+        Row(children: panes),
+        if (s.draft != null)
+          Positioned(left: 12, bottom: 12, child: DraftPanel(maxHeight: (box.maxHeight - 24).clamp(120, 640))),
+      ]),
+    );
   }
 }
 

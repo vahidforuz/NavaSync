@@ -27,6 +27,15 @@ Result<SymbolRecognitionResult> recognizeWindow(const RecognitionInput& input, c
 
 /// A symbol proposed for manual addition, for the user to confirm, adjust or
 /// reject. Its id is not set; geometry is complete in both coordinate sets.
+/// A relationship suggested for a proposed symbol; the proposed symbol is
+/// `from` when `new_is_from`, else `to`.
+struct ProposedLink {
+  SymbolId other;
+  RelationshipKind kind = RelationshipKind::kNoteheadStem;
+  bool new_is_from = true;
+  std::string reason;
+};
+
 struct SymbolProposal {
   /// How the geometry was found:
   ///  "detector"  — the notehead detector accepted a head at this place;
@@ -43,6 +52,8 @@ struct SymbolProposal {
   /// Detector confidence of the head ("detector"), for information only:
   /// confirmed manual symbols carry no confidence.
   double detector_confidence = 0.0;
+  /// Suggested relationships (the user decides which to create).
+  std::vector<ProposedLink> links;
 };
 
 /// Single-click assisted notehead detection around `point` (deskewed page):

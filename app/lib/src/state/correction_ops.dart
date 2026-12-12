@@ -93,39 +93,104 @@ extension CorrectionOps on AppState {
 
   // --- adding symbols ----------------------------------------------------------
 
-  /// Method A: single-click assisted notehead detection at [point] (in the
-  /// coordinates of [space]). The proposal becomes the draft.
-  Future<void> assistNotehead(Offset point, CoordinateSpace space) async {
+  /// Runs an assist request and makes its proposal the draft.
+  Future<void> _propose(Map<String, dynamic> request, String busyMessage, {String? anchor}) async {
     final e = _engine;
     if (e == null || !canCorrect || correctionBusy) return;
     correctionBusy = true;
     draft = null;
-    _feedback('Looking for a notehead…');
+    _feedback(busyMessage);
     notifyListeners();
     try {
-      final j = await e.assist(currentPage, {
-        'action': 'notehead',
-        'point': [point.dx, point.dy],
-        'space': space == CoordinateSpace.original ? 'original' : 'processed',
-      });
-      draft = SymbolDraft.fromProposal(j);
-      _feedback(draft!.message);
+      final j = await e.assist(currentPage, request);
+      final d = SymbolDraft.fromProposal(j)..anchor = anchor;
+      if (d.subtype.isEmpty && d.subtypes.isNotEmpty) d.subtype = d.subtypes.first;
+      draft = d;
+      _feedback(d.message);
     } on EngineException catch (ex) {
-      _feedback('Detection failed: ${ex.message}', error: true);
+      _feedback(ex.message, error: true);
     } finally {
       correctionBusy = false;
       notifyListeners();
     }
   }
 
+  static String _space(CoordinateSpace space) => space == CoordinateSpace.original ? 'original' : 'processed';
+  static List<double> _pt(Offset p) => [p.dx, p.dy];
+
+  /// Method A: single-click assisted notehead detection at [point] (in the
+  /// coordinates of [space]). The proposal becomes the draft.
+  Future<void> assistNotehead(Offset point, CoordinateSpace space) => _propose(
+      {'action': 'notehead', 'point': _pt(point), 'space': _space(space)}, 'Looking for a notehead…');
+
+  /// A stem along the line [a]–[b] (a click when they coincide), snapped to
+  /// the ink when [snapToInk].
+  Future<void> assistStem(Offset a, Offset b, CoordinateSpace space) => _propose(
+      {'action': 'stem', 'from': _pt(a), 'to': _pt(b), 'snap': snapToInk, 'space': _space(space)},
+      'Looking for the stem…');
+
+  /// A beam along the line [a]–[b].
+  Future<void> assistBeamLine(Offset a, Offset b, CoordinateSpace space) =>
+      _propose({'action': 'beam', 'from': _pt(a), 'to': _pt(b), 'space': _space(space)}, 'Placing the beam…');
+
+  /// Selected stems (in the current selection).
+  List<String> get selectedStems => [
+        for (final id in selection)
+          if (current?.symbol(id)?.kind == SymbolKind.stem) id
+      ];
+
+  /// A beam joining the free ends of the selected stems.
+  Future<void> assistBeamFromSelection() async {
+    final stems = selectedStems;
+    if (stems.isEmpty) {
+      _feedback('Click the stems to beam first.', error: true);
+      notifyListeners();
+      return;
+    }
+    await _propose({'action': 'beam', 'stems': stems}, 'Placing the beam…');
+  }
+
+  /// A flag on the stem nearest to [point] (or on [stem]), with [count] flags.
+  Future<void> assistFlag({Offset? point, CoordinateSpace? space, String? stem, int count = 1}) async {
+    await _propose({
+      'action': 'flag',
+      if (point != null) 'point': _pt(point),
+      if (space != null) 'space': _space(space),
+      'stem': ?stem,
+      'count': count,
+    }, 'Placing the flag…');
+    final d = draft;
+    if (d != null && d.kind == SymbolKind.flag) {
+      d.anchor = d.links.where((l) => l.kind == 'flag_stem').map((l) => l.other).firstOrNull;
+    }
+  }
+
+  /// Changes the draft's class; a flag is re-placed for its new count.
+  Future<void> setDraftSubtype(String subtype) async {
+    final d = draft;
+    if (d == null || subtype == d.subtype) return;
+    if (d.kind == SymbolKind.flag && d.anchor != null) {
+      final count = const ['single', 'double', 'triple', 'quadruple'].indexOf(subtype) + 1;
+      await assistFlag(stem: d.anchor, count: count < 1 ? 1 : count);
+      return;
+    }
+    updateDraft((x) => x.setSubtype(subtype));
+  }
+
   /// Method B: a box drawn by the user. The engine associates the staff,
-  /// looks for duplicates and (noteheads) estimates filled/hollow.
+  /// looks for duplicates and suggests the class (noteheads: filled/hollow
+  /// from the ink; clefs, rests: the recogniser on the box).
   Future<void> drawDraft(SymbolKind kind, Rect rect, CoordinateSpace space, {String subtype = ''}) async {
-    if (!canCorrect || correctionBusy) return;
-    final d = SymbolDraft(kind: kind, subtype: subtype, bounds: rect, method: 'manual');
-    d.setBoundsFrom(rect, space, current?.geometry);
-    draft = d;
-    await refreshDraft(estimateSubtype: subtype.isEmpty);
+    final g = current?.geometry;
+    final c = g == null ? rect.center : g.fromSpace(rect.center, space);
+    final box = Rect.fromCenter(center: c, width: rect.width.abs(), height: rect.height.abs());
+    await _propose({
+      'action': 'describe',
+      'type': kind.engineName,
+      'subtype': subtype,
+      'bounds': _box(box),
+      'space': 'processed',
+    }, 'Examining the box…');
   }
 
   /// Updates the draft's staff association and duplicates after it moved.
@@ -168,6 +233,12 @@ extension CorrectionOps on AppState {
     notifyListeners();
   }
 
+  /// A short instruction for the current tool.
+  void showCorrectionHint(String message) {
+    correctionMessage = message;
+    notifyListeners();
+  }
+
   void cancelDraft() {
     if (draft == null) return;
     draft = null;
@@ -181,6 +252,13 @@ extension CorrectionOps on AppState {
     final d = draft;
     if (d == null) return null;
     final label = 'Add ${d.kind.label.toLowerCase()}';
+    final links = d.links.where((l) => l.enabled).toList();
+    final attributes = {
+      for (final e in d.attributes.entries)
+        if (!derivedAttributes.contains(e.key)) e.key: e.value,
+      if (d.kind == SymbolKind.beam) 'stems': links.length.toDouble(),
+      if (d.kind == SymbolKind.stem) 'noteheads': links.length.toDouble(),
+    };
     final r = applyCorrection(label, [
       {
         'op': 'add',
@@ -190,8 +268,9 @@ extension CorrectionOps on AppState {
         'space': 'processed',
         'staff_index': d.staffIndex,
         'allow_duplicate': d.allowDuplicate,
-        if (d.attributes.isNotEmpty) 'attributes': d.attributes,
-      }
+        if (attributes.isNotEmpty) 'attributes': attributes,
+      },
+      for (final l in links) l.toOperation(),
     ]);
     if (r == null) {
       d.error = correctionMessage;

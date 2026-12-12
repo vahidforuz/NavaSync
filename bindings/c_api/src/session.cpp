@@ -8,6 +8,7 @@
 
 #include "navasync/common/logging.hpp"
 #include "navasync/correction/correction_json.hpp"
+#include "navasync/correction/manual_symbols.hpp"
 #include "navasync/io/json_reader.hpp"
 #include "navasync/io/json_writer.hpp"
 #include "navasync/navasync_c.h"
@@ -845,12 +846,61 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     if (!r) return r.error();
     return proposalToJson(*r);
   }
+  auto idList = [&](const JsonValue& v) -> Result<std::vector<SymbolId>> {
+    std::vector<SymbolId> ids;
+    for (const auto& x : v.items()) {
+      auto id = SymbolId::parse(x.asString());
+      if (!id) return makeError(ErrorCode::kInvalidArgument, "malformed symbol id '" + x.asString() + "'");
+      ids.push_back(*id);
+    }
+    return ids;
+  };
+  if (action == "stem") {
+    // A line (from, to) or a click (point); snap to vertical ink by default.
+    auto a = pointOf(req.has("from") ? req["from"] : req["point"]);
+    if (!a) return a.error();
+    auto b = req.has("to") ? pointOf(req["to"]) : a;
+    if (!b) return b.error();
+    auto r = proposeStem(input, graph, *a, *b, req["snap"].asBool(true));
+    if (!r) return r.error();
+    return proposalToJson(*r);
+  }
+  if (action == "beam") {
+    std::optional<std::pair<Point, Point>> line;
+    if (req.has("from")) {
+      auto a = pointOf(req["from"]);
+      if (!a) return a.error();
+      auto b = pointOf(req["to"]);
+      if (!b) return b.error();
+      line = std::make_pair(*a, *b);
+    }
+    auto stems = idList(req["stems"]);
+    if (!stems) return stems.error();
+    auto r = proposeBeam(input, graph, line, *stems);
+    if (!r) return r.error();
+    return proposalToJson(*r);
+  }
+  if (action == "flag") {
+    std::optional<SymbolId> stem;
+    std::optional<Point> point;
+    if (req.has("stem")) {
+      stem = SymbolId::parse(req["stem"].asString());
+      if (!stem) return makeError(ErrorCode::kInvalidArgument, "malformed stem id");
+    }
+    if (req.has("point")) {
+      auto p = pointOf(req["point"]);
+      if (!p) return p.error();
+      point = *p;
+    }
+    auto r = proposeFlag(input, graph, stem, point, req["count"].asInt(1));
+    if (!r) return r.error();
+    return proposalToJson(*r);
+  }
   if (action == "describe") {
-    // A box drawn by the user: staff association, duplicates and (noteheads)
-    // filled/hollow from the ink.
-    SymbolProposal p;
-    p.method = "manual";
-    MusicalSymbol& sym = p.symbol;
+    // A box drawn by the user: staff association, duplicates, derived
+    // attributes, and a class suggestion (noteheads: filled/hollow from the
+    // ink; clefs and rests: the recogniser run inside the box).
+    MusicalSymbol sym;
     if (!parseSymbolType(req["type"].asString(), sym.type)) {
       return makeError(ErrorCode::kInvalidArgument, "unknown symbol type");
     }
@@ -866,21 +916,9 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
                             static_cast<int>(std::lround(w)), static_cast<int>(std::lround(h))),
                 sp, input.transform);
     sym.subtype = req["subtype"].asString();
-    sym.page_index = static_cast<std::size_t>(page);
-    sym.origin = SymbolOrigin::kManual;
-    p.staff = associateStaff(input.staves, sym.center);
-    sym.staff_index = p.staff.staff_index;
-    if (sym.staff_index >= 0 && (sym.type == SymbolType::kNotehead || sym.type == SymbolType::kRest)) {
-      sym.attributes.emplace_back("staff_step", p.staff.staff_step);
-    }
-    if (sym.type == SymbolType::kNotehead && sym.subtype.empty()) {
-      const cv::Mat healed = input.staff_mask.empty() ? input.staff_removed
-                                                      : healStaffGaps(input.staff_removed, input.staff_mask);
-      sym.subtype = estimateNoteheadFill(healed, sym.bounds).first;
-    }
-    p.duplicates = findDuplicates(graph, sym.type, sym.bounds);
-    p.message = "Manually drawn " + std::string(toString(sym.type)) + ".";
-    return proposalToJson(p);
+    auto r = describeSymbol(input, config, graph, std::move(sym));
+    if (!r) return r.error();
+    return proposalToJson(*r);
   }
   return makeError(ErrorCode::kInvalidArgument, "unknown assist action '" + action + "'");
 }

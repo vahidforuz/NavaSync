@@ -3,7 +3,9 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <set>
 
+#include "navasync/correction/manual_symbols.hpp"
 #include "navasync/io/json_writer.hpp"
 #include "navasync/recognition/symbol_recognition.hpp"
 
@@ -51,19 +53,13 @@ void setAttribute(MusicalSymbol& s, const std::string& key, double value) {
   s.attributes.emplace_back(key, value);
 }
 
-bool hasAttribute(const MusicalSymbol& s, std::string_view key) {
-  for (const auto& a : s.attributes) {
-    if (a.first == key) return true;
+/// Attribute keys given explicitly in a request (kept as given).
+std::set<std::string> explicitKeys(const JsonValue& attrs) {
+  std::set<std::string> keys;
+  if (attrs.isObject()) {
+    for (const auto& [k, v] : attrs.members()) keys.insert(k);
   }
-  return false;
-}
-
-/// staff_step of noteheads and rests on their staff (geometric position).
-void updateStaffStep(MusicalSymbol& s, const CorrectionContext& ctx) {
-  if (s.type != SymbolType::kNotehead && s.type != SymbolType::kRest) return;
-  for (const auto& staff : ctx.staves.staves) {
-    if (staff.index == s.staff_index) setAttribute(s, "staff_step", staff.stepAt(s.center.y, s.center.x));
-  }
+  return keys;
 }
 
 /// Reads "staff_index": absent or "auto" → nearest staff; null → none.
@@ -136,7 +132,7 @@ Result<CommitResult> applyEditRequest(CorrectionEditor& editor, std::string_view
       placeSymbol(s, *box, *sp, ctx.transform);
       if (auto st = readStaff(op.find("staff_index"), s, ctx, true); !st) return st.error();
       if (auto st = readAttributes(op["attributes"], s); !st) return st.error();
-      if (!hasAttribute(s, "staff_step")) updateStaffStep(s, ctx);
+      deriveAttributes(s, ctx.staves, explicitKeys(op["attributes"]));
       s.verified = op["verified"].asBool(false);
       auto id = draft.add(std::move(s), op["allow_duplicate"].asBool(false));
       if (!id) return id.error();
@@ -159,7 +155,7 @@ Result<CommitResult> applyEditRequest(CorrectionEditor& editor, std::string_view
       }
       if (auto st = readStaff(op.find("staff_index"), s, ctx, false); !st) return st.error();
       if (auto st = readAttributes(op["attributes"], s); !st) return st.error();
-      if ((moved || op.has("staff_index")) && !op["attributes"].has("staff_step")) updateStaffStep(s, ctx);
+      if (moved || op.has("staff_index") || op.has("subtype")) deriveAttributes(s, ctx.staves, explicitKeys(op["attributes"]));
       if (op.has("verified")) s.verified = op["verified"].asBool();
       if (auto st = draft.update(std::move(s)); !st) return st.error();
     } else if (kind == "reset") {
@@ -297,6 +293,16 @@ std::string proposalToJson(const SymbolProposal& p) {
   for (int s : p.staff.alternatives) w.value(s);
   w.endArray();
   writeIds(w, "duplicates", p.duplicates);
+  w.key("links").beginArray();
+  for (const auto& l : p.links) {
+    w.beginObject();
+    w.field("from", l.new_is_from ? std::string("$new") : l.other.str());
+    w.field("to", l.new_is_from ? l.other.str() : std::string("$new"));
+    w.field("kind", std::string(toString(l.kind)));
+    w.field("reason", l.reason);
+    w.endObject();
+  }
+  w.endArray();
   w.endObject();
   return w.str();
 }

@@ -122,6 +122,9 @@ class AppState extends ChangeNotifier {
   SymbolDraft? draft;
   bool correctionBusy = false;
 
+  /// Add Stem: snap the drawn line to the nearest vertical ink.
+  bool snapToInk = true;
+
   /// Lets helpers outside this class (correction operations) notify.
   void changed() => notifyListeners();
   final Map<int, ui.Image> thumbnails = {};

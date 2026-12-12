@@ -3,6 +3,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../models/recognition.dart';
 import '../state/app_state.dart';
 import '../state/correction.dart';
 import 'app_scope.dart';
@@ -16,7 +17,10 @@ String methodLabel(String method) => switch (method) {
     };
 
 class DraftPanel extends StatelessWidget {
-  const DraftPanel({super.key});
+  const DraftPanel({super.key, this.maxHeight = 600});
+
+  /// Height available (the panel scrolls its details when taller).
+  final double maxHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -38,8 +42,13 @@ class DraftPanel extends StatelessWidget {
       elevation: 6,
       child: Container(
         width: 380,
+        constraints: BoxConstraints(maxHeight: maxHeight),
         padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-        child: Column(
+        // Details scroll; the actions stay visible.
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -70,7 +79,7 @@ class DraftPanel extends StatelessWidget {
                   isExpanded: true,
                   value: d.subtypes.contains(d.subtype) ? d.subtype : null,
                   items: [for (final t in d.subtypes) DropdownMenuItem(value: t, child: Text(t))],
-                  onChanged: (v) => s.updateDraft((x) => x.subtype = v ?? x.subtype),
+                  onChanged: (v) => v == null ? null : s.setDraftSubtype(v),
                 ),
               ),
             ]),
@@ -95,6 +104,41 @@ class DraftPanel extends StatelessWidget {
                 ),
               ),
             ]),
+            if (d.kind == SymbolKind.beam)
+              Row(children: [
+                SizedBox(width: 82, child: Text('Beam level', style: theme.textTheme.labelMedium)),
+                Expanded(
+                  child: DropdownButton<int>(
+                    key: const ValueKey('draft-level'),
+                    isDense: true,
+                    isExpanded: true,
+                    value: d.level.clamp(1, 6),
+                    items: [
+                      for (var i = 1; i <= 6; i++)
+                        DropdownMenuItem(value: i, child: Text(i == 1 ? '1 (outermost)' : '$i')),
+                    ],
+                    onChanged: (v) => s.updateDraft((x) => x.attributes['level'] = (v ?? 1).toDouble()),
+                  ),
+                ),
+              ]),
+            if (d.links.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('Relationships to create', style: theme.textTheme.labelMedium),
+              for (final l in d.links)
+                CheckboxListTile(
+                  key: ValueKey('draft-link-${l.other}'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: l.enabled,
+                  title: Text('${l.kind.replaceAll('_', '–')} with ${l.other}', style: theme.textTheme.bodySmall),
+                  subtitle: l.reason.isEmpty ? null : Text(l.reason, style: theme.textTheme.bodySmall),
+                  onChanged: (v) => s.updateDraft((_) => l.enabled = v ?? false),
+                ),
+            ] else if (const {SymbolKind.stem, SymbolKind.beam, SymbolKind.flag}.contains(d.kind))
+              Text('No relationship suggested: link it later if needed.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
@@ -140,7 +184,11 @@ class DraftPanel extends StatelessWidget {
                     key: const ValueKey('draft-error'),
                     style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
               ),
-            const SizedBox(height: 4),
+          ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
             Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 4, children: [
               TextButton(key: const ValueKey('draft-cancel'), onPressed: s.cancelDraft, child: const Text('Cancel (Esc)')),
               FilledButton(
@@ -149,8 +197,7 @@ class DraftPanel extends StatelessWidget {
                 child: const Text('Add (Enter)'),
               ),
             ]),
-          ],
-        ),
+        ]),
       ),
     );
   }

@@ -21,11 +21,13 @@ enum CorrectionTool {
   pan('Pan', Icons.pan_tool_outlined, 'H', 'Drag to move the page (the mouse wheel zooms).'),
   addNotehead('Add notehead', Icons.circle, 'N',
       'Click a missed notehead to detect it there, or drag a box around it to place it manually.'),
-  addStem('Add stem', Icons.horizontal_rule, 'S', 'Drag from one end of a missing stem to the other.'),
-  addBeam('Add beam', Icons.view_stream_outlined, 'B', 'Drag along the centre of a missing beam, from left to right.'),
-  addFlag('Add flag', Icons.flag_outlined, null, 'Click the free end of a stem whose flag is missing.'),
-  addClef('Add clef', Icons.music_note_outlined, null, 'Drag a box around a missed clef.'),
-  addRest('Add rest', Icons.pause_outlined, null, 'Drag a box around a missed rest.'),
+  addStem('Add stem', Icons.horizontal_rule, 'S',
+      'Drag along a missing stem, or click it; the stem snaps to the vertical ink unless "Snap to ink" is off.'),
+  addBeam('Add beam', Icons.view_stream_outlined, 'B',
+      'Drag along the centre of a missing beam, or click stems to choose them and press "Beam the selected stems".'),
+  addFlag('Add flag', Icons.flag_outlined, 'F', 'Click the free end of a stem whose flag is missing.'),
+  addClef('Add clef', Icons.music_note_outlined, 'C', 'Drag a box around a missed clef.'),
+  addRest('Add rest', Icons.pause_outlined, 'R', 'Drag a box around a missed rest.'),
   move('Move symbol', Icons.open_with, null, 'Drag a symbol to move it.'),
   resize('Resize symbol', Icons.aspect_ratio, null,
       'Select a symbol, then drag one of its corners or edges.'),
@@ -67,6 +69,9 @@ enum CorrectionTool {
         'N' => LogicalKeyboardKey.keyN,
         'S' => LogicalKeyboardKey.keyS,
         'B' => LogicalKeyboardKey.keyB,
+        'F' => LogicalKeyboardKey.keyF,
+        'C' => LogicalKeyboardKey.keyC,
+        'R' => LogicalKeyboardKey.keyR,
         _ => null,
       };
 }
@@ -107,6 +112,11 @@ const Set<CorrectionTool> availableCorrectionTools = {
   CorrectionTool.select,
   CorrectionTool.pan,
   CorrectionTool.addNotehead,
+  CorrectionTool.addStem,
+  CorrectionTool.addBeam,
+  CorrectionTool.addFlag,
+  CorrectionTool.addClef,
+  CorrectionTool.addRest,
 };
 
 /// A validation issue of the corrected symbol graph (engine).
@@ -181,6 +191,41 @@ class CorrectionInfo {
   List<GraphIssueInfo> issuesOf(String id) => [for (final i in issues) if (i.symbols.contains(id)) i];
 }
 
+/// A relationship suggested for a symbol being added; [newIsFrom] when the
+/// new symbol is its source (beam/flag → stem), else its target
+/// (notehead → stem).
+class DraftLink {
+  DraftLink(this.other, this.kind, this.newIsFrom, this.reason);
+  final String other;
+  final String kind;
+  final bool newIsFrom;
+  final String reason;
+  bool enabled = true;
+
+  Map<String, dynamic> toOperation() => {
+        'op': 'relate',
+        'from': newIsFrom ? r'$0' : other,
+        'to': newIsFrom ? other : r'$0',
+        'kind': kind,
+      };
+}
+
+/// Attributes the engine derives from geometry, class and staff (never sent
+/// back, so a changed class or position re-derives them).
+const derivedAttributes = {
+  'staff_step',
+  'line_step',
+  'hooks',
+  'shape',
+  'reference_step',
+  'reference_line',
+  'measured_step',
+  'change',
+  'count',
+  'length_interlines',
+  'width_px',
+};
+
 /// A symbol being added: proposed by the engine (assisted detection) or
 /// drawn by the user, adjustable until confirmed. Geometry is kept in
 /// processed (deskewed) page coordinates, like the engine's model; boxes
@@ -196,8 +241,11 @@ class SymbolDraft {
     this.method = 'manual',
     this.message = '',
     this.detectorConfidence,
-    this.attributes = const {},
-  });
+    Map<String, double>? attributes,
+    List<DraftLink>? links,
+    this.anchor,
+  })  : attributes = attributes ?? {},
+        links = links ?? [];
 
   /// From a navasync.proposal/1 document.
   factory SymbolDraft.fromProposal(Map<String, dynamic> j) {
@@ -212,7 +260,13 @@ class SymbolDraft {
       method: j['method'] as String? ?? 'manual',
       message: j['message'] as String? ?? '',
       detectorConfidence: (j['detector_confidence'] as num?)?.toDouble(),
-      attributes: Map.of(sym.attributes)..remove('staff_step'),
+      attributes: Map.of(sym.attributes)..removeWhere((k, _) => derivedAttributes.contains(k)),
+      links: [
+        for (final l in (j['links'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          l['from'] == r'$new'
+              ? DraftLink(l['to'] as String, l['kind'] as String, true, l['reason'] as String? ?? '')
+              : DraftLink(l['from'] as String, l['kind'] as String, false, l['reason'] as String? ?? ''),
+      ],
     );
   }
 
@@ -227,6 +281,27 @@ class SymbolDraft {
   final double? detectorConfidence;
   Map<String, double> attributes;
 
+  /// Suggested relationships, created on confirmation when enabled.
+  List<DraftLink> links;
+
+  /// Stem a flag draft hangs from (re-proposed when its count changes).
+  String? anchor;
+
+  /// Changes the class; a stem's head and free ends follow its direction.
+  void setSubtype(String value) {
+    if (kind == SymbolKind.stem && value != subtype && {'up', 'down'}.contains(value)) {
+      final top = bounds.top, bottom = bounds.bottom;
+      final up = value == 'up';
+      attributes['head_end_y'] = up ? bottom : top;
+      attributes['free_end_y'] = up ? top : bottom;
+      attributes['head_end_x'] = attributes['free_end_x'] = bounds.center.dx;
+    }
+    subtype = value;
+  }
+
+  /// Beam level (1 = outermost).
+  int get level => (attributes['level'] ?? 1).round();
+
   /// Explicit override of the duplicate warning (e.g. a unison).
   bool allowDuplicate = false;
 
@@ -239,10 +314,22 @@ class SymbolDraft {
     return Rect.fromCenter(center: c, width: bounds.width, height: bounds.height);
   }
 
-  /// Sets the geometry from a rectangle drawn in [space].
+  /// Sets the geometry from a rectangle drawn in [space]. Points stored as
+  /// attributes (stem ends, beam ends) move and scale with the box.
   void setBoundsFrom(Rect r, CoordinateSpace space, PageGeometry? g) {
     final c = g == null ? r.center : g.fromSpace(r.center, space);
+    final old = bounds;
     bounds = Rect.fromCenter(center: c, width: r.width.abs().clamp(2, 4000), height: r.height.abs().clamp(2, 4000));
+    double mapX(double x) => old.width == 0 ? bounds.center.dx : bounds.left + (x - old.left) * bounds.width / old.width;
+    double mapY(double y) => old.height == 0 ? bounds.center.dy : bounds.top + (y - old.top) * bounds.height / old.height;
+    for (final k in attributes.keys.toList()) {
+      if (!k.endsWith('_x') && !k.endsWith('_y')) continue;
+      attributes[k] = k.endsWith('_x') ? mapX(attributes[k]!) : mapY(attributes[k]!);
+    }
+    if (attributes.containsKey('left_x') && attributes.containsKey('right_x')) {
+      final dx = attributes['right_x']! - attributes['left_x']!;
+      if (dx.abs() > 0) attributes['slope'] = (attributes['right_y']! - attributes['left_y']!) / dx;
+    }
   }
 
   /// Subtypes offered for this kind (the classes the engine recognises).

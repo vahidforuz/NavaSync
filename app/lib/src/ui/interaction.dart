@@ -95,6 +95,7 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
   Offset? _down;
   Rect? _drag;
   Offset? _hoverPoint;
+  Offset? _lineEnd;
   // Draft being moved or resized.
   BoxHandle? _draftHandle;
   Rect? _draftStart;
@@ -162,7 +163,10 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
           if (_draftHandle != null) {
             setState(() => _draftLive = applyHandle(_draftStart!, _draftHandle!, e.localPosition - down));
           } else if (_drag != null) {
-            setState(() => _drag = Rect.fromPoints(down, e.localPosition));
+            setState(() {
+              _drag = Rect.fromPoints(down, e.localPosition);
+              _lineEnd = e.localPosition;
+            });
           }
         },
         onPointerCancel: (_) => setState(_reset),
@@ -198,7 +202,8 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         },
         child: CustomPaint(
           painter: _InteractionPainter(
-            drag: _drag,
+            drag: _drawsLine(tool) ? null : _drag,
+            line: _drawsLine(tool) && _drag != null && _down != null ? (_down!, _lineEnd ?? _down!) : null,
             draft: draftRect,
             duplicates: [
               for (final id in draft?.duplicates ?? const <String>[])
@@ -213,6 +218,7 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
   }
 
   void _reset() {
+    _lineEnd = null;
     _down = null;
     _drag = null;
     _draftHandle = null;
@@ -220,7 +226,16 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
     _draftLive = null;
   }
 
-  static bool _drawsBox(CorrectionTool? t) => t == CorrectionTool.addNotehead;
+  static bool _drawsBox(CorrectionTool? t) => const {
+        CorrectionTool.addNotehead,
+        CorrectionTool.addStem,
+        CorrectionTool.addBeam,
+        CorrectionTool.addClef,
+        CorrectionTool.addRest,
+      }.contains(t);
+
+  /// Tools whose drag is a line (from the press to the release point).
+  static bool _drawsLine(CorrectionTool? t) => t == CorrectionTool.addStem || t == CorrectionTool.addBeam;
 
   /// A click ([drag] null) or a drag with a correction tool.
   void _correctionGesture(AppState s, CorrectionTool tool, Offset down, Offset up, Rect? drag, CoordinateSpace space) {
@@ -231,6 +246,28 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         } else {
           s.drawDraft(SymbolKind.notehead, drag, space);
         }
+      case CorrectionTool.addStem:
+        s.assistStem(drag == null ? up : down, up, space);
+      case CorrectionTool.addBeam:
+        if (drag != null) {
+          s.assistBeamLine(down, up, space);
+        } else {
+          // A click chooses stems for "Beam the selected stems".
+          final id = s.symbolAt(up, space, tolerance: 4 / s.zoom);
+          if (id != null && s.current?.symbol(id)?.kind == SymbolKind.stem) {
+            s.select(id, toggle: true);
+          } else {
+            s.showCorrectionHint('Click stems to choose them, or drag along the beam.');
+          }
+        }
+      case CorrectionTool.addFlag:
+        s.assistFlag(point: up, space: space);
+      case CorrectionTool.addClef || CorrectionTool.addRest:
+        if (drag == null) {
+          s.showCorrectionHint('Drag a box around the ${tool == CorrectionTool.addClef ? 'clef' : 'rest'}.');
+        } else {
+          s.drawDraft(tool == CorrectionTool.addClef ? SymbolKind.clef : SymbolKind.rest, drag, space);
+        }
       default:
         break;
     }
@@ -240,8 +277,10 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
 /// Rubber band, the draft symbol (dashed green with handles) and the
 /// existing symbols the draft probably duplicates (orange).
 class _InteractionPainter extends CustomPainter {
-  _InteractionPainter({required this.drag, required this.draft, required this.duplicates, required this.scale});
+  _InteractionPainter(
+      {required this.drag, required this.line, required this.draft, required this.duplicates, required this.scale});
   final Rect? drag;
+  final (Offset, Offset)? line;
   final Rect? draft;
   final List<Rect> duplicates;
   final double scale;
@@ -250,6 +289,14 @@ class _InteractionPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final px = 1 / scale.clamp(0.05, 50);
     if (drag != null) SelectionRectPainter(drag!, scale).paint(canvas, size);
+    if (line case (final a, final b)) {
+      canvas.drawLine(
+          a,
+          b,
+          Paint()
+            ..strokeWidth = 2 * px
+            ..color = CorrectionStatus.manual.color);
+    }
     for (final d in duplicates) {
       canvas.drawRect(
           d.inflate(3 * px),
@@ -288,5 +335,5 @@ class _InteractionPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_InteractionPainter old) =>
-      old.drag != drag || old.draft != draft || old.scale != scale || old.duplicates.length != duplicates.length;
+      old.drag != drag || old.line != line || old.draft != draft || old.scale != scale || old.duplicates.length != duplicates.length;
 }

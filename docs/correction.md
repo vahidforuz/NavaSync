@@ -117,12 +117,39 @@ Assist requests:
 
 * `{"action": "notehead", "point": [x, y], "space": "original"}`: single-click
   detection (below);
-* `{"action": "describe", "type": "notehead", "bounds": {...}, "subtype": ""}`:
-  staff association, duplicates and (for noteheads with no class given) a
-  filled/hollow estimate for a user-drawn box.
+* `{"action": "stem", "from": [x, y], "to": [x, y], "snap": true}` (or
+  `"point"` for a click): a stem along a drawn line;
+* `{"action": "beam", "from": [x, y], "to": [x, y]}` or
+  `{"action": "beam", "stems": ["S3", "S4"]}`: a beam along a line or
+  joining stems;
+* `{"action": "flag", "point": [x, y], "count": 1}` or `{"action": "flag",
+  "stem": "S3", "count": 2}`: a flag on a stem;
+* `{"action": "describe", "type": "clef", "bounds": {...}, "subtype": ""}`:
+  a user-drawn box of any type. The answer gives the staff association,
+  duplicates and derived attributes. If no class is given, it suggests one:
+  filled/hollow for noteheads, and for clefs and rests the result of running
+  the recogniser on the box.
 
 The answer (`navasync.proposal/1`) holds `method`, `message`, the proposed
-`symbol`, `staff_alternatives`, `duplicates` and `detector_confidence`.
+`symbol`, `staff_alternatives`, `duplicates`, `detector_confidence` and the
+suggested relationships (`links`; `"$new"` stands for the proposed symbol).
+Nothing is linked until the user confirms. The GUI sends the confirmed
+symbol and the links the user kept as one transaction (`add` plus `relate`
+with `"$0"`).
+
+When a symbol is added or its class, position or staff changes, the engine
+re-derives the attributes that follow from them (`deriveAttributes`):
+
+* noteheads and rests: `staff_step`;
+* rests: `line_step` (whole rests hang from a line, half rests sit on one)
+  and `hooks`;
+* clefs: `shape`, `reference_step`, `reference_line` (lines counted from the
+  bottom: treble 2, bass 4, alto 3, tenor 4), `measured_step`, and `change`
+  (more than 4 staff spaces from the staff start);
+* flags: `count`;
+* stems: `length_interlines` and `width_px`.
+
+Attributes given explicitly in a request are kept as given.
 
 ## Adding noteheads (N)
 
@@ -150,6 +177,43 @@ or centres closer than half its size), the existing one is outlined in
 orange. The user can select it instead, or tick *Add anyway* (for example a
 unison); otherwise adding is refused. Manual symbols have no confidence;
 detector scores appear only in the proposal. No pitch is computed.
+
+## Adding stems, beams, flags, clefs and rests
+
+All of them use the same draft panel as noteheads: class, staff, the
+suggested relationships (each can be unticked), duplicates, and Add / Cancel.
+The draft's box can be moved and resized; the stem and beam end points
+follow it.
+
+* **Stem (S).** Drag along the stem, or click on it. With *Snap to ink*
+  (default), the engine looks within half a staff space for the column with
+  the most vertical ink and follows it to the stem's ends (up to ¾ staff
+  space beyond a drawn line; up to 4 staff spaces each way from a click). If
+  there is no stem-like ink, the stem is placed as drawn. Noteheads touching
+  one end set the direction (heads at the bottom: up) and are suggested as
+  notehead–stem links; several heads mean a chord. Changing the direction
+  swaps the head and free ends.
+* **Beam (B).** Drag along the beam's centre from left to right. The stems it
+  crosses are suggested as beam–stem links. The level is 1 plus the number
+  of beams on those stems nearer their free ends. Alternatively, click stems
+  to choose them and press *Beam the selected stems*: the beam joins their
+  free ends, at the lowest level their beams leave free (inner levels move
+  ¾ staff space towards the heads). One stem gives a partial beam. Slope,
+  thickness (measured from the ink when possible) and level are stored; the
+  level can be changed in the panel.
+* **Flag (F).** Click near the free end of a stem. The flag hangs from that
+  end on the right of the stem, and the box is fitted to the ink beside the
+  stem. A different count (single to quadruple) places it again. A stem
+  that already has a flag is reported as a duplicate.
+* **Clef (C) and rest (R).** Drag a box around the symbol. The recogniser
+  runs on the box (with one staff space of context) to suggest the class;
+  if it finds nothing, the user chooses from the classes the engine supports
+  (clefs: treble, bass, alto, tenor; rests: whole to thirty-second).
+
+Every added symbol is a complete native symbol: deskewed and original
+coordinates, page, staff, `origin: manual`, no confidence, and the
+attributes the recognisers produce. Transactions that would add validation
+errors (for example an incompatible relationship) are refused.
 
 Undo is Ctrl/Cmd+Z; redo is Ctrl/Cmd+Shift+Z or Ctrl+Y (correction mode
 only, not in text fields).

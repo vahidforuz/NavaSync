@@ -280,3 +280,41 @@ TEST(CorrectionJson, EditRequestsAreAtomicTransactions) {
   EXPECT_NE(status.find("\"can_redo\": true"), std::string::npos);
   EXPECT_NE(status.find("\"redo_label\": \"Add note\""), std::string::npos);
 }
+
+TEST(CorrectionJson, AddedSymbolsGetTheirDerivedAttributes) {
+  CorrectionEditor ed = makeEditor();
+  // Bass clef on the staff, a whole rest hanging from the 4th line (step 2),
+  // a double flag on S1, and a stem with its notehead in one transaction.
+  auto r = applyEditRequest(ed, R"({"label": "Add", "operations": [
+    {"op": "add", "type": "clef", "subtype": "bass", "bounds": {"x": 60, "y": 95, "width": 30, "height": 40}},
+    {"op": "add", "type": "rest", "subtype": "whole", "bounds": {"x": 300, "y": 121, "width": 22, "height": 9}},
+    {"op": "add", "type": "notehead", "subtype": "filled", "bounds": {"x": 400, "y": 150, "width": 26, "height": 20}},
+    {"op": "add", "type": "stem", "subtype": "up", "bounds": {"x": 424, "y": 100, "width": 3, "height": 60}},
+    {"op": "relate", "from": "$2", "to": "$3"}
+  ]})");
+  ASSERT_TRUE(r) << r.error().describe();
+  ASSERT_EQ(r->added.size(), 4u);
+  const MusicalSymbol* clef = ed.graph().find(r->added[0]);
+  EXPECT_EQ(clef->attribute("reference_step"), 2);
+  EXPECT_EQ(clef->attribute("reference_line"), 4);
+  EXPECT_EQ(clef->attribute("shape"), 1);
+  EXPECT_EQ(clef->attribute("change", -1), 0);
+  const MusicalSymbol* rest = ed.graph().find(r->added[1]);
+  EXPECT_EQ(rest->attribute("line_step", -1), 2);
+  EXPECT_NEAR(rest->attribute("staff_step"), 2.55, 0.01);
+  const MusicalSymbol* stem = ed.graph().find(r->added[3]);
+  EXPECT_NEAR(stem->attribute("length_interlines"), 3.0, 0.01);
+  EXPECT_TRUE(ed.graph().hasRelationship(r->added[2], r->added[3], RelationshipKind::kNoteheadStem));
+  // Changing the class re-derives: alto → C clef on the middle line.
+  auto u = applyEditRequest(ed, R"({"operations": [{"op": "update", "id": ")" + r->added[0].str() +
+                                    R"(", "subtype": "alto"}]})");
+  ASSERT_TRUE(u) << u.error().describe();
+  EXPECT_EQ(ed.graph().find(r->added[0])->attribute("reference_line"), 3);
+  EXPECT_EQ(ed.graph().find(r->added[0])->attribute("shape"), 2);
+  // Explicit attributes win.
+  auto f = applyEditRequest(ed, R"({"operations": [{"op": "add", "type": "flag", "subtype": "double",
+    "bounds": {"x": 427, "y": 100, "width": 14, "height": 40}, "attributes": {"stem_up": 1}},
+    {"op": "relate", "from": "$0", "to": ")" + r->added[3].str() + R"("}]})");
+  ASSERT_TRUE(f) << f.error().describe();
+  EXPECT_EQ(ed.graph().find(f->added[0])->attribute("count"), 2);
+}

@@ -333,6 +333,28 @@ TEST_F(CApi, AssistedNoteheadProposal) {
   EXPECT_EQ(ns_session_assist(nullptr, 0, "{}"), nullptr);
 }
 
+TEST_F(CApi, AssistedStemsBeamsFlagsClefsAndRests) {
+  openScore();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK) << lastError();
+  auto ok = [&](const char* req) {
+    const std::string p = takeString(ns_session_assist(s_, 0, req));
+    EXPECT_NE(p.find("\"format\":\"navasync.proposal/1\""), std::string::npos) << req << ": " << lastError();
+    EXPECT_NE(p.find("\"links\":["), std::string::npos) << p;
+    return p;
+  };
+  ok(R"({"action":"stem","from":[600,200],"to":[600,280],"space":"original"})");
+  ok(R"({"action":"stem","point":[600,240],"snap":false})");
+  ok(R"({"action":"beam","from":[500,200],"to":[640,210]})");
+  const std::string box = R"("bounds":{"x":60,"y":200,"width":30,"height":70})";
+  const std::string clef = ok((R"({"action":"describe","type":"clef",)" + box + "}").c_str());
+  EXPECT_NE(clef.find("\"reference_line\""), std::string::npos) << clef;
+  ok((R"({"action":"describe","type":"rest","subtype":"eighth",)" + box + "}").c_str());
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"beam"})"), nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"beam","stems":["N1"]})"), nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"flag","stem":"S999"})"), nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"stem","from":[-5,0],"to":[1,1]})"), nullptr);
+}
+
 TEST_F(CApi, CorrectionsFollowTheRecognitionResult) {
   openScore();
   ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_RESTS, NS_RUN_UP_TO), NS_OK);

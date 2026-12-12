@@ -4,10 +4,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <set>
+
 #include <opencv2/imgproc.hpp>
 
 #include "navasync/correction/correction_json.hpp"
 #include "navasync/correction/local_recognition.hpp"
+#include "navasync/correction/manual_symbols.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "recognition_fixture.hpp"
 #include "synthetic_score.hpp"
@@ -158,4 +162,181 @@ TEST(CorrectionPipeline, EditingARealGraphKeepsItConsistent) {
   }
   ASSERT_TRUE(e.undo());
   EXPECT_EQ(e.graph().relationships().size(), before);
+}
+
+// --- substep 3: stems, beams, flags, clefs and rests -------------------------------------
+
+namespace {
+
+std::set<SymbolId> linkedIds(const SymbolProposal& p) {
+  std::set<SymbolId> ids;
+  for (const auto& l : p.links) ids.insert(l.other);
+  return ids;
+}
+
+std::set<SymbolId> related(const SymbolGraph& g, const SymbolId& id, RelationshipKind kind) {
+  std::set<SymbolId> ids;
+  for (const auto& r : g.relationshipsOf(id)) {
+    if (r.kind == kind) ids.insert(r.from == id ? r.to : r.from);
+  }
+  return ids;
+}
+
+struct RecognisedPage {
+  PageResult result;
+  RecognitionInput input;
+};
+
+const RecognisedPage& page301() {
+  static const RecognisedPage p = [] {
+    RecognisedPage rp;
+    rp.result = runFull(composeRandomPage(randomPage(301)).image);
+    rp.input = recognitionInput(rp.result);
+    return rp;
+  }();
+  return p;
+}
+
+}  // namespace
+
+TEST(CorrectionPipeline, MissingStemsAreFoundFromAClickOrARoughLine) {
+  const auto& [r, in] = page301();
+  const SymbolGraph& full = r.recognition.graph;
+  int tried = 0, placed = 0, directed = 0, linkedRight = 0, fromLine = 0;
+  for (const auto& st : full.symbols()) {
+    if (st.type != SymbolType::kStem || st.subtype == "unknown") continue;
+    const auto heads = related(full, st.id, RelationshipKind::kNoteheadStem);
+    if (heads.empty()) continue;
+    if (++tried > 30) break;
+    SymbolGraph g = full;
+    g.remove(st.id);
+    // A click in the middle of the stem.
+    auto p = proposeStem(in, g, st.center, st.center, true);
+    ASSERT_TRUE(p) << p.error().describe();
+    const auto& b = p->symbol.bounds;
+    const double overlapY = std::min(b.y + b.height, st.bounds.y + st.bounds.height) - std::max(b.y, st.bounds.y);
+    if (std::abs(p->symbol.center.x - st.center.x) <= 2 && overlapY >= 0.7 * st.bounds.height) ++placed;
+    if (p->symbol.subtype == st.subtype) ++directed;
+    if (linkedIds(*p) == heads) ++linkedRight;
+    EXPECT_EQ(p->symbol.origin, SymbolOrigin::kManual);
+    EXPECT_TRUE(p->duplicates.empty());
+    // A rough line: a little to the side and shorter than the stem.
+    const double il = interlineNear(in.staves, st.center);
+    const Point a(st.center.x + 0.3 * il, st.bounds.y + 0.25 * st.bounds.height);
+    const Point bb(st.center.x + 0.2 * il, st.bounds.y + 0.75 * st.bounds.height);
+    auto q = proposeStem(in, g, a, bb, true);
+    ASSERT_TRUE(q) << q.error().describe();
+    if (q->method == "ink" && std::abs(q->symbol.center.x - st.center.x) <= 2) ++fromLine;
+  }
+  RecordProperty("stems", tried);
+  RecordProperty("placed", placed);
+  RecordProperty("linked", linkedRight);
+  ASSERT_GE(tried, 20);
+  EXPECT_GE(placed, tried * 85 / 100) << placed << "/" << tried;
+  EXPECT_GE(directed, tried * 85 / 100) << directed << "/" << tried;
+  EXPECT_GE(linkedRight, tried * 80 / 100) << linkedRight << "/" << tried;
+  EXPECT_GE(fromLine, tried * 85 / 100) << fromLine << "/" << tried;
+  // Without snapping the stem is placed as drawn.
+  const Point a(400, 300), b(401, 360);
+  auto raw = proposeStem(in, full, a, b, false);
+  ASSERT_TRUE(raw);
+  EXPECT_EQ(raw->method, "manual");
+  EXPECT_NEAR(raw->symbol.bounds.y, 300, 1);
+  EXPECT_NEAR(raw->symbol.bounds.height, 61, 1);
+}
+
+TEST(CorrectionPipeline, MissingBeamsAreRebuiltFromTheirStems) {
+  const auto& [r, in] = page301();
+  const SymbolGraph& full = r.recognition.graph;
+  int tried = 0, good = 0, levelOk = 0;
+  for (const auto& bm : full.symbols()) {
+    if (bm.type != SymbolType::kBeam || bm.subtype != "full") continue;
+    const auto stems = related(full, bm.id, RelationshipKind::kBeamStem);
+    if (stems.size() < 2) continue;
+    ++tried;
+    SymbolGraph g = full;
+    g.remove(bm.id);
+    auto p = proposeBeam(in, g, std::nullopt, {stems.begin(), stems.end()});
+    ASSERT_TRUE(p) << p.error().describe();
+    EXPECT_EQ(p->symbol.subtype, "full");
+    EXPECT_EQ(linkedIds(*p), stems);
+    const double il = interlineNear(in.staves, bm.center);
+    if (std::abs(p->symbol.center.y - bm.center.y) < 0.6 * il && std::abs(p->symbol.center.x - bm.center.x) < 0.6 * il) {
+      ++good;
+    }
+    if (p->symbol.attribute("level") == bm.attribute("level")) ++levelOk;
+    // Drawn along the beam: the same stems are found.
+    auto q = proposeBeam(in, g, std::make_pair(Point(bm.attribute("left_x"), bm.attribute("left_y")),
+                                              Point(bm.attribute("right_x"), bm.attribute("right_y"))), {});
+    ASSERT_TRUE(q) << q.error().describe();
+    EXPECT_TRUE(std::includes(linkedIds(*q).begin(), linkedIds(*q).end(), stems.begin(), stems.end()))
+        << bm.id.str();
+  }
+  RecordProperty("beams", tried);
+  RecordProperty("good", good);
+  RecordProperty("level", levelOk);
+  ASSERT_GE(tried, 5);
+  EXPECT_GE(good, tried * 8 / 10) << good << "/" << tried;
+  EXPECT_GE(levelOk, tried * 8 / 10) << levelOk << "/" << tried;
+}
+
+TEST(CorrectionPipeline, MissingFlagsHangFromTheirStem) {
+  const auto& [r, in] = page301();
+  const SymbolGraph& full = r.recognition.graph;
+  int tried = 0, good = 0;
+  for (const auto& f : full.symbols()) {
+    if (f.type != SymbolType::kFlag) continue;
+    const auto stems = related(full, f.id, RelationshipKind::kFlagStem);
+    if (stems.size() != 1) continue;
+    ++tried;
+    SymbolGraph g = full;
+    g.remove(f.id);
+    // Chosen by clicking near the stem's free end.
+    const Point free = stemEnds(*g.find(*stems.begin())).first;
+    auto p = proposeFlag(in, g, std::nullopt, free, static_cast<int>(f.attribute("count", 1)));
+    ASSERT_TRUE(p) << p.error().describe();
+    EXPECT_EQ(linkedIds(*p), stems);
+    EXPECT_EQ(p->symbol.subtype, f.subtype);
+    EXPECT_TRUE(p->duplicates.empty());
+    if (iou(p->symbol.bounds, f.bounds) > 0.4) ++good;
+    // The stem already has a flag in the full graph: reported.
+    auto dup = proposeFlag(in, full, *stems.begin(), std::nullopt, 1);
+    ASSERT_TRUE(dup);
+    EXPECT_FALSE(dup->duplicates.empty());
+  }
+  RecordProperty("flags", tried);
+  RecordProperty("good", good);
+  ASSERT_GE(tried, 3);
+  EXPECT_GE(good, tried * 7 / 10) << good << "/" << tried;
+}
+
+TEST(CorrectionPipeline, ClefAndRestBoxesAreClassifiedAndComplete) {
+  const auto& [r, in] = page301();
+  const SymbolGraph& full = r.recognition.graph;
+  int tried = 0, classified = 0;
+  for (const auto& x : full.symbols()) {
+    if ((x.type != SymbolType::kClef && x.type != SymbolType::kRest) || x.subtype == "unknown") continue;
+    ++tried;
+    SymbolGraph g = full;
+    g.remove(x.id);
+    MusicalSymbol box;
+    box.type = x.type;
+    box.bounds = x.bounds;
+    box.center = x.center;
+    auto p = describeSymbol(in, RecognitionConfig{}, g, box);
+    ASSERT_TRUE(p) << p.error().describe();
+    EXPECT_EQ(p->symbol.staff_index, x.staff_index);
+    if (p->symbol.subtype == x.subtype) ++classified;
+    if (x.type == SymbolType::kClef && p->symbol.subtype == x.subtype) {
+      EXPECT_EQ(p->symbol.attribute("reference_step"), x.attribute("reference_step"));
+      EXPECT_EQ(p->symbol.attribute("reference_line"), x.attribute("reference_line"));
+    }
+    if (x.type == SymbolType::kRest) {
+      EXPECT_NEAR(p->symbol.attribute("staff_step"), x.attribute("staff_step"), 0.01);
+    }
+  }
+  RecordProperty("boxes", tried);
+  RecordProperty("classified", classified);
+  ASSERT_GE(tried, 5);
+  EXPECT_GE(classified, tried * 85 / 100) << classified << "/" << tried;
 }

@@ -88,6 +88,27 @@ class CorrectionToolbar extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
+                if (s.correctionTool == CorrectionTool.addStem) ...[
+                  FilterChip(
+                    key: const ValueKey('snap-to-ink'),
+                    label: const Text('Snap to ink'),
+                    visualDensity: VisualDensity.compact,
+                    selected: s.snapToInk,
+                    onSelected: (v) {
+                      s.snapToInk = v;
+                      s.changed();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                if (s.correctionTool == CorrectionTool.addBeam) ...[
+                  FilledButton.tonal(
+                    key: const ValueKey('beam-from-stems'),
+                    onPressed: s.selectedStems.isEmpty || s.correctionBusy ? null : s.assistBeamFromSelection,
+                    child: Text('Beam the selected stems (${s.selectedStems.length})'),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 520),
                   child: Text(
