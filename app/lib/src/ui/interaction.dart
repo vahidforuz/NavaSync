@@ -30,6 +30,12 @@ enum BoxHandle { tl, tr, br, bl, t, r, b, l, move }
 
 /// The handle of [r] at [p] (within [tol]), or null.
 BoxHandle? hitHandle(Rect r, Offset p, double tol) {
+  // The middle of a box always moves it, however small the box is on screen
+  // (a notehead at normal zoom is only about 15 px): handles are grabbed on
+  // the border and just outside it, and only the nearest one.
+  // A box smaller than about three handle widths moves from anywhere inside.
+  final margin = r.shortestSide < 3 * tol ? 0.0 : tol;
+  if (margin == 0 ? r.contains(p) : r.deflate(margin).contains(p)) return BoxHandle.move;
   final pts = {
     BoxHandle.tl: r.topLeft,
     BoxHandle.tr: r.topRight,
@@ -40,9 +46,16 @@ BoxHandle? hitHandle(Rect r, Offset p, double tol) {
     BoxHandle.b: r.bottomCenter,
     BoxHandle.l: r.centerLeft,
   };
+  BoxHandle? best;
+  var bestDistance = tol;
   for (final e in pts.entries) {
-    if ((e.value - p).distance <= tol) return e.key;
+    final d = (e.value - p).distance;
+    if (d <= bestDistance) {
+      best = e.key;
+      bestDistance = d;
+    }
   }
+  if (best != null) return best;
   return r.inflate(tol / 2).contains(p) ? BoxHandle.move : null;
 }
 
@@ -73,8 +86,15 @@ Rect applyHandle(Rect r, BoxHandle h, Offset delta) {
     case BoxHandle.l:
       l += delta.dx;
   }
-  return Rect.fromPoints(Offset(l, t), Offset(rt, b));
+  // Never collapsed: at least [minBoxSide] image pixels each way.
+  var out = Rect.fromPoints(Offset(l, t), Offset(rt, b));
+  if (out.width < minBoxSide) out = Rect.fromLTWH(out.center.dx - minBoxSide / 2, out.top, minBoxSide, out.height);
+  if (out.height < minBoxSide) out = Rect.fromLTWH(out.left, out.center.dy - minBoxSide / 2, out.width, minBoxSide);
+  return out;
 }
+
+/// Smallest box side a resize can produce (image pixels).
+const double minBoxSide = 4;
 
 MouseCursor cursorForHandle(BoxHandle h) => switch (h) {
       BoxHandle.tl || BoxHandle.br => SystemMouseCursors.resizeUpLeftDownRight,
@@ -594,8 +614,18 @@ class _InteractionPainter extends CustomPainter {
     dashed(r.bottomRight, r.bottomLeft);
     dashed(r.bottomLeft, r.topLeft);
     final handle = Paint()..color = color;
-    for (final p in [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft, r.topCenter, r.centerRight, r.bottomCenter, r.centerLeft]) {
-      canvas.drawRect(Rect.fromCenter(center: p, width: 6 * px, height: 6 * px), handle);
+    // Small boxes (a notehead at normal zoom) get small corner handles only,
+    // so the symbol inside stays visible and the middle can be grabbed.
+    final small = r.shortestSide / px < 30;
+    final handleSide = (small ? 4 : 6) * px;
+    for (final p in [
+      r.topLeft,
+      r.topRight,
+      r.bottomRight,
+      r.bottomLeft,
+      if (!small) ...[r.topCenter, r.centerRight, r.bottomCenter, r.centerLeft],
+    ]) {
+      canvas.drawRect(Rect.fromCenter(center: p, width: handleSide, height: handleSide), handle);
     }
   }
 

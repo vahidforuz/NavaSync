@@ -16,31 +16,50 @@ enum InteractionMode { inspection, correction }
 
 /// Tools of the correction toolbar.
 enum CorrectionTool {
-  select('Select', Icons.near_me_outlined, 'V',
+  select('Select', 'V',
       'Select symbols: click, Ctrl/Shift+click, or drag a rectangle. Right-click a symbol for its menu.'),
-  pan('Pan', Icons.pan_tool_outlined, 'H', 'Drag to move the page (the mouse wheel zooms).'),
-  addNotehead('Add notehead', Icons.circle, 'N',
+  pan('Pan', 'H', 'Drag to move the page (the mouse wheel zooms).'),
+  addNotehead('Add notehead', 'N',
       'Click a missed notehead to detect it there, or drag a box around it to place it manually.'),
-  addStem('Add stem', Icons.horizontal_rule, 'S',
+  addStem('Add stem', 'S',
       'Drag along a missing stem, or click it; the stem snaps to the vertical ink unless "Snap to ink" is off.'),
-  addBeam('Add beam', Icons.view_stream_outlined, 'B',
+  addBeam('Add beam', 'B',
       'Drag along the centre of a missing beam, or click stems to choose them and press "Beam the selected stems".'),
-  addFlag('Add flag', Icons.flag_outlined, 'F', 'Click the free end of a stem whose flag is missing.'),
-  addClef('Add clef', Icons.music_note_outlined, 'C', 'Drag a box around a missed clef.'),
-  addRest('Add rest', Icons.pause_outlined, 'R', 'Drag a box around a missed rest.'),
-  move('Move symbol', Icons.open_with, null, 'Drag a symbol to move it.'),
-  resize('Resize symbol', Icons.aspect_ratio, null,
+  addFlag('Add flag', 'F', 'Click the free end of a stem whose flag is missing.'),
+  addClef('Add clef', 'C', 'Drag a box around a missed clef.'),
+  addRest('Add rest', 'R', 'Drag a box around a missed rest.'),
+  move('Move symbol', null, 'Drag a symbol to move it.'),
+  resize('Resize symbol', null,
       'Select a symbol, then drag one of its corners or edges.'),
-  delete('Delete symbol', Icons.delete_outline, null,
+  delete('Delete symbol', null,
       'Click a symbol to delete its recognition record (the image is not changed).'),
-  link('Link symbols', Icons.link, null, 'Click two symbols to connect them (notehead–stem, beam–stem, flag–stem).'),
-  unlink('Unlink symbols', Icons.link_off, null, 'Click two connected symbols to remove their relationship.'),
-  recognizeRegion('Re-recognize region', Icons.document_scanner_outlined, null,
+  link('Link symbols', null, 'Click two symbols to connect them (notehead–stem, beam–stem, flag–stem).'),
+  unlink('Unlink symbols', null, 'Click two connected symbols to remove their relationship.'),
+  recognizeRegion('Re-recognize region', null,
       'Drag a rectangle: recognition runs only there and proposes the symbols it finds.');
 
-  const CorrectionTool(this.label, this.icon, this.key, this.hint);
+  const CorrectionTool(this.label, this.key, this.hint);
   final String label;
-  final IconData icon;
+
+  /// Toolbar icon. Returned from code (not stored in the enum constants) so
+  /// that release builds keep these glyphs when they tree-shake the icon
+  /// font: icons that appear only in enhanced-enum constants are dropped.
+  IconData get icon => switch (this) {
+        select => Icons.near_me_outlined,
+        pan => Icons.pan_tool_outlined,
+        addNotehead => Icons.circle,
+        addStem => Icons.horizontal_rule,
+        addBeam => Icons.view_stream_outlined,
+        addFlag => Icons.flag_outlined,
+        addClef => Icons.music_note_outlined,
+        addRest => Icons.pause_outlined,
+        move => Icons.open_with,
+        resize => Icons.aspect_ratio,
+        delete => Icons.delete_outline,
+        link => Icons.link,
+        unlink => Icons.link_off,
+        recognizeRegion => Icons.document_scanner_outlined,
+      };
 
   /// Single-key shortcut (letter), if any.
   final String? key;

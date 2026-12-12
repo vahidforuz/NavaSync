@@ -42,15 +42,35 @@ class CentralWorkspace extends StatelessWidget {
       if (s.sideBySide) const VerticalDivider(width: 1),
       if (s.sideBySide) Expanded(child: ScorePane(view: s.secondaryView, primary: false, onChanged: s.setSecondaryView)),
     ];
-    return LayoutBuilder(
-      builder: (context, box) => Stack(children: [
+    // The panel of a proposal goes on the side of the view away from the
+    // symbol or region it is about, so that it does not hide it.
+    final g = s.current?.geometry;
+    final space = s.primaryView.space;
+    final Offset? target = s.draft != null
+        ? s.draft!.boundsIn(space, g).center
+        : s.regionResult == null
+            ? null
+            : space == CoordinateSpace.processed || g == null
+                ? s.regionResult!.region.center
+                : g.toSpace(s.regionResult!.region.center, CoordinateSpace.original);
+    return LayoutBuilder(builder: (context, box) {
+      final onScreen = target == null ? null : MatrixUtils.transformPoint(s.transform.value, target);
+      final left = onScreen == null || onScreen.dx > box.maxWidth / 2;
+      Widget place(Widget panel) => Positioned(
+          key: ValueKey('panel-${left ? 'left' : 'right'}'),
+          left: left ? 12 : null,
+          right: left ? null : 12,
+          bottom: 12,
+          child: panel);
+      final maxHeight = (box.maxHeight - 24).clamp(120.0, 640.0);
+      return Stack(children: [
         Row(children: panes),
         if (s.draft != null)
-          Positioned(left: 12, bottom: 12, child: DraftPanel(maxHeight: (box.maxHeight - 24).clamp(120, 640)))
+          place(DraftPanel(maxHeight: maxHeight))
         else if (s.regionResult != null)
-          Positioned(left: 12, bottom: 12, child: RegionPanel(maxHeight: (box.maxHeight - 24).clamp(120, 640))),
-      ]),
-    );
+          place(RegionPanel(maxHeight: maxHeight)),
+      ]);
+    });
   }
 }
 
