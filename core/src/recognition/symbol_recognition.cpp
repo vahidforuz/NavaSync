@@ -49,6 +49,7 @@ Status RecognitionConfig::validate() const {
   if (auto st = rest.validate(); !st) return st;
   if (auto st = accidental.validate(); !st) return st;
   if (auto st = barline.validate(); !st) return st;
+  if (auto st = key_signature.validate(); !st) return st;
   return okStatus();
 }
 
@@ -636,6 +637,15 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
   }
 
   buildGraph(r, input);
+  if (config_.stageEnabled(RecognitionStage::kAccidentals)) {
+    // Key signatures from the accidentals, clefs and barlines; the
+    // accidentals' context follows them.
+    auto keys = recognizeKeySignatures(r.graph, input.staves, config_.key_signature);
+    if (!keys) return keys.error();
+    r.key_signatures = std::move(keys).value();
+    applyKeySignatureContexts(r.graph, r.key_signatures);
+    collectWarnings(r, RecognitionStage::kAccidentals, r.key_signatures.warnings);
+  }
   r.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   NAVASYNC_LOG(kInfo, "recognition", "page " << r.page_index << ": " << r.graph.symbols().size() << " symbols, "
                                              << r.graph.relationships().size() << " relationships, " << r.elapsed_ms

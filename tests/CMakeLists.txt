@@ -35,6 +35,7 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_rest_recognition.cpp
   unit/test_accidental_recognition.cpp
   unit/test_barline_recognition.cpp
+  unit/test_key_signature.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests
