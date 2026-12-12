@@ -120,6 +120,8 @@ const Set<CorrectionTool> availableCorrectionTools = {
   CorrectionTool.move,
   CorrectionTool.resize,
   CorrectionTool.delete,
+  CorrectionTool.link,
+  CorrectionTool.unlink,
 };
 
 /// A validation issue of the corrected symbol graph (engine).
@@ -192,6 +194,22 @@ class CorrectionInfo {
 
   /// Issues that involve [id].
   List<GraphIssueInfo> issuesOf(String id) => [for (final i in issues) if (i.symbols.contains(id)) i];
+
+  /// Validation codes about missing or ambiguous relationships.
+  static const relationshipCodes = {
+    'notehead_without_stem',
+    'stem_without_notehead',
+    'flag_without_stem',
+    'flag_on_several_stems',
+    'beam_unattached',
+    'ambiguous_relationship',
+  };
+
+  /// Symbols with unresolved or ambiguous relationships.
+  Set<String> get unresolved => {
+        for (final i in issues)
+          if (relationshipCodes.contains(i.code)) ...i.symbols
+      };
 }
 
 /// A relationship suggested for a symbol being added; [newIsFrom] when the
@@ -211,6 +229,29 @@ class DraftLink {
         'to': newIsFrom ? other : r'$0',
         'kind': kind,
       };
+}
+
+/// Relationship suggestions of one symbol (navasync.link_suggestions/1).
+class LinkSuggestionsInfo {
+  LinkSuggestionsInfo(this.id, this.links, this.staffIndex, this.staffAlternatives);
+  factory LinkSuggestionsInfo.fromJson(Map<String, dynamic> j) {
+    final id = j['id'] as String;
+    return LinkSuggestionsInfo(
+      id,
+      [
+        for (final l in (j['links'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          l['from'] == id
+              ? DraftLink(l['to'] as String, l['kind'] as String, true, l['reason'] as String? ?? '')
+              : DraftLink(l['from'] as String, l['kind'] as String, false, l['reason'] as String? ?? ''),
+      ],
+      (j['staff_index'] as num?)?.toInt() ?? -1,
+      [for (final a in (j['staff_alternatives'] as List<dynamic>? ?? const [])) (a as num).toInt()],
+    );
+  }
+  final String id;
+  final List<DraftLink> links;
+  final int staffIndex;
+  final List<int> staffAlternatives;
 }
 
 /// Attributes the engine derives from geometry, class and staff (never sent

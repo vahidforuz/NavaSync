@@ -65,6 +65,21 @@ Result<SymbolProposal> proposeFlag(const RecognitionInput& input, const SymbolGr
 Result<SymbolProposal> describeSymbol(const RecognitionInput& input, const RecognitionConfig& config,
                                       const SymbolGraph& graph, MusicalSymbol symbol);
 
+/// Relationships the geometry supports for an existing symbol (`links`:
+/// the symbol is `from` when `new_is_from`), nearest first, excluding those
+/// that exist already; and its nearest staff. Suggestions only: nothing is
+/// changed, and only geometrically plausible pairs are proposed
+///  * notehead ↔ stem: the head touches the stem near its head end (several
+///    heads may share a stem: chords);
+///  * beam ↔ stem: the beam's line crosses the stem;
+///  * flag ↔ stem: the flag starts at the stem's free end.
+struct LinkSuggestions {
+  SymbolId id;
+  std::vector<ProposedLink> links;
+  StaffAssociation staff;
+};
+Result<LinkSuggestions> suggestLinks(const StaffDetectionResult& staves, const SymbolGraph& graph, const SymbolId& id);
+
 /// Free (beam/flag) end and head end of a stem, from its attributes, else
 /// its class (up: free end at the top).
 std::pair<Point, Point> stemEnds(const MusicalSymbol& stem);

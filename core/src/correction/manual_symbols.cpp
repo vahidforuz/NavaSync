@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -526,6 +527,107 @@ Result<SymbolProposal> proposeFlag(const RecognitionInput& in, const SymbolGraph
   for (const auto& id : findDuplicates(graph, SymbolType::kFlag, s.bounds)) {
     if (std::find(out.duplicates.begin(), out.duplicates.end(), id) == out.duplicates.end()) out.duplicates.push_back(id);
   }
+  return out;
+}
+
+// --- relationship suggestions --------------------------------------------------------
+
+namespace {
+
+/// Distance (interlines) of a notehead from a stem's head end, if the head
+/// touches the stem there; nullopt otherwise.
+std::optional<double> headOnStem(const MusicalSymbol& head, const MusicalSymbol& stem, double il) {
+  const double tol = 0.3 * il;
+  const int sl = stem.bounds.x, sr = stem.bounds.x + stem.bounds.width;
+  const int hl = head.bounds.x, hr = head.bounds.x + head.bounds.width;
+  if (sl > hr + tol || sr < hl - tol) return std::nullopt;
+  const double top = stem.bounds.y - 0.6 * il, bottom = stem.bounds.y + stem.bounds.height + 0.6 * il;
+  if (head.center.y < top || head.center.y > bottom) return std::nullopt;
+  const auto [free, headEnd] = stemEnds(stem);
+  const double dHead = std::abs(head.center.y - headEnd.y), dFree = std::abs(head.center.y - free.y);
+  if (stem.subtype != "unknown" && dFree < dHead) return std::nullopt;  // at the beam/flag end
+  const double gap = std::max({0.0, static_cast<double>(sl - hr), static_cast<double>(hl - sr)});
+  return (gap + dHead) / il;
+}
+
+/// Beam end points (attributes, else the box's diagonal).
+std::pair<Point, Point> beamLine(const MusicalSymbol& b) {
+  if (hasSymbolAttribute(b, "left_x") && hasSymbolAttribute(b, "right_x")) {
+    return {Point(b.attribute("left_x"), b.attribute("left_y")), Point(b.attribute("right_x"), b.attribute("right_y"))};
+  }
+  const double cy = b.center.y;
+  return {Point(b.bounds.x, cy), Point(b.bounds.x + b.bounds.width, cy)};
+}
+
+std::optional<double> beamOnStem(const MusicalSymbol& beam, const MusicalSymbol& stem, double il) {
+  const auto [l, r] = beamLine(beam);
+  const double x = stem.center.x;
+  if (x < l.x - 0.4 * il || x > r.x + 0.4 * il) return std::nullopt;
+  const double t = r.x > l.x ? std::clamp((x - l.x) / (r.x - l.x), 0.0, 1.0) : 0.5;
+  const double y = l.y + t * (r.y - l.y);
+  const double top = stem.bounds.y - 0.5 * il, bottom = stem.bounds.y + stem.bounds.height + 0.5 * il;
+  if (y < top || y > bottom) return std::nullopt;
+  return std::abs(y - stemEnds(stem).first.y) / il;
+}
+
+std::optional<double> flagOnStem(const MusicalSymbol& flag, const MusicalSymbol& stem, double il) {
+  const double stemRight = stem.bounds.x + stem.bounds.width;
+  const double dx = std::abs(flag.bounds.x - stemRight);
+  if (dx > 0.6 * il) return std::nullopt;
+  const Point free = stemEnds(stem).first;
+  const double top = flag.bounds.y - 0.75 * il, bottom = flag.bounds.y + flag.bounds.height + 0.75 * il;
+  if (free.y < top || free.y > bottom) return std::nullopt;
+  const double dy = std::min(std::abs(free.y - flag.bounds.y), std::abs(free.y - (flag.bounds.y + flag.bounds.height)));
+  return (dx + dy) / il;
+}
+
+}  // namespace
+
+Result<LinkSuggestions> suggestLinks(const StaffDetectionResult& staves, const SymbolGraph& graph, const SymbolId& id) {
+  const MusicalSymbol* x = graph.find(id);
+  if (!x) return makeError(ErrorCode::kInvalidArgument, "unknown symbol " + id.str());
+  LinkSuggestions out;
+  out.id = id;
+  out.staff = associateStaff(staves, x->center);
+  const double il = interlineNear(staves, x->center, 20.0);
+  auto add = [&](const MusicalSymbol& other, RelationshipKind kind, bool xIsFrom, double d, const char* reason) {
+    const SymbolId& from = xIsFrom ? x->id : other.id;
+    const SymbolId& to = xIsFrom ? other.id : x->id;
+    if (graph.hasRelationship(from, to, kind) || other.page_index != x->page_index) return;
+    out.links.push_back({other.id, kind, xIsFrom, reason, d});
+  };
+  for (const auto& o : graph.symbols()) {
+    if (o.id == x->id) continue;
+    switch (x->type) {
+      case SymbolType::kNotehead:
+        if (o.type == SymbolType::kStem) {
+          if (auto d = headOnStem(*x, o, il)) add(o, RelationshipKind::kNoteheadStem, true, *d, "the head touches the stem's head end");
+        }
+        break;
+      case SymbolType::kStem:
+        if (o.type == SymbolType::kNotehead) {
+          if (auto d = headOnStem(o, *x, il)) add(o, RelationshipKind::kNoteheadStem, false, *d, "the head touches the stem's head end");
+        } else if (o.type == SymbolType::kBeam) {
+          if (auto d = beamOnStem(o, *x, il)) add(o, RelationshipKind::kBeamStem, false, *d, "the beam crosses the stem");
+        } else if (o.type == SymbolType::kFlag) {
+          if (auto d = flagOnStem(o, *x, il)) add(o, RelationshipKind::kFlagStem, false, *d, "the flag starts at the stem's free end");
+        }
+        break;
+      case SymbolType::kBeam:
+        if (o.type == SymbolType::kStem) {
+          if (auto d = beamOnStem(*x, o, il)) add(o, RelationshipKind::kBeamStem, true, *d, "the beam crosses the stem");
+        }
+        break;
+      case SymbolType::kFlag:
+        if (o.type == SymbolType::kStem) {
+          if (auto d = flagOnStem(*x, o, il)) add(o, RelationshipKind::kFlagStem, true, *d, "the flag starts at the stem's free end");
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  std::sort(out.links.begin(), out.links.end(), [](const auto& a, const auto& b) { return a.distance < b.distance; });
   return out;
 }
 

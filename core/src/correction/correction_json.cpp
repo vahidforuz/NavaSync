@@ -205,6 +205,28 @@ Result<CommitResult> applyEditRequest(CorrectionEditor& editor, std::string_view
         r.kind = *k;
       }
       if (auto st = draft.relate(r, op["replace"].asBool(false)); !st) return st.error();
+    } else if (kind == "resolve") {
+      // Keeps one of the ambiguous relationships of `from`: the other
+      // ambiguous candidates of that kind are removed, the kept one becomes
+      // unambiguous (created if missing).
+      auto from = idOf(op["from"], "from");
+      if (!from) return from.error();
+      auto to = idOf(op["to"], "to");
+      if (!to) return to.error();
+      RelationshipKind rk{};
+      if (op.has("kind")) {
+        if (!parseRelationshipKind(op["kind"].asString(), rk)) return bad("unknown relationship kind");
+      } else if (auto k = relationshipKindFor(from->type, to->type)) {
+        rk = *k;
+      } else {
+        return bad("a " + std::string(toString(from->type)) + " cannot be linked to a " + std::string(toString(to->type)));
+      }
+      for (const auto& r : draft.graph().relationshipsOf(*from)) {
+        if (r.from == *from && r.kind == rk && (r.ambiguous || r.to == *to)) {
+          if (auto st = draft.unrelate(r.from, r.to, rk); !st) return st.error();
+        }
+      }
+      if (auto st = draft.relate({*from, *to, rk, 1.0, false}); !st) return st.error();
     } else if (kind == "unrelate") {
       auto a = idOf(op.has("a") ? op["a"] : op["from"], "first");
       if (!a) return a.error();
@@ -322,6 +344,30 @@ std::string proposalToJson(const SymbolProposal& p) {
     w.field("to", l.new_is_from ? l.other.str() : std::string("$new"));
     w.field("kind", std::string(toString(l.kind)));
     w.field("reason", l.reason);
+    w.endObject();
+  }
+  w.endArray();
+  w.endObject();
+  return w.str();
+}
+
+std::string linkSuggestionsToJson(const LinkSuggestions& sg) {
+  JsonWriter w(0);
+  w.beginObject();
+  w.field("format", "navasync.link_suggestions/1");
+  w.field("id", sg.id.str());
+  w.field("staff_index", sg.staff.staff_index);
+  w.key("staff_alternatives").beginArray();
+  for (int a : sg.staff.alternatives) w.value(a);
+  w.endArray();
+  w.key("links").beginArray();
+  for (const auto& l : sg.links) {
+    w.beginObject();
+    w.field("from", l.new_is_from ? sg.id.str() : l.other.str());
+    w.field("to", l.new_is_from ? l.other.str() : sg.id.str());
+    w.field("kind", std::string(toString(l.kind)));
+    w.field("reason", l.reason);
+    w.field("distance", l.distance, 3);
     w.endObject();
   }
   w.endArray();

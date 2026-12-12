@@ -48,6 +48,10 @@ std::string correctionStatusToJson(const CorrectionEditor& editor);
 /// `navasync.proposal/1`: a proposed symbol with method, message, staff
 /// association (with alternatives) and probable duplicates.
 std::string proposalToJson(const SymbolProposal& proposal);
+
+/// navasync.link_suggestions/1 (compact).
+struct LinkSuggestions;
+std::string linkSuggestionsToJson(const LinkSuggestions& suggestions);
 /// Validation issues as a JSON array.
 std::string graphIssuesToJson(const std::vector<GraphIssue>& issues);
 

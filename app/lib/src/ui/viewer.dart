@@ -272,6 +272,7 @@ class ScoreOverlay extends StatelessWidget {
             scale: s.zoom,
             colorMode: s.colorMode,
             lowConfidenceThreshold: s.lowConfidenceThreshold,
+            unresolved: s.unresolvedSymbols,
           ),
         ),
       ),

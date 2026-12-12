@@ -207,6 +207,93 @@ extension CorrectionOps on AppState {
         null;
   }
 
+  // --- relationships -----------------------------------------------------------
+
+  /// Symbols with unresolved or ambiguous relationships (current page).
+  Set<String> get unresolvedSymbols => corrections.unresolved;
+
+  /// (from, to) of a relationship between [a] and [b]: noteheads, beams and
+  /// flags point to stems.
+  (String, String) _relationOrder(String a, String b) =>
+      current?.symbol(a)?.kind == SymbolKind.stem ? (b, a) : (a, b);
+
+  /// Links two symbols (kind inferred by the engine). With [replace], a
+  /// conflicting relationship (a flag's other stem, a notehead's other stem)
+  /// is replaced.
+  LinkOutcome linkSymbols(String a, String b, {bool replace = false}) {
+    final (from, to) = _relationOrder(a, b);
+    final r = applyCorrection('Link $from → $to', [
+      {'op': 'relate', 'from': from, 'to': to, 'replace': replace}
+    ], selectAdded: false);
+    if (r != null) return LinkOutcome.done;
+    return (correctionMessage ?? '').contains('conflict:') ? LinkOutcome.conflict : LinkOutcome.refused;
+  }
+
+  bool unlinkSymbols(String a, String b) =>
+      applyCorrection('Unlink $a – $b', [
+        {'op': 'unrelate', 'a': a, 'b': b}
+      ], selectAdded: false) !=
+      null;
+
+  /// Keeps one ambiguous candidate of [from] (the others are removed).
+  bool resolveRelationship(String from, String to, String kind) =>
+      applyCorrection('Resolve $from → $to', [
+        {'op': 'resolve', 'from': from, 'to': to, 'kind': kind}
+      ], selectAdded: false) !=
+      null;
+
+  /// Link/Unlink tools: the first click picks the source, the second links
+  /// (or unlinks) it with the clicked symbol.
+  LinkOutcome? pickLinkEnd(String id, {required bool unlink}) {
+    final source = linkSource;
+    if (source == null || source == id) {
+      linkSource = id;
+      select(id);
+      showCorrectionHint('${unlink ? 'Unlink' : 'Link'} $id with…: click the other symbol (Esc cancels).');
+      return null;
+    }
+    linkSource = null;
+    if (unlink) {
+      return unlinkSymbols(source, id) ? LinkOutcome.done : LinkOutcome.refused;
+    }
+    _pendingLink = (source, id);
+    return linkSymbols(source, id);
+  }
+
+  /// Confirms replacing after [pickLinkEnd] reported a conflict.
+  bool replaceConflictingLink() {
+    final p = _pendingLink;
+    if (p == null) return false;
+    return linkSymbols(p.$1, p.$2, replace: true) == LinkOutcome.done;
+  }
+
+  /// Fetches relationship suggestions for [id] from the engine.
+  Future<void> suggestLinks(String id) async {
+    final e = _engine;
+    if (e == null || !canCorrect) return;
+    try {
+      linkSuggestions = LinkSuggestionsInfo.fromJson(await e.assist(currentPage, {'action': 'links', 'id': id}));
+      _feedback(linkSuggestions!.links.isEmpty
+          ? 'No relationship suggested for $id.'
+          : '${linkSuggestions!.links.length} relationship(s) suggested for $id.');
+    } on EngineException catch (ex) {
+      linkSuggestions = null;
+      _feedback(ex.message, error: true);
+    }
+    notifyListeners();
+  }
+
+  /// Creates a suggested relationship of [id].
+  bool acceptSuggestion(String id, DraftLink l) {
+    final ok = applyCorrection('Link ${l.newIsFrom ? id : l.other} → ${l.newIsFrom ? l.other : id}', [
+          {'op': 'relate', 'from': l.newIsFrom ? id : l.other, 'to': l.newIsFrom ? l.other : id, 'kind': l.kind}
+        ], selectAdded: false) !=
+        null;
+    if (ok) linkSuggestions?.links.remove(l);
+    notifyListeners();
+    return ok;
+  }
+
   /// Asks the side panel to show the inspector (context menu "Edit").
   void showInspector() {
     inspectorRequests++;
@@ -414,6 +501,8 @@ extension CorrectionOps on AppState {
     notifyListeners();
   }
 }
+
+enum LinkOutcome { done, conflict, refused }
 
 Map<String, double> _box(Rect r) => {
       'x': r.left.roundToDouble(),

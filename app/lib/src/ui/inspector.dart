@@ -92,7 +92,9 @@ class InspectorPanel extends StatelessWidget {
           ),
         ),
         const Divider(),
-        if (selected.isEmpty)
+        if (selected.isEmpty && s.correcting)
+          ValidationList(state: s)
+        else if (selected.isEmpty)
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text('Click a symbol to inspect it. Ctrl+click toggles, Shift+click adds; use the selection '
@@ -298,7 +300,10 @@ class SymbolDetails extends StatelessWidget {
               ? Text('None', style: theme.textTheme.bodySmall)
               : Wrap(spacing: 4, runSpacing: 4, children: [for (final id in associated) link(id)]),
         ),
-        PropertyTable(
+        if (s.correcting)
+          RelationshipEditor(symbol: x, state: s)
+        else
+          PropertyTable(
           title: 'Relationships',
           rels.isEmpty
               ? [('—', 'none')]

@@ -34,6 +34,8 @@ struct ProposedLink {
   RelationshipKind kind = RelationshipKind::kNoteheadStem;
   bool new_is_from = true;
   std::string reason;
+  /// Geometric distance of the fit, in interlines (smaller is better).
+  double distance = 0.0;
 };
 
 struct SymbolProposal {

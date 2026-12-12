@@ -288,3 +288,157 @@ class SelectionActions extends StatelessWidget {
     );
   }
 }
+
+/// Relationships of one symbol in correction mode: remove one, keep one of
+/// several ambiguous candidates, and the engine's suggestions.
+class RelationshipEditor extends StatelessWidget {
+  const RelationshipEditor({super.key, required this.symbol, required this.state});
+  final RecognizedSymbol symbol;
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final x = symbol;
+    final theme = Theme.of(context);
+    final pr = s.current!;
+    final rels = pr.relationshipsOf(x.id);
+    final editable = s.canCorrect;
+    final sugg = s.linkSuggestions?.id == x.id ? s.linkSuggestions : null;
+    final unresolved = [
+      for (final i in s.corrections.issuesOf(x.id))
+        if (CorrectionInfo.relationshipCodes.contains(i.code)) i
+    ];
+    String label(String id) {
+      final o = pr.symbol(id);
+      return o == null ? id : '$id ${o.kind.label.toLowerCase()}';
+    }
+
+    return Padding(
+      key: const ValueKey('relationship-editor'),
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Relationships', style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
+        if (rels.isEmpty) Text('None', style: theme.textTheme.bodySmall),
+        for (final r in rels)
+          Builder(builder: (context) {
+            final other = r.from == x.id ? r.to : r.from;
+            return Row(children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => s.setHovered(other),
+                  child: Text(
+                    '${r.kind.replaceAll('_', '–')} · ${r.from == x.id ? '→' : '←'} ${label(other)}'
+                    '${r.ambiguous ? ' · ambiguous' : ''}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                        color: r.ambiguous ? CorrectionStatus.lowConfidence.color : null),
+                  ),
+                ),
+              ),
+              if (r.ambiguous)
+                TextButton(
+                  key: ValueKey('rel-keep-$other'),
+                  onPressed: editable ? () => s.resolveRelationship(r.from, r.to, r.kind) : null,
+                  child: const Text('Keep this one'),
+                ),
+              IconButton(
+                key: ValueKey('rel-remove-$other'),
+                tooltip: 'Remove this relationship',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.link_off, size: 16),
+                onPressed: editable ? () => s.unlinkSymbols(r.from, r.to) : null,
+              ),
+            ]);
+          }),
+        if (unresolved.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          for (final i in unresolved)
+            Text('Unresolved: ${i.message}',
+                style: theme.textTheme.bodySmall?.copyWith(color: OverlayColors.unresolved)),
+        ],
+        const SizedBox(height: 4),
+        OutlinedButton.icon(
+          key: const ValueKey('rel-suggest'),
+          onPressed: editable ? () => s.suggestLinks(x.id) : null,
+          icon: const Icon(Icons.auto_fix_high, size: 16),
+          label: const Text('Suggest relationships'),
+        ),
+        if (sugg != null) ...[
+          if (sugg.links.isEmpty)
+            Text('No geometric candidate found.', key: const ValueKey('sugg-none'), style: theme.textTheme.bodySmall),
+          for (final l in sugg.links)
+            Row(children: [
+              Expanded(
+                child: Text('${l.kind.replaceAll('_', '–')} with ${label(l.other)} — ${l.reason}',
+                    style: theme.textTheme.bodySmall),
+              ),
+              TextButton(
+                key: ValueKey('sugg-link-${l.other}'),
+                onPressed: editable ? () => s.acceptSuggestion(x.id, l) : null,
+                child: const Text('Link'),
+              ),
+            ]),
+          if (sugg.staffIndex >= 0 && sugg.staffIndex != x.staffIndex)
+            Row(children: [
+              Expanded(child: Text('Nearest staff: ${sugg.staffIndex}', style: theme.textTheme.bodySmall)),
+              TextButton(
+                key: const ValueKey('sugg-staff'),
+                onPressed: editable ? () => s.assignStaff([x.id], sugg.staffIndex) : null,
+                child: const Text('Assign'),
+              ),
+            ]),
+        ],
+      ]),
+    );
+  }
+}
+
+/// Validation of the page's (corrected) symbol graph: click an issue to
+/// select its symbols.
+class ValidationList extends StatelessWidget {
+  const ValidationList({super.key, required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final theme = Theme.of(context);
+    final issues = s.corrections.issues;
+    final errors = issues.where((i) => i.isError).length;
+    return Column(
+      key: const ValueKey('validation-list'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Text(
+            'Validation: $errors error(s), ${issues.length - errors} warning(s)',
+            style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary),
+          ),
+        ),
+        for (final (n, i) in issues.take(300).indexed)
+          ListTile(
+            key: ValueKey('issue-$n'),
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            leading: Icon(i.isError ? Icons.error_outline : Icons.warning_amber,
+                size: 18, color: i.isError ? theme.colorScheme.error : OverlayColors.unresolved),
+            title: Text(i.message, style: theme.textTheme.bodySmall),
+            onTap: () {
+              final ids = [for (final id in i.symbols) if (s.current?.symbol(id) != null) id];
+              if (ids.isEmpty) return;
+              s.selectMany(ids);
+              s.centerOn(s.current!.symbol(ids.first)!.boundsIn(s.primaryView.space));
+            },
+          ),
+        if (issues.length > 300)
+          Padding(padding: const EdgeInsets.all(8), child: Text('… and ${issues.length - 300} more')),
+      ],
+    );
+  }
+}
+
+/// Colours shared by the correction widgets.
+abstract final class OverlayColors {
+  static const unresolved = Color(0xFF8E24AA);
+}

@@ -349,6 +349,10 @@ TEST_F(CApi, AssistedStemsBeamsFlagsClefsAndRests) {
   const std::string clef = ok((R"({"action":"describe","type":"clef",)" + box + "}").c_str());
   EXPECT_NE(clef.find("\"reference_line\""), std::string::npos) << clef;
   ok((R"({"action":"describe","type":"rest","subtype":"eighth",)" + box + "}").c_str());
+  const std::string links = takeString(ns_session_assist(s_, 0, R"({"action":"links","id":"N1"})"));
+  EXPECT_NE(links.find("\"format\":\"navasync.link_suggestions/1\""), std::string::npos) << lastError();
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"links","id":"N99999"})"), nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"links"})"), nullptr);
   EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"beam"})"), nullptr);
   EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"beam","stems":["N1"]})"), nullptr);
   EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"flag","stem":"S999"})"), nullptr);

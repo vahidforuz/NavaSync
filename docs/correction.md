@@ -254,5 +254,51 @@ engine also re-validates the graph, and the symbol is marked `user_edited`
 overlays and correction summary are re-read from the engine after every
 change.
 
+## Relationships and graph validation
+
+Relationship kinds: notehead–stem, beam–stem and flag–stem (always from the
+notehead, beam or flag to the stem). Staff association is a property of
+each symbol (clefs and rests included), not a relationship.
+
+* **Link tool.** Click two symbols in any order; the engine infers the kind
+  and direction. Incompatible pairs (for example two noteheads),
+  duplicates, missing or deleted symbols and pairs on different pages are
+  refused with the engine's reason. A flag has only one stem. If the new link
+  conflicts with an existing one (a flag already on another stem), the GUI
+  asks before replacing it. Shared stems (chords) and cross-staff
+  relationships are allowed.
+* **Unlink tool.** Click two related symbols. Escape abandons a half-made
+  link.
+* **Inspector** (correction mode). The selected symbol's relationships are
+  listed, each with a remove button. Ambiguous candidates have *Keep this
+  one* (the `resolve` operation: the other ambiguous candidates of that
+  kind are removed, and the kept one becomes unambiguous). Unresolved
+  associations are listed too. *Suggest relationships* asks the engine for
+  geometric candidates:
+  * a notehead touching a stem near its head end, both ways (several heads
+    may share a stem);
+  * a beam whose line crosses a stem;
+  * a flag starting at a stem's free end.
+
+  It also gives the nearest staff. Existing relationships are never
+  suggested again, nothing is created until the user clicks *Link* (or
+  *Assign* for the staff), and the engine never adds relationships by
+  itself.
+* **Validation.** With nothing selected in correction mode, the inspector
+  lists the page's validation issues (errors and warnings); clicking one
+  selects its symbols. Errors: invalid or duplicate ids, invalid staff,
+  dangling, duplicate, incompatible and cross-page relationships; the
+  engine refuses transactions that would add any. Warnings: ambiguous
+  relationships, noteheads (filled or half) without a stem, stems without
+  noteheads, flags without a stem or on several stems, unattached beams,
+  symbols without a staff. In the correction-status colouring, symbols with
+  unresolved or ambiguous relationships get a dashed purple frame, and
+  ambiguous relationships are drawn dashed.
+
+Assist request for suggestions: `{"action": "links", "id": "N12"}` →
+`navasync.link_suggestions/1` (`links` with from, to, kind, reason and
+distance in staff spaces; `staff_index`, `staff_alternatives`). Edit
+operation: `{"op": "resolve", "from": "N12", "to": "S4"}`.
+
 Undo is Ctrl/Cmd+Z; redo is Ctrl/Cmd+Shift+Z or Ctrl+Y (correction mode
 only, not in text fields).

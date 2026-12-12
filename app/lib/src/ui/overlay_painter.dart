@@ -31,6 +31,7 @@ class OverlayPainter extends CustomPainter {
     required this.scale,
     this.colorMode = OverlayColorMode.symbolType,
     this.lowConfidenceThreshold = 0.6,
+    this.unresolved = const {},
   });
 
   final PageRecognition page;
@@ -44,6 +45,10 @@ class OverlayPainter extends CustomPainter {
   final double scale; // current zoom, keeps strokes and labels legible
   final OverlayColorMode colorMode;
   final double lowConfidenceThreshold;
+
+  /// Symbols with unresolved or ambiguous relationships (engine validation),
+  /// outlined with a dashed frame in the correction-status colouring.
+  final Set<String> unresolved;
 
   bool _on(OverlayLayer l) => layers[l] ?? false;
 
@@ -119,6 +124,16 @@ class OverlayPainter extends CustomPainter {
         canvas.drawRect(r, boxPaint);
       }
       if (s.verified) _check(canvas, r, px);
+      if (byStatus && unresolved.contains(s.id)) {
+        _dashedRect(
+            canvas,
+            r.inflate(4 * px),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = math.max(1.0, 1.5 * px)
+              ..color = unresolvedColor.withValues(alpha: opacity),
+            3 * px);
+      }
       if (isAssoc || isSel || isHover) {
         final hp = Paint()
           ..style = PaintingStyle.stroke
@@ -137,7 +152,10 @@ class OverlayPainter extends CustomPainter {
 
   }
 
-  /// Small check mark at the top-right corner of a verified symbol.
+  /// Dashed frame of symbols whose relationships are unresolved or ambiguous.
+  static const Color unresolvedColor = Color(0xFF8E24AA);
+
+/// Small check mark at the top-right corner of a verified symbol.
   void _check(Canvas canvas, Rect r, double px) {
     final o = r.topRight + Offset(-1 * px, 1 * px);
     final u = 3.0 * px;
@@ -196,6 +214,8 @@ class OverlayPainter extends CustomPainter {
       old.scale != scale ||
       old.colorMode != colorMode ||
       old.lowConfidenceThreshold != lowConfidenceThreshold ||
+      old.unresolved.length != unresolved.length ||
+      !old.unresolved.containsAll(unresolved) ||
       old.selection.length != selection.length ||
       !old.selection.containsAll(selection) ||
       old.associated.length != associated.length ||

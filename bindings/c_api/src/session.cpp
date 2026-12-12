@@ -896,6 +896,13 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     if (!r) return r.error();
     return proposalToJson(*r);
   }
+  if (action == "links") {
+    auto id = SymbolId::parse(req["id"].asString());
+    if (!id) return makeError(ErrorCode::kInvalidArgument, "links: a symbol id is required");
+    auto r = suggestLinks(input.staves, graph, *id);
+    if (!r) return r.error();
+    return linkSuggestionsToJson(*r);
+  }
   if (action == "describe") {
     // A box drawn by the user: staff association, duplicates, derived
     // attributes, and a class suggestion (noteheads: filled/hollow from the

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "navasync/correction/correction_json.hpp"
+#include "navasync/correction/manual_symbols.hpp"
 #include "navasync/correction/symbol_editor.hpp"
 #include "navasync/io/json_reader.hpp"
 #include "navasync/recognition/symbol_recognition.hpp"
@@ -344,4 +345,47 @@ TEST(CorrectionJson, MovingAStemOrBeamMovesItsEndPoints) {
   ASSERT_TRUE(applyEditRequest(ed, R"({"operations": [{"op": "reset", "id": "S1"}]})"));
   EXPECT_EQ(ed.graph().find(S1)->bounds, BoundingBox(124, 70, 3, 70));
   EXPECT_FALSE(ed.graph().find(S1)->user_edited);
+}
+
+TEST(CorrectionJson, SuggestionsAndAmbiguityResolution) {
+  CorrectionEditor ed = makeEditor();
+  // A second stem S2 touching N1 on its left side (ambiguous with S1), and a
+  // stem S3 next to N2.
+  auto r = applyEditRequest(ed, R"({"operations": [
+    {"op": "add", "type": "stem", "subtype": "down", "bounds": {"x": 98, "y": 140, "width": 3, "height": 60}},
+    {"op": "add", "type": "stem", "subtype": "up", "bounds": {"x": 224, "y": 60, "width": 3, "height": 60}}]})");
+  ASSERT_TRUE(r) << r.error().describe();
+  const SymbolId S2 = r->added[0], S3 = r->added[1];
+  auto sg = suggestLinks(ed.context().staves, ed.graph(), N2);
+  ASSERT_TRUE(sg);
+  ASSERT_EQ(sg->links.size(), 1u);
+  EXPECT_EQ(sg->links[0].other, S3);
+  EXPECT_EQ(sg->links[0].kind, RelationshipKind::kNoteheadStem);
+  EXPECT_TRUE(sg->links[0].new_is_from);
+  EXPECT_EQ(sg->staff.staff_index, 0);
+  // Existing relationships are not suggested again; the stem sees its heads.
+  auto s1 = suggestLinks(ed.context().staves, ed.graph(), S1);
+  ASSERT_TRUE(s1);
+  EXPECT_TRUE(s1->links.empty());
+  auto s3 = suggestLinks(ed.context().staves, ed.graph(), S3);
+  ASSERT_TRUE(s3);
+  ASSERT_EQ(s3->links.size(), 1u);
+  EXPECT_EQ(s3->links[0].other, N2);
+  EXPECT_FALSE(s3->links[0].new_is_from);
+  EXPECT_NE(linkSuggestionsToJson(*s3).find(R"("from":"N2","to":")" + S3.str()), std::string::npos);
+  EXPECT_FALSE(suggestLinks(ed.context().staves, ed.graph(), SymbolId{SymbolType::kStem, 77}));
+
+  // N1 ambiguous between S1 and S2; keeping S2 removes the S1 candidate.
+  ASSERT_TRUE(applyEditRequest(ed, R"({"operations": [{"op": "relate", "from": "N1", "to": ")" + S2.str() + R"("}]})"));
+  auto res = applyEditRequest(ed, R"({"operations": [{"op": "resolve", "from": "N1", "to": ")" + S2.str() + R"("}]})");
+  ASSERT_TRUE(res) << res.error().describe();
+  EXPECT_TRUE(ed.graph().hasRelationship(N1, S2, RelationshipKind::kNoteheadStem));
+  // S1 was not ambiguous: kept.
+  EXPECT_TRUE(ed.graph().hasRelationship(N1, S1, RelationshipKind::kNoteheadStem));
+  ASSERT_TRUE(ed.undo());
+  EXPECT_TRUE(ed.graph().hasRelationship(N1, S2, RelationshipKind::kNoteheadStem));
+  // Incompatible and duplicate relationships are refused.
+  EXPECT_FALSE(applyEditRequest(ed, R"({"operations": [{"op": "relate", "from": "N1", "to": "N2"}]})"));
+  EXPECT_FALSE(applyEditRequest(ed, R"({"operations": [{"op": "relate", "from": "N1", "to": "S1"}]})"));
+  EXPECT_FALSE(applyEditRequest(ed, R"({"operations": [{"op": "relate", "from": "N1", "to": "S1", "kind": "beam_stem"}]})"));
 }

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 #include <opencv2/imgproc.hpp>
@@ -339,4 +340,93 @@ TEST(CorrectionPipeline, ClefAndRestBoxesAreClassifiedAndComplete) {
   RecordProperty("classified", classified);
   ASSERT_GE(tried, 5);
   EXPECT_GE(classified, tried * 85 / 100) << classified << "/" << tried;
+}
+
+// --- substep 5: relationships --------------------------------------------------------------
+
+TEST(CorrectionPipeline, SuggestionsRecoverRemovedRelationships) {
+  const auto& [r, in] = page301();
+  const SymbolGraph& full = r.recognition.graph;
+  std::map<RelationshipKind, std::pair<int, int>> found;  // kind → (recovered, tried)
+  for (const auto& rel : full.relationships()) {
+    if (rel.ambiguous) continue;
+    auto& [ok, tried] = found[rel.kind];
+    if (tried >= 25) continue;
+    ++tried;
+    SymbolGraph g = full;
+    g.unrelate(rel);
+    // From either end, the removed relationship is suggested.
+    auto a = suggestLinks(in.staves, g, rel.from);
+    auto b = suggestLinks(in.staves, g, rel.to);
+    ASSERT_TRUE(a && b);
+    const bool fromA = std::any_of(a->links.begin(), a->links.end(),
+                                   [&](const ProposedLink& l) { return l.other == rel.to && l.kind == rel.kind && l.new_is_from; });
+    const bool fromB = std::any_of(b->links.begin(), b->links.end(),
+                                   [&](const ProposedLink& l) { return l.other == rel.from && l.kind == rel.kind && !l.new_is_from; });
+    if (fromA && fromB) ++ok;
+    // Nothing already related is suggested.
+    for (const auto& l : a->links) {
+      EXPECT_FALSE(g.hasRelationship(l.new_is_from ? rel.from : l.other, l.new_is_from ? l.other : rel.from, l.kind));
+    }
+  }
+  for (const auto& [kind, counts] : found) {
+    RecordProperty(std::string(toString(kind)), std::to_string(counts.first) + "/" + std::to_string(counts.second));
+    EXPECT_GE(counts.first, counts.second * 85 / 100) << toString(kind) << " " << counts.first << "/" << counts.second;
+  }
+  EXPECT_GE(found.size(), 3u);
+}
+
+TEST(CorrectionPipeline, AmbiguousRelationshipsCanBeResolved) {
+  // A real graph where a notehead has two ambiguous stem candidates: its own
+  // stem and the nearest other stem (as the recogniser reports close calls).
+  const auto& [r, in] = page301();
+  SymbolGraph g = r.recognition.graph;
+  const SymbolRelationship* own = nullptr;
+  const MusicalSymbol* other = nullptr;
+  for (const auto& rel : g.relationships()) {
+    if (rel.kind != RelationshipKind::kNoteheadStem) continue;
+    const MusicalSymbol* head = g.find(rel.from);
+    double best = 1e9;
+    for (const auto& s : g.symbols()) {
+      if (s.type != SymbolType::kStem || s.id == rel.to || g.hasRelationship(rel.from, s.id, rel.kind)) continue;
+      const double d = std::hypot(s.center.x - head->center.x, s.center.y - head->center.y);
+      if (d < best) {
+        best = d;
+        other = &s;
+      }
+    }
+    own = &rel;
+    break;
+  }
+  ASSERT_TRUE(own && other);
+  const SymbolRelationship mine = *own;
+  const SymbolId otherId = other->id;
+  g.unrelate(mine);
+  g.relate({mine.from, mine.to, mine.kind, 0.6, true});
+  g.relate({mine.from, otherId, mine.kind, 0.55, true});
+  CorrectionContext ctx;
+  ctx.staves = r.staves;
+  ctx.transform = r.deskew.transform;
+  CorrectionEditor ed(g, ctx);
+  const auto ambiguous = [&](const SymbolGraph& graph) {
+    int n = 0;
+    for (const auto& i : validateGraph(graph, static_cast<int>(ctx.staves.staves.size()))) {
+      n += i.code == "ambiguous_relationship" && std::find(i.symbols.begin(), i.symbols.end(), mine.from) != i.symbols.end();
+    }
+    return n;
+  };
+  EXPECT_EQ(ambiguous(ed.graph()), 2);
+  // Keep the correct stem: the other candidate is removed, no ambiguity is left.
+  auto res = applyEditRequest(ed, R"({"operations": [{"op": "resolve", "from": ")" + mine.from.str() + R"(", "to": ")" +
+                                      mine.to.str() + R"("}]})");
+  ASSERT_TRUE(res) << res.error().describe();
+  EXPECT_TRUE(ed.graph().hasRelationship(mine.from, mine.to, mine.kind));
+  EXPECT_FALSE(ed.graph().hasRelationship(mine.from, otherId, mine.kind));
+  EXPECT_EQ(ambiguous(ed.graph()), 0);
+  for (const auto& i : validateGraph(ed.graph(), static_cast<int>(ctx.staves.staves.size()))) {
+    EXPECT_NE(i.severity, GraphIssue::Severity::kError) << i.message;
+  }
+  // Undo brings both candidates back.
+  ASSERT_TRUE(ed.undo());
+  EXPECT_EQ(ambiguous(ed.graph()), 2);
 }

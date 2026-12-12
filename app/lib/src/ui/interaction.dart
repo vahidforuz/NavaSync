@@ -174,6 +174,9 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (e) {
+          // The tool as of now (not of the last build).
+          final tool = s.correcting ? s.correctionTool : null;
+          final selecting = s.correcting ? tool == CorrectionTool.select : s.tool == ViewerTool.select;
           if (e.buttons == kSecondaryButton) {
             if (tool != null) _contextMenu(s, e.localPosition, e.position, space);
             return;
@@ -235,6 +238,8 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         },
         onPointerCancel: (_) => setState(_reset),
         onPointerUp: (e) {
+          final tool = s.correcting ? s.correctionTool : null;
+          final selecting = s.correcting ? tool == CorrectionTool.select : s.tool == ViewerTool.select;
           final down = _down;
           if (down == null) return;
           final up = e.localPosition;
@@ -285,6 +290,7 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
             line: _gesture == _Gesture.rubber && _drawsLine(tool) && _down != null && _last != null ? (_down!, _last!) : null,
             draft: draftRect,
             handles: handleRect,
+            linkSource: s.linkSource == null ? null : s.current?.symbol(s.linkSource!)?.boundsIn(space),
             ghosts: moveDelta == null
                 ? const []
                 : [
@@ -343,6 +349,14 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         } else {
           s.drawDraft(tool == CorrectionTool.addClef ? SymbolKind.clef : SymbolKind.rest, drag, space);
         }
+      case CorrectionTool.link || CorrectionTool.unlink:
+        final id = s.symbolAt(up, space, tolerance: 3 / s.zoom);
+        if (id == null) {
+          s.showCorrectionHint('Click a symbol.');
+          return;
+        }
+        final outcome = s.pickLinkEnd(id, unlink: tool == CorrectionTool.unlink);
+        if (outcome == LinkOutcome.conflict) _confirmReplace(s);
       case CorrectionTool.delete:
         final id = s.symbolAt(up, space, tolerance: 3 / s.zoom);
         if (id != null) {
@@ -353,6 +367,23 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
       default:
         break;
     }
+  }
+
+  /// The link conflicts with an existing relationship: ask before replacing.
+  Future<void> _confirmReplace(AppState s) async {
+    final message = s.correctionMessage ?? '';
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Replace the existing relationship?'),
+        content: Text(message),
+        actions: [
+          TextButton(key: const ValueKey('replace-no'), onPressed: () => Navigator.pop(c, false), child: const Text('Keep it')),
+          FilledButton(key: const ValueKey('replace-yes'), onPressed: () => Navigator.pop(c, true), child: const Text('Replace')),
+        ],
+      ),
+    );
+    if (yes ?? false) s.replaceConflictingLink();
   }
 
   /// Right-click menu of the symbol under the pointer (correction mode).
@@ -440,6 +471,7 @@ class _InteractionPainter extends CustomPainter {
     required this.line,
     required this.draft,
     required this.handles,
+    required this.linkSource,
     required this.ghosts,
     required this.duplicates,
     required this.scale,
@@ -447,6 +479,7 @@ class _InteractionPainter extends CustomPainter {
   final Rect? drag;
   final (Offset, Offset)? line;
   final Rect? handles;
+  final Rect? linkSource;
   final List<Rect> ghosts;
   final Rect? draft;
   final List<Rect> duplicates;
@@ -478,6 +511,14 @@ class _InteractionPainter extends CustomPainter {
       ..color = CorrectionStatus.modified.color;
     for (final g in ghosts) {
       canvas.drawRect(g, ghost);
+    }
+    if (linkSource case final Rect l) {
+      canvas.drawRect(
+          l.inflate(4 * px),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3 * px
+            ..color = OverlayPainter.unresolvedColor);
     }
     if (handles case final Rect h) {
       final paint = Paint()..color = selectionColor;
@@ -525,6 +566,7 @@ class _InteractionPainter extends CustomPainter {
       old.line != line ||
       old.draft != draft ||
       old.handles != handles ||
+      old.linkSource != linkSource ||
       old.ghosts.length != ghosts.length ||
       (ghosts.isNotEmpty && old.ghosts.first != ghosts.first) || old.scale != scale || old.duplicates.length != duplicates.length;
 }
