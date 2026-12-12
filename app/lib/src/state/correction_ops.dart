@@ -91,6 +91,128 @@ extension CorrectionOps on AppState {
     notifyListeners();
   }
 
+  // --- modifying, deleting and verifying ----------------------------------------
+
+  /// Selected symbols of the current page.
+  List<RecognizedSymbol> get selectedSymbols => [
+        for (final id in selection)
+          if (current?.symbol(id) case final RecognizedSymbol x) x
+      ];
+
+  String _describe(String verb, List<String> ids) =>
+      ids.length == 1 ? '$verb ${ids.single}' : '$verb ${ids.length} symbols';
+
+  /// Moves symbols by [delta] measured in [space] (each symbol's centre is
+  /// moved in that space, then mapped to the processed page; sizes are kept).
+  bool moveSymbols(Iterable<String> ids, Offset delta, CoordinateSpace space) {
+    final pr = current;
+    final g = pr?.geometry;
+    if (pr == null || delta == Offset.zero) return false;
+    final list = [for (final id in ids) if (pr.symbol(id) != null) id];
+    if (list.isEmpty) return false;
+    return applyCorrection(_describe('Move', list), [
+          for (final id in list)
+            () {
+              final x = pr.symbol(id)!;
+              final c = x.boundsIn(space).center + delta;
+              final pc = g == null ? c : g.fromSpace(c, space);
+              return {
+                'op': 'update',
+                'id': id,
+                'bounds': _box(Rect.fromCenter(center: pc, width: x.bounds.width, height: x.bounds.height)),
+                'space': 'processed',
+              };
+            }(),
+        ], selectAdded: false) !=
+        null;
+  }
+
+  /// Sets a symbol's box from a rectangle drawn in [space] (centre mapped,
+  /// size kept, like every box drawn on the original page).
+  bool setSymbolBounds(String id, Rect rect, CoordinateSpace space) {
+    final g = current?.geometry;
+    final c = g == null ? rect.center : g.fromSpace(rect.center, space);
+    final r = Rect.fromCenter(center: c, width: rect.width.abs().clamp(1, 4000), height: rect.height.abs().clamp(1, 4000));
+    return applyCorrection('Resize $id', [
+          {'op': 'update', 'id': id, 'bounds': _box(r), 'space': 'processed'}
+        ], selectAdded: false) !=
+        null;
+  }
+
+  bool deleteSymbols(Iterable<String> ids) {
+    final list = ids.toList();
+    if (list.isEmpty) return false;
+    final ok = applyCorrection(_describe('Delete', list), [
+          for (final id in list) {'op': 'delete', 'id': id}
+        ]) !=
+        null;
+    if (ok) selection.removeAll(list);
+    notifyListeners();
+    return ok;
+  }
+
+  bool setVerified(Iterable<String> ids, bool verified) {
+    final list = ids.toList();
+    if (list.isEmpty) return false;
+    return applyCorrection(_describe(verified ? 'Verify' : 'Unverify', list), [
+          for (final id in list) {'op': 'update', 'id': id, 'verified': verified}
+        ], selectAdded: false) !=
+        null;
+  }
+
+  bool changeClass(Iterable<String> ids, String subtype) {
+    final list = ids.toList();
+    if (list.isEmpty) return false;
+    return applyCorrection(_describe('Reclassify', list), [
+          for (final id in list) {'op': 'update', 'id': id, 'subtype': subtype}
+        ], selectAdded: false) !=
+        null;
+  }
+
+  /// Assigns symbols to staff [staff] (null: no staff).
+  bool assignStaff(Iterable<String> ids, int? staff) {
+    final list = ids.toList();
+    if (list.isEmpty) return false;
+    return applyCorrection(_describe('Assign staff to', list), [
+          for (final id in list) {'op': 'update', 'id': id, 'staff_index': staff}
+        ], selectAdded: false) !=
+        null;
+  }
+
+  /// Automatic symbols that the user changed (they can be reset).
+  bool canReset(RecognizedSymbol x) => !x.isManual && (x.userEdited || x.verified);
+
+  bool resetToAutomatic(Iterable<String> ids) {
+    final list = [for (final id in ids) if (current?.symbol(id) case final RecognizedSymbol x when canReset(x)) id];
+    if (list.isEmpty) return false;
+    return applyCorrection(_describe('Reset', list), [
+          for (final id in list) {'op': 'reset', 'id': id}
+        ], selectAdded: false) !=
+        null;
+  }
+
+  /// Applies the inspector's edits of one symbol as one transaction.
+  bool editSymbol(String id, {String? subtype, bool setStaff = false, int? staff, Rect? bounds, bool? verified}) {
+    return applyCorrection('Edit $id', [
+          {
+            'op': 'update',
+            'id': id,
+            'subtype': ?subtype,
+            if (setStaff) 'staff_index': staff,
+            if (bounds != null) 'bounds': _box(bounds),
+            if (bounds != null) 'space': 'processed',
+            'verified': ?verified,
+          }
+        ], selectAdded: false) !=
+        null;
+  }
+
+  /// Asks the side panel to show the inspector (context menu "Edit").
+  void showInspector() {
+    inspectorRequests++;
+    notifyListeners();
+  }
+
   // --- adding symbols ----------------------------------------------------------
 
   /// Runs an assist request and makes its proposal the draft.

@@ -318,3 +318,30 @@ TEST(CorrectionJson, AddedSymbolsGetTheirDerivedAttributes) {
   ASSERT_TRUE(f) << f.error().describe();
   EXPECT_EQ(ed.graph().find(f->added[0])->attribute("count"), 2);
 }
+
+TEST(CorrectionJson, MovingAStemOrBeamMovesItsEndPoints) {
+  CorrectionEditor ed = makeEditor();
+  auto r = applyEditRequest(ed, R"({"operations": [
+    {"op": "add", "type": "beam", "subtype": "partial", "bounds": {"x": 300, "y": 60, "width": 40, "height": 20},
+     "attributes": {"left_x": 300, "left_y": 70, "right_x": 340, "right_y": 70, "level": 1}}]})");
+  ASSERT_TRUE(r) << r.error().describe();
+  const SymbolId beam = r->added[0];
+  // Moved by (+10, +5) and twice as wide.
+  auto m = applyEditRequest(ed, R"({"operations": [{"op": "update", "id": ")" + beam.str() +
+                                    R"(", "bounds": {"x": 310, "y": 65, "width": 80, "height": 20}}]})");
+  ASSERT_TRUE(m) << m.error().describe();
+  const MusicalSymbol* b = ed.graph().find(beam);
+  EXPECT_DOUBLE_EQ(b->attribute("left_x"), 310);
+  EXPECT_DOUBLE_EQ(b->attribute("right_x"), 390);
+  EXPECT_DOUBLE_EQ(b->attribute("left_y"), 75);
+  EXPECT_DOUBLE_EQ(b->attribute("slope"), 0);
+  EXPECT_TRUE(b->user_edited);
+  // The automatic stem S1 keeps its id; its ends follow; reset restores it.
+  auto s = applyEditRequest(ed, R"({"operations": [{"op": "update", "id": "S1",
+    "bounds": {"x": 134, "y": 70, "width": 3, "height": 70}}]})");
+  ASSERT_TRUE(s) << s.error().describe();
+  EXPECT_TRUE(ed.graph().find(S1)->user_edited);
+  ASSERT_TRUE(applyEditRequest(ed, R"({"operations": [{"op": "reset", "id": "S1"}]})"));
+  EXPECT_EQ(ed.graph().find(S1)->bounds, BoundingBox(124, 70, 3, 70));
+  EXPECT_FALSE(ed.graph().find(S1)->user_edited);
+}

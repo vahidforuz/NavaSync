@@ -101,6 +101,20 @@ Map<ShortcutActivator, VoidCallback> buildShortcuts(AppCommands cmd, AppState s)
         const SingleActivator(LogicalKeyboardKey.keyZ, control: true): s.undoCorrection,
         const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): s.redoCorrection,
         const SingleActivator(LogicalKeyboardKey.keyY, control: true): s.redoCorrection,
+        if (s.selection.isNotEmpty && s.draft == null) ...{
+          const SingleActivator(LogicalKeyboardKey.delete): () => s.deleteSymbols(s.selection.toList()),
+          const SingleActivator(LogicalKeyboardKey.backspace): () => s.deleteSymbols(s.selection.toList()),
+          // Nudge the selection by one pixel (Shift: ten) on the processed page.
+          for (final (key, d) in const [
+            (LogicalKeyboardKey.arrowLeft, Offset(-1, 0)),
+            (LogicalKeyboardKey.arrowRight, Offset(1, 0)),
+            (LogicalKeyboardKey.arrowUp, Offset(0, -1)),
+            (LogicalKeyboardKey.arrowDown, Offset(0, 1)),
+          ]) ...{
+            SingleActivator(key): () => s.moveSymbols(s.selection.toList(), d, CoordinateSpace.processed),
+            SingleActivator(key, shift: true): () => s.moveSymbols(s.selection.toList(), d * 10, CoordinateSpace.processed),
+          },
+        },
       },
       const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
         if (s.hasDocument) s.setMode(s.correcting ? InteractionMode.inspection : InteractionMode.correction);

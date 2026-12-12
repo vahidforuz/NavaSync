@@ -8,6 +8,7 @@ import '../models/recognition.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
 import 'right_sidebar.dart';
+import 'symbol_editor.dart';
 import 'theme.dart';
 
 class InspectorPanel extends StatelessWidget {
@@ -169,12 +170,14 @@ class _SelectionList extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (state.correcting) SelectionActions(symbols: symbols, state: state),
         PropertyTable(title: '${symbols.length} symbols selected', [
           for (final e in byKind.entries) (e.key.label, '${e.value}'),
-          (
-            'Mean confidence',
-            (symbols.fold<double>(0, (a, x) => a + x.confidence) / symbols.length).toStringAsFixed(3)
-          ),
+          if (symbols.where((x) => x.hasConfidence).toList() case final scored when scored.isNotEmpty)
+            (
+              'Mean confidence',
+              (scored.fold<double>(0, (a, x) => a + x.confidence) / scored.length).toStringAsFixed(3)
+            ),
         ]),
         for (final x in symbols.take(200))
           ListTile(
@@ -182,7 +185,7 @@ class _SelectionList extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             leading: CircleAvatar(backgroundColor: symbolColor(x.kind), radius: 5),
             title: Text('${x.id} · ${x.kind.label} ${x.subtype}'),
-            trailing: Text(x.confidence.toStringAsFixed(2), style: theme.textTheme.labelSmall),
+            trailing: Text(x.hasConfidence ? x.confidence.toStringAsFixed(2) : 'manual', style: theme.textTheme.labelSmall),
             onTap: () {
               state.select(x.id);
               state.centerOn(x.boundsIn(state.primaryView.space));
@@ -262,6 +265,7 @@ class SymbolDetails extends StatelessWidget {
             ],
           ),
         ),
+        if (s.correcting) SymbolEditor(symbol: x, state: s),
         PropertyTable([
           ('Identifier', x.id),
           ('Type', x.typeName),
@@ -311,13 +315,14 @@ class SymbolDetails extends StatelessWidget {
           [for (final e in x.attributes.entries) (e.key, e.value == e.value.roundToDouble() ? e.value.toInt().toString() : e.value.toStringAsFixed(3))],
         ),
         PropertyTable(title: 'Recognition warnings', warnings.isEmpty ? [('—', 'none')] : [for (final w in warnings) ('⚠', w)]),
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Text(
-            'Read-only: the engine does not yet support persistent recognition corrections.',
-            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+        if (!s.correcting)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              'Inspection mode is read-only: enter correction mode (Edit ▸ Correction mode, Ctrl+E) to edit symbols.',
+              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+            ),
           ),
-        ),
       ],
     );
   }

@@ -6,23 +6,42 @@ import 'app_scope.dart';
 import 'inspector.dart';
 import 'overlay_controls.dart';
 
-class RightSidebar extends StatelessWidget {
+class RightSidebar extends StatefulWidget {
   const RightSidebar({super.key});
 
   @override
+  State<RightSidebar> createState() => _RightSidebarState();
+}
+
+class _RightSidebarState extends State<RightSidebar> with SingleTickerProviderStateMixin {
+  late final TabController _tabs = TabController(length: 3, vsync: this);
+  int _requests = 0;
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const DefaultTabController(
-      length: 3,
-      child: Column(
+    final s = AppScope.of(context);
+    // "Edit properties…" brings the inspector to the front.
+    if (s.inspectorRequests != _requests) {
+      _requests = s.inspectorRequests;
+      if (_tabs.index != 0) _tabs.animateTo(0);
+    }
+    return Column(
         children: [
-          TabBar(tabs: [
+          TabBar(controller: _tabs, tabs: const [
             Tab(height: 34, text: 'Inspector'),
             Tab(height: 34, text: 'Properties'),
             Tab(height: 34, text: 'Overlays'),
           ]),
-          Expanded(child: TabBarView(children: [InspectorPanel(), PropertiesPanel(), OverlayControls()])),
+          Expanded(
+              child: TabBarView(
+                  controller: _tabs, children: const [InspectorPanel(), PropertiesPanel(), OverlayControls()])),
         ],
-      ),
     );
   }
 }

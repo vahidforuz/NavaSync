@@ -23,6 +23,7 @@ import '../state/app_state.dart';
 import '../state/correction.dart';
 import 'app_scope.dart';
 import 'overlay_painter.dart';
+import 'theme.dart';
 
 /// Handles of a box: corners, edges, or the inside (move).
 enum BoxHandle { tl, tr, br, bl, t, r, b, l, move }
@@ -91,18 +92,43 @@ class SymbolInteractionLayer extends StatefulWidget {
   State<SymbolInteractionLayer> createState() => _SymbolInteractionLayerState();
 }
 
+enum _Gesture { none, rubber, draft, move, resize }
+
 class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
+  _Gesture _gesture = _Gesture.none;
   Offset? _down;
-  Rect? _drag;
+  Offset? _last;
   Offset? _hoverPoint;
-  Offset? _lineEnd;
-  // Draft being moved or resized.
-  BoxHandle? _draftHandle;
-  Rect? _draftStart;
-  Rect? _draftLive;
+  // Draft (symbol being added) or selected symbol being resized.
+  BoxHandle? _handle;
+  Rect? _startRect;
+  Rect? _liveRect;
+  String? _resizing;
 
   bool get _ctrl => HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
   bool get _shift => HardwareKeyboard.instance.isShiftPressed;
+
+  static bool _drawsBox(CorrectionTool? t) => const {
+        CorrectionTool.addNotehead,
+        CorrectionTool.addStem,
+        CorrectionTool.addBeam,
+        CorrectionTool.addClef,
+        CorrectionTool.addRest,
+      }.contains(t);
+
+  /// Tools whose drag is a line (from the press to the release point).
+  static bool _drawsLine(CorrectionTool? t) => t == CorrectionTool.addStem || t == CorrectionTool.addBeam;
+
+  /// Tools that move or resize existing symbols.
+  static bool _edits(CorrectionTool? t) =>
+      t == CorrectionTool.select || t == CorrectionTool.move || t == CorrectionTool.resize;
+
+  /// The single selected symbol's box (handles are shown on it).
+  Rect? _handleRect(AppState s, CorrectionTool? tool) {
+    if (tool != CorrectionTool.select && tool != CorrectionTool.resize) return null;
+    if (s.selection.length != 1 || s.draft != null || !s.canCorrect) return null;
+    return s.current?.symbol(s.selection.first)?.boundsIn(widget.view.space);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -112,16 +138,24 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
     final tool = s.correcting ? s.correctionTool : null;
     final selecting = s.correcting ? tool == CorrectionTool.select : s.tool == ViewerTool.select;
     final draft = s.draft;
-    final draftRect = _draftLive ?? draft?.boundsIn(space, geometry);
+    final draftRect = _gesture == _Gesture.draft ? _liveRect : draft?.boundsIn(space, geometry);
+    final handleRect = _gesture == _Gesture.resize ? _liveRect : _handleRect(s, tool);
     final tol = 7 / s.zoom;
+    final moveDelta = _gesture == _Gesture.move && _down != null && _last != null ? _last! - _down! : null;
 
     MouseCursor cursor;
     if (tool != null) {
-      final h = draftRect != null && _hoverPoint != null ? hitHandle(draftRect, _hoverPoint!, tol) : null;
-      if (h != null) {
-        cursor = cursorForHandle(h);
+      final hp = _hoverPoint;
+      final dh = draftRect != null && hp != null ? hitHandle(draftRect, hp, tol) : null;
+      final sh = handleRect != null && hp != null ? hitHandle(handleRect, hp, tol) : null;
+      if (dh != null) {
+        cursor = cursorForHandle(dh);
+      } else if (sh != null && (sh != BoxHandle.move || tool != CorrectionTool.resize)) {
+        cursor = cursorForHandle(sh);
+      } else if (tool == CorrectionTool.move && s.hovered != null) {
+        cursor = SystemMouseCursors.move;
       } else if (tool == CorrectionTool.select && s.hovered != null) {
-        cursor = SystemMouseCursors.click;
+        cursor = s.selection.contains(s.hovered) ? SystemMouseCursors.move : SystemMouseCursors.click;
       } else {
         cursor = tool.cursor;
       }
@@ -134,77 +168,128 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
       cursor: cursor,
       onHover: (e) {
         s.setHovered(s.symbolAt(e.localPosition, space, tolerance: 3 / s.zoom));
-        if (tool != null && draftRect != null) setState(() => _hoverPoint = e.localPosition);
+        if (tool != null) setState(() => _hoverPoint = e.localPosition);
       },
       onExit: (_) => s.setHovered(null),
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (e) {
+          if (e.buttons == kSecondaryButton) {
+            if (tool != null) _contextMenu(s, e.localPosition, e.position, space);
+            return;
+          }
           if (e.buttons != kPrimaryButton) return;
           if (tool == CorrectionTool.pan) return;
-          _down = e.localPosition;
+          final p = e.localPosition;
+          _down = p;
+          _last = p;
           // Adjusting the draft takes precedence over every tool.
           if (tool != null && draftRect != null) {
-            final h = hitHandle(draftRect, e.localPosition, tol);
+            final h = hitHandle(draftRect, p, tol);
             if (h != null) {
               setState(() {
-                _draftHandle = h;
-                _draftStart = draftRect;
-                _draftLive = draftRect;
+                _gesture = _Gesture.draft;
+                _handle = h;
+                _startRect = draftRect;
+                _liveRect = draftRect;
               });
               return;
             }
           }
-          if (selecting || _drawsBox(tool)) setState(() => _drag = Rect.fromPoints(_down!, _down!));
+          if (_edits(tool) && s.canCorrect) {
+            final h = handleRect == null ? null : hitHandle(handleRect, p, tol);
+            if (h != null && (h != BoxHandle.move || tool == CorrectionTool.resize)) {
+              if (h == BoxHandle.move) {
+                // Resize tool: dragging inside does nothing but select.
+              } else {
+                setState(() {
+                  _gesture = _Gesture.resize;
+                  _handle = h;
+                  _resizing = s.selection.first;
+                  _startRect = handleRect;
+                  _liveRect = handleRect;
+                });
+                return;
+              }
+            }
+            if (tool != CorrectionTool.resize) {
+              final id = s.symbolAt(p, space, tolerance: 3 / s.zoom);
+              if (id != null && (s.selection.contains(id) || tool == CorrectionTool.move)) {
+                if (!s.selection.contains(id)) s.select(id);
+                setState(() => _gesture = _Gesture.move);
+                return;
+              }
+            }
+          }
+          if (selecting || _drawsBox(tool)) setState(() => _gesture = _Gesture.rubber);
         },
         onPointerMove: (e) {
           final down = _down;
-          if (down == null) return;
-          if (_draftHandle != null) {
-            setState(() => _draftLive = applyHandle(_draftStart!, _draftHandle!, e.localPosition - down));
-          } else if (_drag != null) {
-            setState(() {
-              _drag = Rect.fromPoints(down, e.localPosition);
-              _lineEnd = e.localPosition;
-            });
-          }
+          if (down == null || _gesture == _Gesture.none) return;
+          setState(() {
+            _last = e.localPosition;
+            if (_gesture == _Gesture.draft || _gesture == _Gesture.resize) {
+              _liveRect = applyHandle(_startRect!, _handle!, e.localPosition - down);
+            }
+          });
         },
         onPointerCancel: (_) => setState(_reset),
         onPointerUp: (e) {
           final down = _down;
           if (down == null) return;
-          final movedOnScreen = (e.localPosition - down).distance * s.zoom;
-          if (_draftHandle != null) {
-            final r = _draftLive;
-            setState(_reset);
-            if (r != null && movedOnScreen >= 2) {
-              s.updateDraft((d) => d.setBoundsFrom(r, space, geometry));
-              s.refreshDraft();
-            }
-            return;
-          }
-          final drag = _drag;
+          final up = e.localPosition;
+          final movedOnScreen = (up - down).distance * s.zoom;
+          final gesture = _gesture;
+          final live = _liveRect;
+          final resizing = _resizing;
           setState(_reset);
-          if (tool != null && tool != CorrectionTool.select) {
-            _correctionGesture(s, tool, down, e.localPosition, movedOnScreen < 5 ? null : drag, space);
+          switch (gesture) {
+            case _Gesture.draft:
+              if (live != null && movedOnScreen >= 2) {
+                s.updateDraft((d) => d.setBoundsFrom(live, space, geometry));
+                s.refreshDraft();
+              }
+              return;
+            case _Gesture.resize:
+              if (live != null && resizing != null && movedOnScreen >= 2) s.setSymbolBounds(resizing, live, space);
+              return;
+            case _Gesture.move:
+              if (movedOnScreen >= 3) {
+                s.moveSymbols(s.selection.toList(), up - down, space);
+                return;
+              }
+            case _Gesture.rubber || _Gesture.none:
+              break;
+          }
+          final drag = Rect.fromPoints(down, up);
+          if (tool != null && !_edits(tool)) {
+            _correctionGesture(s, tool, down, up, movedOnScreen < 5 ? null : drag, space);
             return;
           }
           if (movedOnScreen < 5) {
-            final id = s.symbolAt(e.localPosition, space, tolerance: 3 / s.zoom);
+            final id = s.symbolAt(up, space, tolerance: 3 / s.zoom);
             if (id == null) {
               if (!_ctrl && !_shift) s.clearSelection();
             } else {
               s.select(id, toggle: _ctrl, additive: _shift);
             }
-          } else if (selecting && drag != null) {
+          } else if (gesture == _Gesture.rubber && (selecting || tool == CorrectionTool.move || tool == CorrectionTool.resize)) {
             s.selectMany(s.symbolsIn(drag, space), additive: _shift);
           }
         },
         child: CustomPaint(
           painter: _InteractionPainter(
-            drag: _drawsLine(tool) ? null : _drag,
-            line: _drawsLine(tool) && _drag != null && _down != null ? (_down!, _lineEnd ?? _down!) : null,
+            drag: _gesture == _Gesture.rubber && !_drawsLine(tool) && _down != null && _last != null
+                ? Rect.fromPoints(_down!, _last!)
+                : null,
+            line: _gesture == _Gesture.rubber && _drawsLine(tool) && _down != null && _last != null ? (_down!, _last!) : null,
             draft: draftRect,
+            handles: handleRect,
+            ghosts: moveDelta == null
+                ? const []
+                : [
+                    for (final x in s.selectedSymbols) x.boundsIn(space).shift(moveDelta),
+                  ],
             duplicates: [
               for (final id in draft?.duplicates ?? const <String>[])
                 if (s.current?.symbol(id) case final RecognizedSymbol d) d.boundsIn(space),
@@ -218,24 +303,14 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
   }
 
   void _reset() {
-    _lineEnd = null;
+    _gesture = _Gesture.none;
     _down = null;
-    _drag = null;
-    _draftHandle = null;
-    _draftStart = null;
-    _draftLive = null;
+    _last = null;
+    _handle = null;
+    _startRect = null;
+    _liveRect = null;
+    _resizing = null;
   }
-
-  static bool _drawsBox(CorrectionTool? t) => const {
-        CorrectionTool.addNotehead,
-        CorrectionTool.addStem,
-        CorrectionTool.addBeam,
-        CorrectionTool.addClef,
-        CorrectionTool.addRest,
-      }.contains(t);
-
-  /// Tools whose drag is a line (from the press to the release point).
-  static bool _drawsLine(CorrectionTool? t) => t == CorrectionTool.addStem || t == CorrectionTool.addBeam;
 
   /// A click ([drag] null) or a drag with a correction tool.
   void _correctionGesture(AppState s, CorrectionTool tool, Offset down, Offset up, Rect? drag, CoordinateSpace space) {
@@ -268,8 +343,91 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         } else {
           s.drawDraft(tool == CorrectionTool.addClef ? SymbolKind.clef : SymbolKind.rest, drag, space);
         }
+      case CorrectionTool.delete:
+        final id = s.symbolAt(up, space, tolerance: 3 / s.zoom);
+        if (id != null) {
+          s.deleteSymbols([id]);
+        } else {
+          s.showCorrectionHint('Click a symbol to delete it.');
+        }
       default:
         break;
+    }
+  }
+
+  /// Right-click menu of the symbol under the pointer (correction mode).
+  Future<void> _contextMenu(AppState s, Offset local, Offset global, CoordinateSpace space) async {
+    final id = s.symbolAt(local, space, tolerance: 3 / s.zoom);
+    if (id == null) return;
+    if (!s.selection.contains(id)) s.select(id);
+    final ids = s.selection.toList();
+    final x = s.current?.symbol(id);
+    if (x == null) return;
+    final editable = s.canCorrect;
+    final allVerified = s.selectedSymbols.every((y) => y.verified);
+    final sameKind = s.selectedSymbols.every((y) => y.kind == x.kind);
+    final position = RelativeRect.fromLTRB(global.dx, global.dy, global.dx, global.dy);
+    PopupMenuItem<String> item(String value, IconData icon, String label, {bool enabled = true}) => PopupMenuItem(
+          key: ValueKey('ctx-$value'),
+          value: value,
+          enabled: enabled && editable,
+          height: 36,
+          child: Row(children: [
+            Icon(icon, size: 18),
+            const SizedBox(width: 10),
+            Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+          ]),
+        );
+    final title = ids.length == 1 ? '${x.id} · ${x.kind.label} ${x.subtype}' : '${ids.length} symbols';
+    final choice = await showMenu<String>(context: context, position: position, items: [
+      PopupMenuItem(
+          enabled: false,
+          height: 28,
+          child: Text(title, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelMedium)),
+      item('edit', Icons.edit_outlined, 'Edit properties…'),
+      item('class', Icons.category_outlined, 'Change classification…', enabled: sameKind && subtypesOf(x.kind).isNotEmpty),
+      item('move', Icons.open_with, 'Move'),
+      item('resize', Icons.aspect_ratio, 'Resize', enabled: ids.length == 1),
+      item('staff', Icons.table_rows_outlined, 'Assign to staff…'),
+      item('link', Icons.link, 'Link…', enabled: availableCorrectionTools.contains(CorrectionTool.link)),
+      item('unlink', Icons.link_off, 'Unlink…', enabled: availableCorrectionTools.contains(CorrectionTool.unlink)),
+      item('verify', allVerified ? Icons.remove_done : Icons.done_all, allVerified ? 'Unmark verified' : 'Mark verified'),
+      item('reset', Icons.restore, 'Reset to automatic', enabled: s.selectedSymbols.any(s.canReset)),
+      const PopupMenuDivider(),
+      item('delete', Icons.delete_outline, 'Delete'),
+    ]);
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'edit':
+        s.showInspector();
+      case 'class':
+        final sub = await showMenu<String>(context: context, position: position, items: [
+          for (final t in subtypesOf(x.kind))
+            PopupMenuItem(key: ValueKey('ctx-class-$t'), value: t, height: 34, child: Text(t)),
+        ]);
+        if (sub != null) s.changeClass(ids, sub);
+      case 'move':
+        s.setCorrectionTool(CorrectionTool.move);
+      case 'resize':
+        s.setCorrectionTool(CorrectionTool.resize);
+      case 'staff':
+        final staves = s.current?.geometry?.staves.length ?? 0;
+        final sub = await showMenu<int>(context: context, position: position, items: [
+          PopupMenuItem(key: const ValueKey('ctx-staff-none'), value: -1, height: 34, child: const Text('No staff')),
+          for (var i = 0; i < staves; i++)
+            PopupMenuItem(key: ValueKey('ctx-staff-$i'), value: i, height: 34, child: Text('Staff $i')),
+        ]);
+        if (sub != null) s.assignStaff(ids, sub < 0 ? null : sub);
+      case 'link':
+        s.setCorrectionTool(CorrectionTool.link);
+      case 'unlink':
+        s.setCorrectionTool(CorrectionTool.unlink);
+      case 'verify':
+        s.setVerified(ids, !allVerified);
+      case 'reset':
+        s.resetToAutomatic(ids);
+      case 'delete':
+        s.deleteSymbols(ids);
     }
   }
 }
@@ -277,10 +435,19 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
 /// Rubber band, the draft symbol (dashed green with handles) and the
 /// existing symbols the draft probably duplicates (orange).
 class _InteractionPainter extends CustomPainter {
-  _InteractionPainter(
-      {required this.drag, required this.line, required this.draft, required this.duplicates, required this.scale});
+  _InteractionPainter({
+    required this.drag,
+    required this.line,
+    required this.draft,
+    required this.handles,
+    required this.ghosts,
+    required this.duplicates,
+    required this.scale,
+  });
   final Rect? drag;
   final (Offset, Offset)? line;
+  final Rect? handles;
+  final List<Rect> ghosts;
   final Rect? draft;
   final List<Rect> duplicates;
   final double scale;
@@ -304,6 +471,25 @@ class _InteractionPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2.5 * px
             ..color = CorrectionStatus.modified.color);
+    }
+    final ghost = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 * px
+      ..color = CorrectionStatus.modified.color;
+    for (final g in ghosts) {
+      canvas.drawRect(g, ghost);
+    }
+    if (handles case final Rect h) {
+      final paint = Paint()..color = selectionColor;
+      for (final p in [h.topLeft, h.topRight, h.bottomRight, h.bottomLeft, h.topCenter, h.centerRight, h.bottomCenter, h.centerLeft]) {
+        canvas.drawRect(Rect.fromCenter(center: p, width: 6 * px, height: 6 * px), paint);
+      }
+      canvas.drawRect(
+          h,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1 * px
+            ..color = selectionColor);
     }
     final r = draft;
     if (r == null) return;
@@ -335,5 +521,10 @@ class _InteractionPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_InteractionPainter old) =>
-      old.drag != drag || old.line != line || old.draft != draft || old.scale != scale || old.duplicates.length != duplicates.length;
+      old.drag != drag ||
+      old.line != line ||
+      old.draft != draft ||
+      old.handles != handles ||
+      old.ghosts.length != ghosts.length ||
+      (ghosts.isNotEmpty && old.ghosts.first != ghosts.first) || old.scale != scale || old.duplicates.length != duplicates.length;
 }

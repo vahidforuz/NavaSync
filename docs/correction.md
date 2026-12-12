@@ -37,7 +37,8 @@ Each tool has a tooltip, and the toolbar shows the active tool's
 instructions. **Escape** first abandons the operation in progress, then
 returns to the Select tool, then clears the selection. Single-letter keys
 work only in correction mode and never while a text field has focus. Tools
-of a later implementation step are shown disabled.
+of a later implementation step are shown disabled. Letter keys: V select,
+H pan, N notehead, S stem, B beam, F flag, C clef, R rest.
 
 ## Provenance and visualisation
 
@@ -214,6 +215,44 @@ Every added symbol is a complete native symbol: deskewed and original
 coordinates, page, staff, `origin: manual`, no confidence, and the
 attributes the recognisers produce. Transactions that would add validation
 errors (for example an incompatible relationship) are refused.
+
+## Modifying, deleting and verifying symbols
+
+Selection works as in inspection mode: click, Ctrl+click (toggle),
+Shift+click (add), a rectangle drawn with the Select tool, and Ctrl+A (all
+visible symbols).
+
+* **Move.** With the Select tool, drag a selected symbol to move the whole
+  selection. With the Move tool, drag any symbol. Arrow keys nudge the
+  selection by one processed-page pixel (Shift: ten). Boxes keep their size;
+  a box moved on the original page is placed at the mapped centre.
+* **Resize.** A single selected symbol shows handles (Select and Resize
+  tools); drag a corner or an edge.
+* **Delete.** Delete or Backspace (not while typing in a field), the Delete
+  tool (click a symbol), the context menu, or the inspector. The symbol and
+  its relationships leave the engine's model in one transaction; unrelated
+  symbols and the page image are not touched. Deleted automatic detections
+  are counted in the correction summary, and undo restores them with their
+  relationships.
+* **Context menu** (right-click a symbol in correction mode): Edit
+  properties… (opens the inspector), Change classification…, Move, Resize,
+  Assign to staff…, Link…, Unlink…, Mark verified / Unmark verified, Reset
+  to automatic, Delete. It applies to the whole selection when the clicked
+  symbol is part of it.
+* **Inspector.** In correction mode, a single selected symbol has an editor:
+  classification, staff (or none), box (x, y, width, height on the processed
+  page) and verification, with *Apply* (one transaction), *Cancel* (discard
+  the form's changes), *Mark verified*, *Reset to automatic* (automatic
+  symbols the user changed) and *Delete*. With several symbols selected, the
+  inspector offers Mark verified, Reset to automatic, Delete, Assign to staff,
+  and (all of one kind) Change classification.
+
+A modification keeps the symbol's id. The engine re-derives its dependent
+attributes, and stem and beam end points move and scale with the box. The
+engine also re-validates the graph, and the symbol is marked `user_edited`
+(orange, "modified"). Verification alone is not an edit. The inspector,
+overlays and correction summary are re-read from the engine after every
+change.
 
 Undo is Ctrl/Cmd+Z; redo is Ctrl/Cmd+Shift+Z or Ctrl+Y (correction mode
 only, not in text fields).

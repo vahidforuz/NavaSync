@@ -117,6 +117,9 @@ const Set<CorrectionTool> availableCorrectionTools = {
   CorrectionTool.addFlag,
   CorrectionTool.addClef,
   CorrectionTool.addRest,
+  CorrectionTool.move,
+  CorrectionTool.resize,
+  CorrectionTool.delete,
 };
 
 /// A validation issue of the corrected symbol graph (engine).
