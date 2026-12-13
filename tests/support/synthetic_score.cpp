@@ -133,7 +133,7 @@ class StaffPainter {
     s_.barlines.push_back(rect(x, st_.top(), x + width - 1, st_.bottom()));
   }
 
-  void clefKeyTime(int x0) {
+  void clefKeyTime(int x0, bool time = true) {
     // Clef: a G-clef-like glyph (spine, loop, curl, ball).
     const int spineX = x0 + px(1.0 * d_);
     const int t = px(0.22 * d_);
@@ -147,6 +147,7 @@ class StaffPainter {
     // Key signature: two sharps.
     sharp(x0 + px(3.0 * d_), 0);
     sharp(x0 + px(4.1 * d_), 3);
+    if (!time) return;
     // Time signature 4/4.
     const double scale = 1.9 * d_ / 22.0;
     const int tt = std::max(2, px(0.22 * d_));
@@ -157,9 +158,9 @@ class StaffPainter {
                 cv::LINE_8);
   }
 
-  void content(bool clefs, bool symbols) {
+  void content(bool clefs, bool symbols, bool time = true) {
     const int x0 = st_.left + px(0.4 * d_);
-    if (clefs) clefKeyTime(x0);
+    if (clefs) clefKeyTime(x0, time);
     if (!symbols) return;
     int x = st_.left + px(clefs ? 7.5 * d_ : 2.0 * d_);
     const int xEnd = st_.right - px(2.5 * d_);
@@ -272,7 +273,7 @@ SyntheticScore generateScore(const SyntheticScoreOptions& o) {
 
   for (std::size_t i = 0; i < s.staves.size(); ++i) {
     StaffPainter painter(s, s.staves[i], rng);
-    painter.content(o.with_clefs, o.with_symbols);
+    painter.content(o.with_clefs, o.with_symbols, o.with_time_signature);
   }
 
   if (o.grand_staff) {

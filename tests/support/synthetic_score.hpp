@@ -33,6 +33,7 @@ struct SyntheticScoreOptions {
   bool grand_staff = false;      // pair staves with a brace and system barlines
   bool with_symbols = true;      // notes, rests, accidentals, barlines, ...
   bool with_clefs = true;        // clef + key + time signature at each staff start
+  bool with_time_signature = true;  // with_clefs: also draw the 4/4 (off: continuation page)
   bool with_title = true;
   int gaps_per_line = 0;         // interruptions per staff line
   int gap_length = 0;            // length of each interruption in pixels

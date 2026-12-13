@@ -289,3 +289,50 @@ TEST(TimeSignature, CarriedMeterAndManualWork) {
   EXPECT_TRUE(std::any_of(manual->rejected.begin(), manual->rejected.end(),
                           [](const TimeCandidate& c) { return c.rejection.find("verified") != std::string::npos; }));
 }
+
+// Regression (Step 13 stabilisation): a first note set close after the
+// signature, whose ledger lines, stem or beam overlap it horizontally, made
+// the glyph cluster leave the staff, so the signature was lost.
+TEST(TimeSignature, TightlySetFirstNoteDoesNotHideIt) {
+  for (int variant = 0; variant < 2; ++variant) {
+    LabeledScoreBuilder b(pageOptions(20, 1));
+    const int d = b.d(0);
+    b.clef(0, 110, "treble");
+    const int x = 110 + 3 * d;
+    b.timeSignature(0, x, 4, 4);
+    if (variant == 0) {
+      b.note(0, x + 2 * d, 12, "filled", 1);  // two ledger lines below, stem up
+    } else {
+      b.beamGroup(0, {x + 2 * d, x + 4 * d}, {11, 9}, {1, 1}, 1);
+    }
+    for (int i = 0; i < 3; ++i) b.note(0, x + (9 + 4 * i) * d, 4 + i, "filled", 1);
+    const auto t = run(b.finish().image).r.time_signatures;
+    ASSERT_EQ(t.signatures.size(), 1u) << "variant " << variant << "\n" << dump(t);
+    EXPECT_EQ(t.signatures[0].meter, (Meter{4, 4})) << dump(t);
+  }
+}
+
+// Regression (Step 13 stabilisation): a quarter rest, a barline or a note
+// whose stem crosses the staff right after a barline was read as "1/1",
+// "5/1" or "13/1".
+TEST(TimeSignature, NotesRestsAndBarlinesAfterABarlineAreNotSignatures) {
+  LabeledScoreBuilder b(pageOptions(20, 1));
+  const int d = b.d(0);
+  b.clef(0, 110, "treble");
+  b.timeSignature(0, 110 + 3 * d, 4, 4);
+  b.note(0, 110 + 8 * d, 4, "filled", 1);
+  b.barline(0, 110 + 11 * d);
+  b.rest(0, 110 + 12 * d, "quarter");
+  b.note(0, 110 + 15 * d, 6, "filled", 1);
+  b.barline(0, 110 + 18 * d);
+  b.note(0, 110 + 19 * d, 3, "half", -1);  // stem down through the staff
+  b.note(0, 110 + 22 * d, 7, "filled", 1);
+  b.barline(0, 110 + 25 * d);
+  b.note(0, 110 + 26 * d, 1, "filled", -1);
+  b.note(0, 110 + 29 * d, 5, "filled", 1);
+  b.barline(0, 110 + 32 * d);
+  const auto t = run(b.finish().image).r.time_signatures;
+  ASSERT_EQ(t.signatures.size(), 1u) << dump(t);
+  EXPECT_EQ(t.signatures[0].meter, (Meter{4, 4})) << dump(t);
+  EXPECT_EQ(t.meterAt(0, 110 + 30 * d), (Meter{4, 4}));
+}

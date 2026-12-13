@@ -303,3 +303,43 @@ TEST(MusicalContext, JsonExportsAreValidAndRetainDisplay) {
   EXPECT_EQ((*context)["contexts"].items()[0]["key_signature"]["alterations"]["F"].asInt(), 1);
   EXPECT_TRUE((*context)["contexts"].items()[0]["key_signature"]["mode"].isNull());
 }
+
+// Step 13 stabilisation: an implicit zero fills an unknown key as an
+// uncertain zero only when the clef was read and nothing on the page
+// contradicts it; it never replaces an established key.
+TEST(MusicalContext, ImplicitZeroCorroboratedByThePage) {
+  {
+    Fixture f;
+    f.staff(0, 10); f.system(0, {0}, 2);
+    f.clef(0, 2, "treble");
+    auto& k = f.key(0, 0, 20, 0); k.implicit = true; k.clef = "treble";
+    auto r = f.resolve();
+    ASSERT_NE(at(r, f, 0, 1, 300), nullptr);
+    EXPECT_EQ(at(r, f, 0, 1, 300)->fifths, 0);
+    EXPECT_EQ(at(r, f, 0, 1, 300)->status, ContextStatus::kAmbiguous);
+    EXPECT_EQ(at(r, f, 0, 1, 300)->key_source, "P1:K1");
+  }
+  {
+    // A written key with accidentals elsewhere on the page: no corroboration.
+    Fixture f;
+    f.staff(0, 10); f.staff(0, 110); f.system(0, {0, 1}, 1);
+    f.clef(0, 2, "treble"); f.clef(1, 2, "bass");
+    auto& k = f.key(0, 0, 20, 0); k.implicit = true; k.clef = "treble";
+    auto& w = f.key(1, 0, 20, -2); w.members = {};
+    auto r = f.resolve();
+    EXPECT_NE(at(r, f, 0, 0, 100)->fifths, std::optional<int>(0));
+  }
+  {
+    // Page 2 shows no accidentals but page 1 established two sharps.
+    Fixture a(0), b(1);
+    a.staff(0, 10); a.system(0, {0}, 1);
+    a.clef(0, 2, "treble"); a.key(0, 0, 20, 2);
+    b.staff(0, 10); b.system(0, {0}, 1);
+    b.clef(0, 2, "treble");
+    auto& k = b.key(0, 0, 20, 0); k.implicit = true; k.clef = "treble";
+    auto r = MusicalContextResolver().resolve({a.input(), b.input()});
+    ASSERT_TRUE(r);
+    EXPECT_EQ(at(*r, b, 0, 0, 100)->fifths, 2);
+    EXPECT_EQ(at(*r, b, 0, 0, 100)->key_source, "P1:K1");
+  }
+}

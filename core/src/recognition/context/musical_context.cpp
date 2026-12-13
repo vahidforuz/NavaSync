@@ -149,6 +149,14 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
     }
     TimeSignatureResult times = recognition.time_signatures;
     associateTimeSignatures(times, measures);
+    // An implicit zero (no accidental found after the clef) is weak evidence
+    // on its own: a missed accidental gives the same result. It becomes an
+    // uncertain zero only when nothing on the page contradicts it: no
+    // written key signature with accidentals, and no unknown one.
+    bool page_without_key_accidentals = true;
+    for (const auto& k : recognition.key_signatures.signatures) {
+      if (!k.implicit && (!k.fifths || *k.fifths != 0 || !k.members.empty())) page_without_key_accidentals = false;
+    }
     for (const auto& system : measures.systems) {
       std::vector<int> staff_list = system.staves;
       std::sort(staff_list.begin(), staff_list.end(), [&](int a, int b) {
@@ -281,8 +289,18 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
                 change.applied = true;
                 change.warnings.push_back("dangling key-signature accidental reference");
               } else if (k.implicit) {
-                // An unwritten zero is not a confirmed C-major signature.
-                change.warnings.push_back("implicit zero accidentals are unconfirmed");
+                // An unwritten zero is not a confirmed C-major signature. It
+                // may fill an unknown key, as an uncertain zero, when the
+                // clef was read and the page has no key accidentals at all;
+                // it never replaces an established key.
+                const bool clef_read = !k.clef.empty() && k.clef != "unknown";
+                if (!state.key.value && !state.key.conflicting && clef_read && page_without_key_accidentals) {
+                  state.key = {0, e.id, "automatic", true, false};
+                  change.applied = true;
+                  change.warnings.push_back("implicit zero accidentals: no key-signature accidental on the page (uncertain)");
+                } else {
+                  change.warnings.push_back("implicit zero accidentals are unconfirmed");
+                }
               } else {
                 Evidence<int> next{k.status == KeySignatureStatus::kRecognized ? k.fifths : std::nullopt,
                                    e.id, k.user_confirmed ? "verified" : "automatic",

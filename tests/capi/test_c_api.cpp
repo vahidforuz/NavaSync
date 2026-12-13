@@ -318,6 +318,25 @@ TEST_F(CApi, DocumentSignatureExportIsValidJson) {
   EXPECT_EQ(ns_session_export_document(s_, nullptr, 0, 0), NS_ERR_INVALID_ARGUMENT);
 }
 
+namespace {
+// Canonical text of a JSON value, for equality checks in tests.
+std::string canon(const navasync::JsonValue& v) {
+  if (v.isNull()) return "null";
+  if (v.isBool()) return v.asBool() ? "true" : "false";
+  if (v.isNumber()) return std::to_string(v.asNumber());
+  if (v.isString()) return "\"" + v.asString() + "\"";
+  std::string out;
+  if (v.isArray()) {
+    out = "[";
+    for (const auto& i : v.items()) out += canon(i) + ",";
+    return out + "]";
+  }
+  out = "{";
+  for (const auto& [k, m] : v.members()) out += k + ":" + canon(m) + ",";
+  return out + "}";
+}
+}  // namespace
+
 TEST_F(CApi, MultiPageSignatureExportUsesDocumentContext) {
   if (!ns_pdf_supported()) GTEST_SKIP();
   SyntheticScoreOptions options;
@@ -326,33 +345,62 @@ TEST_F(CApi, MultiPageSignatureExportUsesDocumentContext) {
   options.staves = 1;
   options.spacing = 20;
   options.first_staff_top = 200;
-  const auto score = generateScore(options);
+  options.seed = 6;  // no note or accidental drawn over the 4/4
+  const auto first = generateScore(options);
+  options.with_time_signature = false;  // continuation page: clef and key restated, meter inherited
+  const auto second = generateScore(options);
   navasync::test::PdfBuilder pdf;
-  for (int i = 0; i < 2; ++i)
-    pdf.addPage({score.image.cols * 72.0 / 200, score.image.rows * 72.0 / 200, 0, "", score.image});
+  for (const auto* score : {&first, &second})
+    pdf.addPage({score->image.cols * 72.0 / 200, score->image.rows * 72.0 / 200, 0, "", score->image});
   const auto file = dir_ / "signature_pages.pdf";
   writeBytes(file, pdf.build());
   ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
   ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
   ASSERT_EQ(ns_session_run(s_, 1, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  auto page1 = navasync::parseJson(takeString(ns_session_json(s_, 0, NS_JSON_MUSICAL_CONTEXT)));
   auto context = navasync::parseJson(takeString(ns_session_json(s_, 1, NS_JSON_MUSICAL_CONTEXT)));
+  ASSERT_TRUE(page1);
   ASSERT_TRUE(context);
+  ASSERT_FALSE((*page1)["contexts"].items().empty());
   ASSERT_FALSE((*context)["contexts"].items().empty());
+  const auto& last1 = (*page1)["contexts"].items().back();
+  const auto& first2 = (*context)["contexts"].items().front();
+  // The first measure of page 2 carries page 1's effective values and sources.
+  EXPECT_EQ(canon(first2["time_signature"]), canon(last1["time_signature"]));
+  EXPECT_EQ(canon(first2["key_signature"]["fifths"]), canon(last1["key_signature"]["fifths"]));
+  // Page 2 draws no time signature: its meter and source come from page 1.
+  ASSERT_FALSE(last1["time_source"].isNull());
+  EXPECT_EQ(first2["time_source"].asString().rfind("P1:", 0), 0u) << canon(first2["time_source"]);
+  EXPECT_EQ(first2["time_signature"]["numerator"].asInt(), 4);
+  EXPECT_EQ(first2["time_signature"]["denominator"].asInt(), 4);
+
   const auto out = dir_ / "signature_multi_export";
   fs::remove_all(out);
   ASSERT_EQ(ns_session_export_document(s_, out.string().c_str(), 0, 0), NS_OK) << lastError();
-  std::ifstream in(out / "recognized_time_signatures.json");
-  std::stringstream text;
-  text << in.rdbuf();
-  auto parsed = navasync::parseJson(text.str());
+  auto readJson = [](const fs::path& p) {
+    std::ifstream in(p);
+    std::stringstream text;
+    text << in.rdbuf();
+    return navasync::parseJson(text.str());
+  };
+  auto parsed = readJson(out / "recognized_time_signatures.json");
   ASSERT_TRUE(parsed);
   EXPECT_EQ((*parsed)["pages"].items().size(), 2u);
-  std::ifstream pageContext(out / "page-002" / "recognition" / "musical_context.json");
-  std::stringstream pageText;
-  pageText << pageContext.rdbuf();
-  auto exported = navasync::parseJson(pageText.str());
+  for (const char* name : {"recognized_key_signatures.json", "recognized_time_signatures.json",
+                           "musical_context.json", "signature_recognition_report.json"}) {
+    EXPECT_TRUE(readJson(out / name)) << name;
+    EXPECT_TRUE(readJson(out / "page-002" / "recognition" / name)) << name;
+  }
+  auto exported = readJson(out / "page-002" / "recognition" / "musical_context.json");
   ASSERT_TRUE(exported);
-  EXPECT_EQ((*exported)["contexts"].items().size(), (*context)["contexts"].items().size());
+  ASSERT_EQ((*exported)["contexts"].items().size(), (*context)["contexts"].items().size());
+  // The page export keeps the inherited values, not an isolated re-resolution.
+  const auto& e = (*exported)["contexts"].items().front();
+  EXPECT_EQ(canon(e["clef"]), canon(first2["clef"]));
+  EXPECT_EQ(canon(e["key_signature"]), canon(first2["key_signature"]));
+  EXPECT_EQ(canon(e["time_signature"]), canon(first2["time_signature"]));
+  EXPECT_EQ(canon(e["key_source"]), canon(first2["key_source"]));
+  EXPECT_EQ(canon(e["time_source"]), canon(first2["time_source"]));
 }
 
 TEST_F(CApi, LogDrainReturnsJson) {

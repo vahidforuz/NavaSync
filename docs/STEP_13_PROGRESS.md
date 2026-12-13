@@ -141,3 +141,81 @@ Graphical signature overlays and musical context inspector using these native mo
 See `docs/STEP_13_VERIFICATION_REPORT.md` for the evidence table. Commits 13.1 `19a5996`, 13.2 `8e45ebf`, and 13.3 `9371ac9` are present. The 13.4.1 C ABI/Dart/export implementation remains uncommitted because `.git` is read-only; 13.4.2 overlays/inspector and 13.4.3 signature correction/persistence are missing. 13.4.4 final accuracy and application acceptance are incomplete.
 
 CMake configure/build passed; focused Step 13 tests **104/104** and full C++ regression **423/423** passed (0 failed/skipped). Flutter test, analyze, and Linux build were attempted but all blocked before execution by the read-only SDK cache. The Bach image completed the native pipeline and produced valid signature/context JSON; full key/time/context accuracy metrics remain unavailable without scored reference data. No source regression was found; no source fix was made. **Step 13 is NOT READY for Step 14.** Next: commit 13.4.1 and verify Flutter, then complete 13.4.2, 13.4.3, and 13.4.4 in order.
+
+## Stabilisation, Phase B: recognition robustness and real-score evaluation (2026-12-12)
+
+### Environment
+- `.git` and the Flutter SDK cache are now writable. CMake/Ninja come from `third_party/toolchain/bin` and are not on `PATH`.
+- Commits `d918a3b` (13.4.1) and `5b13325` (audit documentation).
+- Unblocking Flutter exposed a real 13.4.1 defect: the Dart binding of `ns_session_recalculate_context` declared three arguments for a two-argument C function, so no Flutter test compiled. This was fixed in `d918a3b`.
+
+### Evaluation workflow
+- `tests/data/step13/signature_reference.json` holds the reference annotations, verified by viewing every processed page:
+  - 9 inputs, 18 pages, of which 17 are scored, and 171 staves;
+  - 103 graphical key signatures and 18 graphical time signatures;
+  - the effective key and meter of every page.
+- The inputs:
+  - Bach Invention 5 (a real scan);
+  - BWV 1001, BWV 1007, WTK I prelude 1 and fugue 1 (LilyPond, multi-page);
+  - the 300 dpi, simulated-scan, rotated and 72 dpi derivatives.
+- `tools/evaluate_signatures.py` runs the CLI and scores the result. The matching rules are documented in the script's header:
+  - staff-start occurrences only;
+  - implicit (glyph-less) and inherited keys are never counted as detections;
+  - context is scored per measure.
+- **No held-out split:** every score was inspected while tuning.
+- BWV 1007 page 6 is excluded: Step 3 turns it upside down (`orientation_deg = 180`).
+
+### Before / after (same harness; "before" = the 13.3 recognisers)
+
+| | Before | After |
+|---|---|---|
+| Time: TP / FP / FN | 6 / 13 / 12 | 15 / 0 / 3 |
+| Time: precision / recall / F1 | 0.316 / 0.333 / 0.324 | 1.000 / 0.833 / 0.909 |
+| Time: classification | 3/6 | 15/15 |
+| Key: TP / FP / FN, P / R / F1 | 87 / 2 / 16, 0.978 / 0.845 / 0.906 | unchanged |
+| Key: classification | 84/87 | 84/87 |
+| Context: meter correct (434 measure contexts) | 68/444 (0.153) | 408/434 (0.940) |
+| Context: key correct | 218/444 (0.491) | 378/434 (0.871) |
+
+The number of measure contexts differs (444 vs 434); the cause of that difference was not investigated.
+
+### Confirmed failures fixed (`core/src/recognition/time/time_signature.cpp`)
+1. **A narrow symbol spanning both staff halves was read as "1 over 1"** (quarter rest, stem, thick barline). A candidate is rejected when it is no wider than 1.1 interlines and consists of a single stroke. Fused real digits, such as the "1" of 12 touching the "1" of 16, are kept, because the cluster also contains other digits.
+2. **A tightly set first note hid the signature.** Its ledger line, stem or beam overlapped the signature horizontally, so the cluster left the staff or grew too wide. Such a cluster is now retried once without the components that leave the staff, then re-split at the cluster gap (`retryInsideStaff`).
+3. **Notes were read as digits:** a stem reads as "1" and a head as "5" or "9" ("13/1", "5/1"). A numeric candidate is rejected when it contains a recognised notehead and a recognised stem.
+4. **Engraved "4" read as "1"** (3/4 became 3/1 in LilyPond scores). In `classifyDigit`, a "1" must have no ink left of its stroke in the middle rows. Otherwise its score drops by 0.25.
+5. **A sharp or natural was read as cut time.** The tallest columns, those within 85 % of the maximum, must form a single run. A ¢ stroke stands above its C; the two verticals of a sharp are about equally tall.
+6. **A C split by staff-line removal was missed** (LilyPond common time): its bowl and terminals formed separate clusters. Narrow pieces centred on the middle line, no more than 0.6 interlines apart, are now merged (`cPiece`).
+7. **Uncertain readings are rejected in three cases.** Each rule applies only to ambiguous or unknown readings; clearly read digits keep conflicts as warnings, as before.
+   - **Over a recognised symbol:** digits over a recognised accidental, clef, notehead or rest.
+   - **Unsupported in a system:** in a multi-staff system, no other staff has a signature at that position.
+   - **Next to another signature:** immediately after a recognised signature, with no barline between.
+
+Also in context (`musical_context.cpp`): an implicit zero key (no accidental after a recognised clef) now fills an *unknown* key as an **uncertain** zero, giving status `ambiguous`, provenance `automatic` and a warning. This happens only when the page has no key-signature accidentals and no unknown key. An implicit zero never replaces an established or inherited key.
+
+### Regression tests
+- `TimeSignature.TightlySetFirstNoteDoesNotHideIt`
+- `TimeSignature.NotesRestsAndBarlinesAfterABarlineAreNotSignatures`
+- `MusicalContext.ImplicitZeroCorroboratedByThePage`
+- `CApi.MultiPageSignatureExportUsesDocumentContext` is strengthened:
+  - page 2 restates clef and key but has no time signature (new `SyntheticScoreOptions::with_time_signature`);
+  - the test asserts that page 2 inherits 4/4 with source `P1:…`, in the session and in the exported page file.
+
+Both time-signature tests fail on the previous recogniser and pass now.
+
+Results:
+- full C++ suite **426/426** (322 unit, 84 integration, 20 C ABI);
+- focused Step 13 tests **107/107**;
+- Flutter **74/74**;
+- `flutter analyze`: no issues.
+
+### Generator observation (no code change)
+On `tests/support/synthetic_score` pages the 4/4 is often overlapped by the first event: a rest, an accidental or a note drawn over the "4". With seeds 1–11 the correct 4/4 rose from 0/10 to 6/11 readings. The remaining failures are drawing collisions, reported as unknown or ambiguous; the sharp-over-"4" case (seed 5) reads as a cut C.
+
+### Remaining recognition limitations
+- **Key signatures on Bach Invention 5 (scan).** 9 of 12 staff-start keys are missed and 2 are read as −1 instead of −3. The cause is Step 11: the accidental detector finds only a few of the 36 flats on this scan, and no clef is recognised. Key context is therefore unresolved there.
+- **Two key false positives** (WTK prelude p2 staff 4, fugue p2 staff 7). A single local accidental right after the clef at a system start is indistinguishable from a one-accidental key on one staff. A cross-staff "key changes on all staves" check would fix this; it is not implemented.
+- **Common time missed** on the simulated-scan fugue (staff 1) and on the rotated cello page.
+- **72 dpi violin page:** staff detection finds 8 staves instead of 7, so no signature can be matched.
+- Additive and fractional meters remain unsupported. Rules 3 and 7 rely on Step 9–11 symbols.
+- The dataset is small and was not held out. These numbers are not production accuracy estimates.

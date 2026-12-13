@@ -1,0 +1,82 @@
+{
+  "format": "navasync.signature_reference/1",
+  "description": "Graphical key/time signature occurrences and effective context, verified by viewing each processed page (2026-12-12). Staff numbers are the engine's 1-based staff order on the page (top to bottom); a page whose staff detection does not match the printed staves is marked and scored as all missed. Only staff-start occurrences exist in this dataset. Keys with zero accidentals have no graphical occurrence. Mode is not annotated.",
+  "split_note": "All scores were inspected while the Step 13 stabilisation was developed; there is no held-out subset.",
+  "scores": [
+    {
+      "id": "BachInvention5", "input": "example/BachInvention5.jpg", "kind": "scan, piano grand staff",
+      "pages": [
+        {"page": 1, "staves": 12, "key": {"all": -3}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}, {"staff": 2, "value": [4, 4, "common"]}]}
+      ]
+    },
+    {
+      "id": "bwv-1001_1-a4", "input": "test-scores/bwv-1001_1-a4.pdf", "kind": "engraved (LilyPond), violin, 3 pages",
+      "pages": [
+        {"page": 1, "staves": 7, "key": {"all": -1}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}]},
+        {"page": 2, "staves": 7, "key": {"all": -1}, "meter": {"all": [4, 4, "common"]}, "time": []},
+        {"page": 3, "staves": 7, "key": {"all": -1}, "meter": {"all": [4, 4, "common"]}, "time": []}
+      ]
+    },
+    {
+      "id": "bwv1007-a4", "input": "test-scores/bwv1007-a4.pdf", "kind": "engraved (LilyPond), cello, 6 pages, movements with different meters",
+      "pages": [
+        {"page": 1, "staves": 10, "key": {"all": 1}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}]},
+        {"page": 2, "staves": 10, "key": {"all": 1}, "meter": {"all": [4, 4, "common"]}, "time": []},
+        {"page": 3, "staves": 11, "key": {"all": 1}, "meter": {"all": [2, 2, "cut"]},
+         "time": [{"staff": 1, "value": [2, 2, "cut"]}]},
+        {"page": 4, "staves": 12, "key": {"all": 1}, "meter": {"all": [3, 4, "numeric"]},
+         "time": [{"staff": 1, "value": [3, 4, "numeric"]}]},
+        {"page": 5, "staves": 10, "key": {"all": 1}, "meter": {"all": [3, 4, "numeric"]},
+         "time": [{"staff": 1, "value": [3, 4, "numeric"]}, {"staff": 6, "value": [3, 4, "numeric"]}]},
+        {"page": 6, "excluded": "Step 3 orientation detection turns this page by 180 degrees (deskew orientation_deg = 180); signatures cannot be read"}
+      ]
+    },
+    {
+      "id": "wtk1-prelude1-a4", "input": "test-scores/wtk1-prelude1-a4.pdf", "kind": "engraved (LilyPond), piano grand staff, 2 pages",
+      "pages": [
+        {"page": 1, "staves": 12, "key": {"all": 0}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}, {"staff": 2, "value": [4, 4, "common"]}]},
+        {"page": 2, "staves": 12, "key": {"all": 0}, "meter": {"all": [4, 4, "common"]}, "time": []}
+      ]
+    },
+    {
+      "id": "wtk1-fugue1-a4", "input": "test-scores/wtk1-fugue1-a4.pdf", "kind": "engraved (LilyPond), piano grand staff, 2 pages",
+      "pages": [
+        {"page": 1, "staves": 12, "key": {"all": 0}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}, {"staff": 2, "value": [4, 4, "common"]}]},
+        {"page": 2, "staves": 8, "key": {"all": 0}, "meter": {"all": [4, 4, "common"]}, "time": []}
+      ]
+    },
+    {
+      "id": "single_page_piano", "input": "test-scores/single_page_piano.png", "kind": "prelude page 1 rendered at 300 dpi",
+      "pages": [
+        {"page": 1, "staves": 12, "key": {"all": 0}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}, {"staff": 2, "value": [4, 4, "common"]}]}
+      ]
+    },
+    {
+      "id": "scanned_fugue", "input": "test-scores/scanned_fugue.png", "kind": "fugue page 1, simulated scan (grey paper, blur, noise, JPEG, 0.8 degree skew)",
+      "pages": [
+        {"page": 1, "staves": 12, "key": {"all": 0}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}, {"staff": 2, "value": [4, 4, "common"]}]}
+      ]
+    },
+    {
+      "id": "rotated_cello", "input": "test-scores/rotated_cello.png", "kind": "cello page 1 rotated by 2.5 degrees",
+      "pages": [
+        {"page": 1, "staves": 10, "key": {"all": 1}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}]}
+      ]
+    },
+    {
+      "id": "low_res_violin", "input": "test-scores/low_res_violin.png", "kind": "violin page 1 at 72 dpi (interline about 5 px)",
+      "pages": [
+        {"page": 1, "staves": 7, "key": {"all": -1}, "meter": {"all": [4, 4, "common"]},
+         "time": [{"staff": 1, "value": [4, 4, "common"]}]}
+      ]
+    }
+  ]
+}

@@ -206,6 +206,23 @@ std::vector<std::pair<int, double>> classifyDigit(const cv::Mat& glyph) {
     if (p.holes != holes) s -= 0.15;
     best[static_cast<std::size_t>(p.digit)] = std::max(best[static_cast<std::size_t>(p.digit)], s);
   }
+  // A "1" is one vertical stroke: whatever its font (flag at the top, foot
+  // at the bottom), nothing stands left of the stroke in the middle rows.
+  // An engraved "4" (thick stem, thin diagonal and bar) otherwise
+  // correlates best with "1".
+  {
+    cv::Mat colSum;
+    cv::reduce(c > 0, colSum, 0, cv::REDUCE_SUM, CV_32S);
+    double maxCol = 0;
+    cv::Point at;
+    cv::minMaxLoc(colSum, nullptr, &maxCol, nullptr, &at);
+    int left = at.x;
+    while (left > 0 && colSum.at<int>(0, left - 1) >= 0.5 * maxCol) --left;
+    const cv::Mat middle = c.rowRange(c.rows * 3 / 10, std::max(c.rows * 3 / 10 + 1, c.rows * 3 / 4)) > 0;
+    const int all = cv::countNonZero(middle);
+    const int outside = left > 0 ? cv::countNonZero(middle.colRange(0, left)) : 0;
+    if (all > 0 && outside > 0.25 * all) best[1] -= 0.25;
+  }
   for (int d = 0; d <= 9; ++d) out.emplace_back(d, best[static_cast<std::size_t>(d)]);
   std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
   return out;
@@ -307,6 +324,11 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
       const double cx = r.x + r.width / 2.0, tol = cfg.edge_tolerance * d;
       return std::abs(r.y - st.yForStep(0, cx)) <= tol && std::abs(r.br().y - 1 - st.yForStep(8, cx)) <= tol;
     };
+    auto cPiece = [&](const cv::Rect& r) {
+      const double cx = r.x + r.width / 2.0;
+      return r.width <= 1.0 * d && r.height >= 1.3 * d && r.height <= 2.9 * d &&
+             std::abs(r.y + r.height / 2.0 - st.yForStep(4, cx)) <= 0.6 * d;
+    };
     auto excluded = [&](const cv::Rect& r) {
       for (const auto* s : onStaff[static_cast<std::size_t>(si)]) {
         const bool keyAcc = s->type == SymbolType::kAccidental && std::lround(s->attribute("context", 0)) == 1;
@@ -322,8 +344,11 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
       const bool aShape = halfDigit(a) || spansStaff(a), bShape = halfDigit(b) || spansStaff(b);
       const double gap = b.x - a.br().x;
       const bool digitNear = gap <= 0.8 * d;
-      if (digitNear && aShape && bShape && !excluded(a) &&
-          !excluded(b) && (a | b).width <= 4.0 * d) {
+      // Pieces of a common/cut-time C that staff line removal separated
+      // (bowl and terminals): narrow, centred on the middle line.
+      const bool cPieces = cPiece(a) && cPiece(b) && gap <= 0.6 * d && (a | b).width <= 1.8 * d;
+      if (((digitNear && aShape && bShape) || cPieces) && !excluded(a) && !excluded(b) &&
+          (a | b).width <= 4.0 * d) {
         groups[k].insert(groups[k].end(), groups[k + 1].begin(), groups[k + 1].end());
         groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(k + 1));
       } else {
@@ -331,14 +356,52 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
       }
     }
 
-    for (const auto& g : groups) {
+    // `groups` may grow inside the loop (see the retry below): index it.
+    for (std::size_t gi = 0; gi < groups.size(); ++gi) {
+      const std::vector<int> g = groups[gi];
+      // A neighbouring note can overlap the signature horizontally (its
+      // ledger line, stem or beam), so the cluster leaves the staff, grows
+      // too wide, or no digit row fits. Digits stay within the staff: retry
+      // once without the components that leave it.
+      auto retryInsideStaff = [&](const std::vector<int>& members) {
+        const double t = cfg.edge_tolerance * d;
+        std::vector<int> inside;
+        for (int l : members) {
+          const double lx = stats.at<int>(l, cv::CC_STAT_LEFT) + band.x + stats.at<int>(l, cv::CC_STAT_WIDTH) / 2.0;
+          const double y0 = stats.at<int>(l, cv::CC_STAT_TOP) + band.y;
+          const double y1 = y0 + stats.at<int>(l, cv::CC_STAT_HEIGHT) - 1;
+          if (y0 >= st.yForStep(0, lx) - t && y1 <= st.yForStep(8, lx) + t) inside.push_back(l);
+        }
+        if (inside.empty() || inside.size() == members.size()) return;
+        std::sort(inside.begin(), inside.end(), [&](int a, int b) {
+          return stats.at<int>(a, cv::CC_STAT_LEFT) < stats.at<int>(b, cv::CC_STAT_LEFT);
+        });
+        // Without the bridging components the rest may fall apart: split
+        // it again at gaps wider than cluster_gap.
+        std::vector<int> part;
+        int right = -1;
+        for (int l : inside) {
+          const int x = stats.at<int>(l, cv::CC_STAT_LEFT);
+          if (!part.empty() && x - right > cfg.cluster_gap * d) {
+            groups.push_back(part);
+            part.clear();
+          }
+          right = part.empty() ? x + stats.at<int>(l, cv::CC_STAT_WIDTH)
+                               : std::max(right, x + stats.at<int>(l, cv::CC_STAT_WIDTH));
+          part.push_back(l);
+        }
+        groups.push_back(std::move(part));
+      };
       cv::Rect box;
       for (int l : g) {
         const cv::Rect r(stats.at<int>(l, cv::CC_STAT_LEFT), stats.at<int>(l, cv::CC_STAT_TOP),
                          stats.at<int>(l, cv::CC_STAT_WIDTH), stats.at<int>(l, cv::CC_STAT_HEIGHT));
         box = box.area() ? (box | r) : r;
       }
-      if (box.width > 5.0 * d || box.width < 0.3 * d || box.height < 1.2 * d) continue;
+      if (box.width > 5.0 * d || box.width < 0.3 * d || box.height < 1.2 * d) {
+        if (box.width > 5.0 * d) retryInsideStaff(g);
+        continue;
+      }
       Cluster c;
       c.mask = cv::Mat::zeros(box.size(), CV_8U);
       for (int l : g) c.mask.setTo(255, labels(box) == l);
@@ -364,11 +427,19 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
         maxCol /= 255.0;
         if (maxCol >= 0.8 * c.box.height) {
           cv::Mat rest = c.mask.clone();
-          int strokeL = c.box.width, strokeR = -1;
+          int strokeL = c.box.width, strokeR = -1, strokeRuns = 0, lastTall = -2;
           for (int x = 0; x < c.mask.cols; ++x) {
-            if (colSum.at<int>(0, x) / 255.0 >= 0.7 * c.box.height) {
+            const double h = colSum.at<int>(0, x) / 255.0;
+            if (h >= 0.7 * c.box.height) {
               strokeL = std::min(strokeL, x);
               strokeR = std::max(strokeR, x);
+            }
+            // Runs of the tallest columns: the stroke of a cut C stands out
+            // above the C's own wall; the two verticals of a sharp or a
+            // natural are about equally tall.
+            if (h >= 0.85 * maxCol) {
+              if (x > lastTall + 1) ++strokeRuns;
+              lastTall = x;
             }
           }
           // Remove the stroke and what sticks out above/below the C.
@@ -377,7 +448,8 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
           const cv::Mat bowl = tight(rest);
           const double s = bowl.empty() ? 0.0 : cShapeScore(bowl);
           const double strokeRel = (strokeL + strokeR) / 2.0 / c.box.width;
-          if (!bowl.empty() && bowl.rows >= 1.3 * d && bowl.rows <= 2.9 * d && strokeRel > 0.2 && strokeRel < 0.8 &&
+          // One stroke: a sharp or a natural has two separate verticals.
+          if (strokeRuns == 1 && !bowl.empty() && bowl.rows >= 1.3 * d && bowl.rows <= 2.9 * d && strokeRel > 0.2 && strokeRel < 0.8 &&
               c.box.height >= bowl.rows + 0.6 * d) {
             // The stroke hides the bowl's middle: judge the C without the
             // "hollow" and "open" terms being spoiled (they are not).
@@ -393,6 +465,23 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
         }
       }
       // --- numeric: two digit rows filling the staff halves -----------------
+      // A numerator and a denominator are separate glyphs. One narrow
+      // component reaching well into both staff halves is a single symbol
+      // (barline, stem, quarter rest) and must not be read as "1 over 1".
+      // Only a candidate that is nothing but such a stroke is rejected: fused
+      // digits ("1" of 12 touching "1" of 16) come with other digits.
+      bool strokeAcross = false;
+      for (int l : g) {
+        const double y0 = stats.at<int>(l, cv::CC_STAT_TOP) + band.y;
+        const double y1 = y0 + stats.at<int>(l, cv::CC_STAT_HEIGHT) - 1;
+        if (c.box.width <= 1.1 * d && y0 <= yMid - 1.2 * d && y1 >= yMid + 1.2 * d) {
+          strokeAcross = true;
+        }
+      }
+      if (!candidate && strokeAcross && std::abs(top - yTop) <= tol && std::abs(bottom - yBot) <= tol) {
+        reject(c.box, "one narrow symbol spans both staff halves (not two digits)");
+        continue;
+      }
       if (!candidate && std::abs(top - yTop) <= tol && std::abs(bottom - yBot) <= tol) {
         const int split = std::clamp(static_cast<int>(std::lround(yMid)) - c.box.y, 1, c.box.height - 1);
         bool ok = true;
@@ -564,7 +653,10 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
           sig.status = s >= cfg.min_shape_score + 0.15 ? TimeSignatureStatus::kRecognized : TimeSignatureStatus::kAmbiguous;
         }
       }
-      if (!candidate) continue;
+      if (!candidate) {
+        retryInsideStaff(g);
+        continue;
+      }
 
       // --- position and conflicts -----------------------------------------
       cv::Rect grown = c.box;
@@ -574,13 +666,20 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
       for (const auto* b : barlines[static_cast<std::size_t>(si)]) {
         if (b->bounds.br().x <= c.box.x + 0.2 * d) anchor = std::max<double>(anchor, b->bounds.br().x);
       }
-      bool blocked = false, verified = false, notesAfter = false;
+      bool blocked = false, verified = false, notesAfter = false, headInside = false, stemInside = false;
+      const char* explained = nullptr;  // another recognised symbol inside it
       std::vector<SymbolId> conflicts;
       for (const auto* s : onStaff[static_cast<std::size_t>(si)]) {
         const bool inside = grown.contains(cv::Point(static_cast<int>(s->center.x), static_cast<int>(s->center.y)));
         if (inside) {
           if (s->verified || s->user_edited) verified = true;
           else conflicts.push_back(s->id);
+          headInside = headInside || s->type == SymbolType::kNotehead;
+          stemInside = stemInside || s->type == SymbolType::kStem;
+          if (s->type == SymbolType::kAccidental) explained = "accidental";
+          if (s->type == SymbolType::kClef) explained = "clef";
+          if (s->type == SymbolType::kNotehead) explained = "notehead";
+          if (s->type == SymbolType::kRest) explained = "rest";
           continue;
         }
         const bool note = s->type == SymbolType::kNotehead || s->type == SymbolType::kRest;
@@ -593,6 +692,19 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
       }
       if (blocked) {
         reject(c.box, "not at a measure start (notes between the barline and it)");
+        continue;
+      }
+      // A stem reads as "1" and a notehead fills a staff half: a recognised
+      // notehead together with a stem inside the candidate is a note.
+      if (headInside && stemInside && sig.display == TimeSignatureDisplay::kNumeric) {
+        reject(c.box, "a recognised note (notehead and stem) lies inside it");
+        continue;
+      }
+      // Digits that were not read clearly, over a symbol the earlier stages
+      // did recognise (a sharp, a clef, a repeat sign with its dots), are
+      // that symbol. Clearly read digits keep the overlap as a warning.
+      if (explained && sig.display == TimeSignatureDisplay::kNumeric && sig.status != TimeSignatureStatus::kRecognized) {
+        reject(c.box, std::string("uncertain digits over a recognised ") + explained);
         continue;
       }
       sig.conflicts = std::move(conflicts);
@@ -610,6 +722,58 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
     std::sort(list.begin(), list.end(), [&](int a, int b) {
       return staves[static_cast<std::size_t>(a)].bounds.y < staves[static_cast<std::size_t>(b)].bounds.y;
     });
+  }
+  // Time signatures stand on every staff of a system at the same place. An
+  // uncertain (ambiguous or unknown) reading that no other staff of its
+  // system supports is a misread of other symbols (rests, notes).
+  for (const auto& [sys, list] : systems) {
+    if (list.size() < 2) continue;
+    for (int si : list) {
+      auto& mine = found[static_cast<std::size_t>(si)];
+      const double d = staves[static_cast<std::size_t>(si)].geometry.interline;
+      for (std::size_t k = 0; k < mine.size();) {
+        const auto& t = mine[k].sig;
+        bool supported = t.status == TimeSignatureStatus::kRecognized;
+        for (int other : list) {
+          if (supported) break;
+          if (other == si) continue;
+          for (const auto& u : found[static_cast<std::size_t>(other)]) {
+            if (std::abs(u.sig.bounds.x - t.bounds.x) <= 2.5 * d) supported = true;
+          }
+        }
+        if (supported) {
+          ++k;
+          continue;
+        }
+        if (cfg.keep_rejected) {
+          out.rejected.push_back({si, t.bounds, "uncertain reading, and no other staff of the system has a signature here"});
+        }
+        mine.erase(mine.begin() + static_cast<std::ptrdiff_t>(k));
+      }
+    }
+  }
+  // Two signatures do not stand side by side: an uncertain reading right
+  // after a recognised one on the same staff (no barline between) is the
+  // first note or rest of the measure.
+  for (int si = 0; si < n; ++si) {
+    auto& mine = found[static_cast<std::size_t>(si)];
+    std::sort(mine.begin(), mine.end(), [](const Found& a, const Found& b) { return a.sig.bounds.x < b.sig.bounds.x; });
+    const double d = staves[static_cast<std::size_t>(si)].geometry.interline;
+    for (std::size_t k = 1; k < mine.size();) {
+      const auto& prev = mine[k - 1].sig;
+      const auto& t = mine[k].sig;
+      bool barlineBetween = false;
+      for (const auto* b : barlines[static_cast<std::size_t>(si)]) {
+        barlineBetween = barlineBetween || (b->center.x > prev.bounds.br().x && b->center.x < t.bounds.x);
+      }
+      if (prev.status == TimeSignatureStatus::kRecognized && t.status != TimeSignatureStatus::kRecognized &&
+          !barlineBetween && t.bounds.x - prev.bounds.br().x <= 3.0 * d) {
+        if (cfg.keep_rejected) out.rejected.push_back({si, t.bounds, "uncertain reading right after another signature"});
+        mine.erase(mine.begin() + static_cast<std::ptrdiff_t>(k));
+      } else {
+        ++k;
+      }
+    }
   }
   std::map<int, std::optional<Meter>> current, courtesy;
   std::map<int, bool> known;
