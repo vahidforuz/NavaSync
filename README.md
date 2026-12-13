@@ -15,6 +15,10 @@ application through a C ABI and Dart FFI.
 > numbered across systems and pages, with inferred boundaries and pickup or
 > empty measures flagged. Barlines and measure assignments can be corrected
 > in the GUI.
+> Step 14 detects ledger lines above and below the staves and links them
+> to their noteheads. It derives an extended staff geometry (positions
+> beyond the staff, with detected, manual or inferred evidence) and staff
+> assignments with alternatives. All of it can be corrected in the GUI.
 > Pitch/duration semantics, MusicXML export, editing and audio
 > synchronisation are out of scope so far.
 
@@ -34,6 +38,7 @@ application through a C ABI and Dart FFI.
 | 10 | Rest detection and classification, phase-2 evaluation | `feature/10-rest-recognition` |
 | 11 | Accidental recognition and interactive notehead association | `feature/11-accidental-recognition` |
 | 12 | Barline detection and musical measure reconstruction | `feature/12-barline-measure-detection` |
+| 14 | Ledger line detection and extended staff geometry | `feature/14-ledger-line-detection` |
 
 See [docs/architecture.md](docs/architecture.md) for the design,
 [docs/recognition.md](docs/recognition.md) for symbol recognition,
@@ -118,7 +123,7 @@ build/default/tools/navasync-cli score.pdf -o out --pages 1,3-4 \
     --no-deskew
 
 # Symbol recognition: selected stages, tuned parameters, overlays only.
-build/default/tools/navasync-cli score.png -o out --stages noteheads,stems,beams_flags,clefs,rests,accidentals,barlines \
+build/default/tools/navasync-cli score.png -o out --stages noteheads,stems,beams_flags,clefs,rests,accidentals,barlines,ledger_lines \
     --overlays --min-confidence 0.5 --param notehead.opening_size=0.6 \
     --param stem.max_gap=0.4
 build/default/tools/navasync-cli --list-params   # recognition parameters
@@ -141,7 +146,11 @@ out/page-001/recognition/recognized_accidentals.json, accidental_associations.js
 out/page-001/recognition/recognized_barlines.json, recognized_measures.json,
                          symbol_measure_associations.json,
                          barline_recognition_report.json  (when step 12 ran)
-out/page-001/recognition/06_noteheads.png … 12_barlines.png, 12_measures.png,
+out/page-001/recognition/recognized_ledger_lines.json, ledger_line_associations.json,
+                         extended_staff_geometry.json, staff_assignment_report.json,
+                         ledger_line_recognition_report.json  (when step 14 ran)
+out/page-001/recognition/06_noteheads.png … 12_measures.png, 14_ledger_lines.png,
+                         14_extended_staff_geometry.png,
                          all_detected_symbols.png  (--debug/--overlays)
 ```
 

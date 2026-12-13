@@ -53,7 +53,7 @@ void main() {
       expect(SymbolKind.parse('repeat_dot'), SymbolKind.repeatDot);
       expect(SymbolKind.barline.stage, Stage.barlines);
       expect(SymbolKind.repeatDot.stage, Stage.barlines);
-      expect(Stage.last, Stage.barlines);
+      expect(Stage.last, Stage.ledgerLines);
       expect(Stage.barlines.id, 12);
       expect(Stage.barlines.label, 'Barline and Measure Detection');
       expect(Stage.byName('barlines'), Stage.barlines);

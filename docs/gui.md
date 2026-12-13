@@ -92,7 +92,9 @@ written to a temporary file in the same folder, then renamed.
   "parameters": { name: value },     // only the non-default engine parameters
   "pages": [ { "index", "status" (navasync.page_status/1),
                "page" (geometry), "symbols", "relationships", "report",
-               "corrections" (navasync.correction_set/1, version 2) } ],
+               "corrections" (navasync.correction_set/1, version 2),
+               "ledger" (optional, step 14: extended_staff_geometry,
+                         staff_assignment, ledger_lines) } ],
   "workspace": { theme, primary_view, secondary_view, side_by_side, overlays,
                  overlay_opacity, visible_kinds, min_confidence,
                  low_confidence_threshold, panel sizes and visibility,

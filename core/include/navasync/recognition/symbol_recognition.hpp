@@ -12,6 +12,7 @@
 #include "navasync/recognition/accidental/accidental_recognition.hpp"
 #include "navasync/recognition/barline/barline_recognition.hpp"
 #include "navasync/recognition/key/key_signature.hpp"
+#include "navasync/recognition/ledger/ledger_lines.hpp"
 #include "navasync/recognition/time/time_signature.hpp"
 #include "navasync/recognition/beam/beam_flag_detection.hpp"
 #include "navasync/recognition/clef/clef_recognition.hpp"
@@ -31,10 +32,11 @@ enum class RecognitionStage : int {
   kRests = 4,  // ignores ink recognised by the earlier stages
   kAccidentals = 5,  // requires noteheads and stems (association, ignored ink)
   kBarlines = 6,     // uses noteheads and stems (stem/barline discrimination); repeat dots
+  kLedgerLines = 7,  // step 14: requires noteheads (and stems for staff assignment)
 };
 std::string_view toString(RecognitionStage stage) noexcept;
 /// Parse "noteheads", "stems", "beams_flags", "clefs", "rests", "accidentals",
-/// "barlines";
+/// "barlines", "ledger_lines";
 /// false if unknown.
 bool parseRecognitionStage(std::string_view name, RecognitionStage& stage);
 /// All stages in pipeline order.
@@ -52,6 +54,7 @@ struct RecognitionConfig {
   bool rests = true;
   bool accidentals = true;
   bool barlines = true;
+  bool ledger_lines = true;
 
   NoteheadDetectionConfig notehead;
   StemDetectionConfig stem;
@@ -66,6 +69,8 @@ struct RecognitionConfig {
   /// Time signatures (step 13.2): run with the barline stage, on the final
   /// graph.
   TimeSignatureConfig time_signature;
+  /// Ledger lines and staff assignment (step 14): run last, on the final graph.
+  LedgerLineDetectionConfig ledger;
 
   [[nodiscard]] Status validate() const;
   [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
@@ -113,6 +118,9 @@ struct SymbolRecognitionResult {
   KeySignatureResult key_signatures;
   /// Time signatures of the page (step 13.2); the graph is not modified.
   TimeSignatureResult time_signatures;
+  /// Ledger lines (step 14) with candidates and staff reassignments; the
+  /// accepted lines and their notehead relationships are in the graph.
+  LedgerLineDetectionResult ledger_lines;
   /// Noteheads re-classified from stem evidence.
   std::size_t noteheads_retyped = 0;
   /// Noteheads removed because they lie inside a recognised clef (with the
@@ -210,6 +218,16 @@ std::string accidentalAssociationsToJson(const SymbolRecognitionResult& result, 
 std::string accidentalReportToJson(const SymbolRecognitionResult& result, int indent = 2);
 /// Interpretation warnings of one accidental symbol of the graph.
 std::vector<std::string> accidentalWarnings(const SymbolGraph& graph, const MusicalSymbol& accidental);
+/// Ledger lines (step 14) from the extended geometry of the current graph:
+/// detected (green), manual (blue), ambiguous (orange), with warnings (red),
+/// their notehead links, and inferred-only ledger positions (dashed magenta).
+Result<cv::Mat> drawLedgerLineOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result,
+                                      const ExtendedStaffGeometry& geometry);
+/// Extended staff geometry: ledger positions above/below each staff
+/// (observed green, inferred magenta), and each notehead's position coloured
+/// by staff assignment (automatic, ambiguous, manual, unassigned).
+Result<cv::Mat> drawExtendedStaffGeometryOverlay(const OverlayBackground& background, const StaffDetectionResult& staves,
+                                                 const ExtendedStaffGeometry& geometry);
 /// Every symbol of the graph, coloured by type, with its relationships.
 Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const SymbolRecognitionResult& result);
 

@@ -105,6 +105,28 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
       written.push_back(dir / name);
     }
   }
+  // Step 14: ledger lines and extended staff geometry, derived from the
+  // current (corrected) graph.
+  const bool ledgers =
+      std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kLedgerLines) != r.stages_run.end() ||
+      r.graph.count(SymbolType::kLedgerLine) > 0;
+  ExtendedStaffGeometry geometry;
+  if (ledgers) {
+    geometry = buildExtendedStaffGeometry(r.graph, p.staves, p.deskew.transform, r.page_index);
+    const bool ran =
+        std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kLedgerLines) != r.stages_run.end();
+    const std::vector<std::pair<std::string, std::string>> led{
+        {"recognized_ledger_lines.json", recognizedLedgerLinesToJson(geometry)},
+        {"ledger_line_associations.json", ledgerLineAssociationsToJson(r.graph, geometry)},
+        {"extended_staff_geometry.json", extendedStaffGeometryToJson(geometry)},
+        {"staff_assignment_report.json", staffAssignmentReportToJson(geometry)},
+        {"ledger_line_recognition_report.json", ledgerLineReportToJson(geometry, ran ? &r.ledger_lines : nullptr)},
+    };
+    for (const auto& [name, text] : led) {
+      if (auto st = writeText(dir / name, text); !st) return st;
+      written.push_back(dir / name);
+    }
+  }
   if (!overlays) return okStatus();
 
   OverlayBackground bg;
@@ -124,11 +146,16 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
         images.emplace_back("11_accidentals.png", drawAccidentalOverlay(bg, r));
         break;
       case RecognitionStage::kBarlines: break;  // below (also for manual barlines)
+      case RecognitionStage::kLedgerLines: break;  // below (also for manual ledger lines)
     }
   }
   if (barlines) {
     images.emplace_back("12_barlines.png", drawBarlineOverlay(bg, r));
     images.emplace_back("12_measures.png", drawMeasureOverlay(bg, r.graph, measures, r.interline));
+  }
+  if (ledgers) {
+    images.emplace_back("14_ledger_lines.png", drawLedgerLineOverlay(bg, r, geometry));
+    images.emplace_back("14_extended_staff_geometry.png", drawExtendedStaffGeometryOverlay(bg, p.staves, geometry));
   }
   images.emplace_back("all_detected_symbols.png", drawSymbolOverlay(bg, r));
   for (auto& [name, img] : images) {

@@ -40,8 +40,9 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 4  /* 2: manual correction; 3: accidental recognition (stage 11);
-                             4: barlines and measures (stage 12) */
+#define NS_ABI_VERSION 5  /* 2: manual correction; 3: accidental recognition (stage 11);
+                             4: barlines and measures (stage 12);
+                             5: ledger lines and extended staff geometry (stage 13) */
 
 typedef int32_t ns_status;
 enum {
@@ -69,7 +70,8 @@ enum {
   NS_STAGE_RESTS = 10,
   NS_STAGE_ACCIDENTALS = 11, /* accidentals, notehead association, key signature context */
   NS_STAGE_BARLINES = 12,    /* barlines, repeat dots, measure reconstruction */
-  NS_STAGE_COUNT = 12
+  NS_STAGE_LEDGER_LINES = 13, /* step 14: ledger lines, notehead associations, staff assignment */
+  NS_STAGE_COUNT = 13
 };
 
 /* Execution state of a stage on one page. */
@@ -112,7 +114,10 @@ enum {
   NS_VIEW_ACCIDENTALS = 16,      /* accidentals with their notehead links */
   NS_VIEW_BARLINES = 17,         /* barlines (type, id, score) and repeat dots */
   NS_VIEW_MEASURES = 18,         /* measure regions, boundaries and numbers */
-  NS_VIEW_COUNT = 19
+  NS_VIEW_LEDGER_LINES = 19,     /* ledger lines (detected/manual/ambiguous), notehead links,
+                                    inferred-only ledger positions */
+  NS_VIEW_EXTENDED_STAFF = 20,   /* ledger positions per staff and notehead positions */
+  NS_VIEW_COUNT = 21
 };
 
 /* JSON documents that ns_session_json can return. */
@@ -143,7 +148,15 @@ enum {
   NS_JSON_TIME_SIGNATURES = 17,/* navasync.time_signatures/1 */
   NS_JSON_MUSICAL_CONTEXT = 18,/* navasync.musical_context/1 */
   NS_JSON_SIGNATURE_REPORT = 19,/* navasync.signature_report/1 */
-  NS_JSON_CONTEXT_ISSUES = 20  /* unresolved/conflicting contexts */
+  NS_JSON_CONTEXT_ISSUES = 20, /* unresolved/conflicting contexts */
+  /* Step 14 (need stage 13; derived from the corrected graph on every read): */
+  NS_JSON_LEDGER_LINES = 21,           /* navasync.ledger_lines/1 */
+  NS_JSON_LEDGER_ASSOCIATIONS = 22,    /* navasync.ledger_line_associations/1 */
+  NS_JSON_EXTENDED_STAFF_GEOMETRY = 23,/* navasync.extended_staff_geometry/1: staff-relative positions
+                                          (bottom line 0, top line 8, ledger lines 10, 12, ... / -2, -4, ...),
+                                          residuals, uncertainty, required ledgers (detected|manual|inferred) */
+  NS_JSON_STAFF_ASSIGNMENT = 24,       /* navasync.staff_assignment/1: staff candidates per notehead */
+  NS_JSON_LEDGER_REPORT = 25           /* navasync.ledger_line_report/1 */
 };
 
 /* RGBA image, 8 bits per channel, rows of `stride` bytes. */
@@ -293,8 +306,34 @@ NS_API ns_status ns_session_discard_corrections(ns_session* session, int32_t pag
    tombstone that suppresses them (also after reprocessing). Effective
    occurrences, musical context and exports follow immediately; undo/redo
    and correction sets work as for every symbol.
+   Ledger lines (step 14): {"action":"ledger_line","point":[x,y]} or
+   {"action":"ledger_line","from":[x,y],"to":[x,y]} (optional "space",
+   "staff_index") snaps a click or a drawn line to the nearest ledger
+   position of the staff and to the ink there -> navasync.proposal/1 with the
+   noteheads it supports as "ledger_line_notehead" links (method "ink" when a
+   line was found in the image, "none" otherwise: a forced addition).
+   Ledger lines are corrected with ns_session_edit like every symbol: "add"
+   (type "ledger_line", bounds, staff_index, attributes "left_x"/"left_y"/
+   "right_x"/"right_y" in processed coordinates, "allow_duplicate" to force),
+   "update" (bounds to move or resize, staff_index, "verified"), "delete",
+   and "relate"/"unrelate" with kind "ledger_line_notehead" (from the ledger
+   line to the notehead; many-to-many). A notehead's staff is corrected with
+   "update" {"id": "N..", "staff_index": k, "verified": true}: a user-set
+   staff is never changed automatically.
    Returns JSON (caller frees) or NULL (see ns_last_error). */
 NS_API char* ns_session_assist(ns_session* session, int32_t page, const char* request_json);
+
+/* Recalculate ledger lines on the corrected graph of a page (needs stage 13)
+   as one undoable correction. With `redetect` = 1, automatic ledger lines
+   that no user edited or verified are detected again from the image using
+   the corrected noteheads (ledger lines the user deleted are not re-added);
+   with 0, only the notehead associations are recomputed. User-made
+   ledger lines and relationships are never removed. *result_json (if not
+   NULL) receives {"removed","added","related","unrelated","suppressed",
+   "edit": navasync.edit_result/1 or null when nothing changed} (caller
+   frees). */
+NS_API ns_status ns_session_recalculate_ledger_lines(ns_session* session, int32_t page, int32_t redetect,
+                                                     char** result_json);
 
 #ifdef __cplusplus
 }

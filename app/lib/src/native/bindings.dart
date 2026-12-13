@@ -9,7 +9,7 @@ import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
 const int kExpectedAbiVersion =
-    4; // 4: barlines and measures (stage 12, views 17-18, JSON 12-15)
+    5; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
 
 /// ns_status values.
 abstract final class NsStatus {
@@ -122,6 +122,18 @@ typedef _UndoC = Int32 Function(
   Pointer<Pointer<Utf8>>,
 );
 typedef _Undo = int Function(Pointer<NsSession>, int, Pointer<Pointer<Utf8>>);
+typedef _RecalcLedgerC = Int32 Function(
+  Pointer<NsSession>,
+  Int32,
+  Int32,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _RecalcLedger = int Function(
+  Pointer<NsSession>,
+  int,
+  int,
+  Pointer<Pointer<Utf8>>,
+);
 typedef _ImportC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Utf8>);
 typedef _Import = int Function(Pointer<NsSession>, int, Pointer<Utf8>);
 typedef _DiscardC = Int32 Function(Pointer<NsSession>, Int32);
@@ -249,6 +261,10 @@ class NavaSyncBindings {
       sessionRecalculateContext = library.lookupFunction<_PageC, _Page>(
         'ns_session_recalculate_context',
       ),
+      sessionRecalculateLedgerLines = library
+          .lookupFunction<_RecalcLedgerC, _RecalcLedger>(
+            'ns_session_recalculate_ledger_lines',
+          ),
       sessionExportDocument = library
           .lookupFunction<_ExportDocumentC, _ExportDocument>(
             'ns_session_export_document',
@@ -293,6 +309,7 @@ class NavaSyncBindings {
   final _Export sessionExport;
   final _ContextAt sessionContextAt;
   final _Page sessionRecalculateContext;
+  final _RecalcLedger sessionRecalculateLedgerLines;
   final _ExportDocument sessionExportDocument;
   final _Edit sessionEdit;
   final _Undo sessionUndo;

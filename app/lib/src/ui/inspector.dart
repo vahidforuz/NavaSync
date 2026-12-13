@@ -290,6 +290,97 @@ Widget _barlineTableFor(PageRecognition page, RecognizedSymbol x, Widget Functio
   });
 }
 
+/// Ledger-line properties (step 14): position, evidence, endpoints and the
+/// noteheads it serves.
+Widget _ledgerTableFor(PageRecognition page, RecognizedSymbol x, Widget Function(String id) link) {
+  final a = x.attributes;
+  final info = page.ledgerGeometry?.ledgerLine(x.id);
+  final heads = page.ledgerNoteheads(x.id);
+  final pos = a['position']?.round();
+  final alt = a['alternative_staff'];
+  String n(double? v, [int d = 2]) => v == null ? '—' : v.toStringAsFixed(d);
+  return Builder(builder: (context) {
+    final theme = Theme.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      PropertyTable(title: 'Ledger line', [
+        ('Side', x.subtype.isEmpty ? '—' : x.subtype),
+        ('Staff position', pos == null ? 'unknown' : '$pos (${staffPositionLabel(pos)})'),
+        ('Continuous position', n(a['position_continuous'], 3)),
+        ('Residual', n(a['residual'], 3)),
+        ('Evidence', info?.evidence.label ?? (x.isManual ? LedgerEvidence.manual.label : LedgerEvidence.detected.label)),
+        ('Left end', '(${n(a['left_x'], 1)}, ${n(a['left_y'], 1)})'),
+        ('Right end', '(${n(a['right_x'], 1)}, ${n(a['right_y'], 1)})'),
+        ('Thickness', a['thickness_px'] == null ? '—' : '${n(a['thickness_px'], 1)} px'),
+        ('Length', a['length_interlines'] == null ? '—' : '${n(a['length_interlines'])} interlines'),
+        ('Between staves', (a['between_staves'] ?? 0) != 0 ? 'yes' : 'no'),
+        if (alt != null && alt >= 0) ('Alternative staff', '${alt.round()}'),
+        ('Noteheads', heads.isEmpty ? 'none' : '${heads.length}'),
+      ]),
+      if (heads.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Supports', style: theme.textTheme.labelSmall),
+            for (final h in heads) link(h),
+          ]),
+        ),
+    ]);
+  });
+}
+
+/// Extended-staff position of a notehead (step 14): staff assignment and
+/// its candidates, position, required ledger lines and their evidence. An
+/// ambiguous assignment offers its candidate staves as one-click choices.
+Widget _staffPositionTableFor(
+    PageRecognition page, RecognizedSymbol x, Widget Function(String id) link, AppState s) {
+  final n = page.ledgerGeometry?.notehead(x.id);
+  if (n == null) return const SizedBox.shrink();
+  return Builder(builder: (context) {
+    final theme = Theme.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      PropertyTable(title: 'Staff position', [
+        ('Staff', n.staffIndex == null ? 'none' : '${n.staffIndex}'),
+        ('Assignment', n.assignment.label),
+        ('Position', '${n.position} (${staffPositionLabel(n.position)})'),
+        ('Continuous position', n.continuousPosition.toStringAsFixed(3)),
+        ('Residual', n.residual.toStringAsFixed(3)),
+        ('Uncertainty', n.uncertainty.toStringAsFixed(2)),
+        ('Measured from', n.reference.replaceAll('_', ' ')),
+        for (final r in n.requiredLedgers)
+          ('Ledger ${r.position}', r.ledgerId == null ? r.evidence.label : '${r.evidence.label} (${r.ledgerId})'),
+        for (final c in n.candidates)
+          ('Candidate staff ${c.staffIndex}',
+              'score ${c.score.toStringAsFixed(2)}, position ${c.position}, ledgers ${c.ledgersFound}/${c.ledgersRequired}'
+                  '${c.stemSupport ? ', stem' : ''}'),
+      ]),
+      if (n.ledgerLines.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Ledger lines', style: theme.textTheme.labelSmall),
+            for (final l in n.ledgerLines) link(l),
+          ]),
+        ),
+      if (s.correcting && n.candidates.length > 1)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Assign to', style: theme.textTheme.labelSmall),
+            for (final c in n.candidates)
+              ActionChip(
+                key: ValueKey('assign-staff-${x.id}-${c.staffIndex}'),
+                label: Text('staff ${c.staffIndex}'),
+                visualDensity: VisualDensity.compact,
+                // A user decision: the staff is set and the notehead verified,
+                // so recalculations keep it.
+                onPressed: () => s.editSymbol(x.id, setStaff: true, staff: c.staffIndex, verified: true),
+              ),
+          ]),
+        ),
+    ]);
+  });
+}
+
 /// One reconstructed measure: number, staves, boundaries, symbols, flags.
 class MeasureDetails extends StatelessWidget {
   const MeasureDetails({super.key, required this.measure, required this.page, required this.state});
@@ -443,6 +534,11 @@ class SymbolDetails extends StatelessWidget {
       if (x.kind == SymbolKind.barline)
         for (final w in page.barlineWarnings(x))
           if (!s.corrections.issuesOf(x.id).any((i) => i.message == w)) 'Barline: $w',
+      if (x.kind == SymbolKind.ledgerLine)
+        for (final w in page.ledgerWarnings(x))
+          if (!s.corrections.issuesOf(x.id).any((i) => i.message == w)) 'Ledger line: $w',
+      if (x.kind == SymbolKind.notehead)
+        for (final w in page.ledgerGeometry?.notehead(x.id)?.warnings ?? const <String>[]) 'Staff position: $w',
     ];
     final measure = x.kind == SymbolKind.barline ? null : page.measures?.ofSymbol(x.id);
     Widget link(String id) {
@@ -515,6 +611,8 @@ class SymbolDetails extends StatelessWidget {
           ),
         if (x.kind == SymbolKind.accidental) _accidentalTable(x, link),
         if (x.kind == SymbolKind.barline) _barlineTableFor(page, x, link, s),
+        if (x.kind == SymbolKind.ledgerLine) _ledgerTableFor(page, x, link),
+        if (x.kind == SymbolKind.notehead) _staffPositionTableFor(page, x, link, s),
         PropertyTable(
           title: 'Alternative classifications',
           x.alternatives.isEmpty

@@ -115,6 +115,17 @@ std::vector<ProposedLink> accidentalLinkSuggestions(const SymbolGraph& graph, co
 Result<SymbolProposal> proposeBarline(const RecognitionInput& input, const RecognitionConfig& config,
                                       const SymbolGraph& current, Point a, Point b);
 
+/// Assisted ledger line addition (step 14) at a click (`a` == `b`) or along
+/// a line the user drew (deskewed). The line is placed at the nearest ledger
+/// position (10, 12, ... above; -2, -4, ... below) of `staff` (nearest staff
+/// when absent) and snapped to a thin horizontal ink run there (method
+/// "ink"); without ink it is placed where the geometry expects it (method
+/// "none": a forced addition). A click takes its extent from the notehead it
+/// supports, else 1.8 interlines. Noteheads it supports are suggested as
+/// ledger_line_notehead links (from the ledger line).
+Result<SymbolProposal> proposeLedgerLine(const RecognitionInput& input, const SymbolGraph& current, Point a, Point b,
+                                         std::optional<int> staff = std::nullopt);
+
 /// Free (beam/flag) end and head end of a stem, from its attributes, else
 /// its class (up: free end at the top).
 std::pair<Point, Point> stemEnds(const MusicalSymbol& stem);

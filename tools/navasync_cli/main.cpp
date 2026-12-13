@@ -64,7 +64,8 @@ Staff lines:
 Symbol recognition:
       --no-recognition      stop after staff removal
       --stages LIST         stages to run, comma separated: noteheads, stems,
-                            beams_flags, clefs, rests, accidentals, barlines | all
+                            beams_flags, clefs, rests, accidentals, barlines,
+                            ledger_lines | all
                             (a stage also runs the stages it depends on)
                             (stages a selected stage depends on are added; default all)
       --min-confidence X    minimum confidence of every recognition stage
@@ -123,6 +124,7 @@ void setMinConfidence(RecognitionConfig& r, double value) {
   r.rest.min_confidence = value;
   r.accidental.min_confidence = value;
   r.barline.min_confidence = value;
+  r.ledger.min_confidence = value;
 }
 
 /// Returns an exit code when the program should stop (help, version, error).
@@ -369,6 +371,11 @@ int main(int argc, char** argv) {
           case RecognitionStage::kBarlines:
             std::cout << ", barlines " << r.recognition.barlines.barlines.size() << " ("
                       << r.recognition.barlines.dots.size() << " repeat dots), measures " << measureCount;
+            break;
+          case RecognitionStage::kLedgerLines:
+            std::cout << ", ledger lines " << r.recognition.ledger_lines.ledger_lines.size() << " ("
+                      << r.recognition.ledger_lines.reassignments.size() << " staff reassignments, "
+                      << r.recognition.ledger_lines.ambiguous_noteheads.size() << " ambiguous)";
             break;
         }
       }

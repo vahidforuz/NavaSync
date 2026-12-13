@@ -255,7 +255,25 @@ C ABI version 4 adds:
   barline report);
 * the assist action `"barline"`.
 
-The Dart bindings check `kExpectedAbiVersion = 4`.
+The Dart bindings check `kExpectedAbiVersion`.
+
+### Ledger lines (step 14)
+
+`LedgerLineDetector` runs as recognition stage 7 (C ABI stage 13) and adds
+`kLedgerLine` symbols and `kLedgerLineNotehead` relationships to the graph.
+The extended staff geometry (positions, evidence, staff candidates) is
+derived from the corrected graph on demand, like measures. Corrections and
+persistence therefore use the generic correction set, and step 15 gets one
+consistent source. C ABI version 5 adds:
+
+* stage 13 (`NS_STAGE_LEDGER_LINES`);
+* views 19–20 (`NS_VIEW_LEDGER_LINES`, `NS_VIEW_EXTENDED_STAFF`);
+* JSON kinds 21–25 (ledger lines, associations, extended staff geometry,
+  staff assignment, report);
+* the assist action `"ledger_line"`;
+* `ns_session_recalculate_ledger_lines()`.
+
+The Dart bindings check `kExpectedAbiVersion = 5`.
 
 ## Testing strategy
 

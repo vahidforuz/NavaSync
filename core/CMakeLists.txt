@@ -31,6 +31,9 @@ add_library(navasync_core
   src/recognition/context/signature_corrections.cpp
   src/recognition/measure/measure_reconstruction.cpp
   src/recognition/measure/measure_export.cpp
+  src/recognition/ledger/ledger_lines.cpp
+  src/recognition/ledger/ledger_export.cpp
+  src/recognition/ledger/ledger_overlay.cpp
   src/recognition/symbol_recognition.cpp
   src/recognition/recognition_json.cpp
   src/recognition/recognition_overlay.cpp
@@ -45,6 +48,7 @@ add_library(navasync_core
   src/correction/region_recognition.cpp
   src/correction/correction_persistence.cpp
   src/correction/correction_json.cpp
+  src/correction/ledger_correction.cpp
   src/pipeline/omr_pipeline.cpp
   src/pipeline/page_json.cpp
   src/pipeline/artifacts.cpp

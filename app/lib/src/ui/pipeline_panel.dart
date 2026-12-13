@@ -92,8 +92,10 @@ class PipelinePanel extends StatelessWidget {
             key: const ValueKey('pipeline-stages'),
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
-              for (final stage in Stage.values) _StageTile(stage: stage, state: s, page: pr, selected: stage == sel),
+              for (final stage in Stage.values)
+                if (stage != Stage.ledgerLines) _StageTile(stage: stage, state: s, page: pr, selected: stage == sel),
               _SignatureStepTile(state: s, page: pr),
+              _StageTile(stage: Stage.ledgerLines, state: s, page: pr, selected: sel == Stage.ledgerLines),
             ],
           ),
         ),
@@ -178,7 +180,7 @@ class _StageTile extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${stage.id}. ${stage.label}', style: theme.textTheme.bodyMedium),
+                        Text('${stage.step}. ${stage.label}', style: theme.textTheme.bodyMedium),
                         Text(
                           [
                             st.label,
@@ -214,6 +216,7 @@ class _StageTile extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 24, top: 4),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: details),
                 ),
+              if (selected && stage == Stage.ledgerLines) _LedgerStepDetails(state: s, page: page),
               if (selected && stage.isRecognition)
                 Padding(
                   padding: const EdgeInsets.only(left: 24, top: 4),
@@ -306,6 +309,80 @@ class _SignatureStepTileState extends State<_SignatureStepTile> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Step 14 summary and controls: ledger lines found, noteheads with an
+/// ambiguous staff or a needed ledger line that was not found, and the
+/// recalculation on the corrected symbols (undoable).
+class _LedgerStepDetails extends StatelessWidget {
+  const _LedgerStepDetails({required this.state, required this.page});
+  final AppState state;
+  final PageRecognition? page;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final theme = Theme.of(context);
+    final lg = page?.ledgerGeometry;
+    final ledgers = page?.symbols.where((x) => x.kind == SymbolKind.ledgerLine).toList() ?? const [];
+    final ambiguous = lg?.ambiguous ?? const <NoteheadStaffPosition>[];
+    final missing = lg?.missingEvidence ?? const <NoteheadStaffPosition>[];
+    final unassociated = [for (final l in ledgers) if (page!.ledgerNoteheads(l.id).isEmpty) l];
+    final completed = page?.state(Stage.ledgerLines) == StageState.completed;
+    final enabled = completed && s.canCorrect && !s.correctionBusy;
+    Widget jump(String id, String label, Color color) => ActionChip(
+          key: ValueKey('ledger-issue-$id'),
+          label: Text(label),
+          labelStyle: theme.textTheme.labelSmall?.copyWith(color: color),
+          visualDensity: VisualDensity.compact,
+          onPressed: () {
+            s.select(id);
+            final x = page?.symbol(id);
+            if (x != null) s.centerOn(x.boundsIn(s.primaryView.space));
+          },
+        );
+    return Padding(
+      key: const ValueKey('ledger-step-details'),
+      padding: const EdgeInsets.only(left: 24, top: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (lg == null)
+          Text(completed ? 'No geometry available.' : 'Not executed.', style: theme.textTheme.bodySmall)
+        else ...[
+          Text('${ledgers.length} ledger line(s), ${lg.noteheads.length} notehead position(s)',
+              style: theme.textTheme.bodySmall),
+          if (ambiguous.isNotEmpty)
+            Text('⚠ ${ambiguous.length} notehead(s) with an ambiguous staff',
+                key: const ValueKey('ledger-ambiguous-count'),
+                style: theme.textTheme.bodySmall?.copyWith(color: ambiguousStaffColor)),
+          if (missing.isNotEmpty)
+            Text('⚠ ${missing.length} notehead(s) need a ledger line that was not found (position inferred)',
+                style: theme.textTheme.bodySmall?.copyWith(color: inferredLedgerColor)),
+          if (unassociated.isNotEmpty)
+            Text('⚠ ${unassociated.length} ledger line(s) without a notehead',
+                style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFE65100))),
+          if (ambiguous.isNotEmpty || missing.isNotEmpty || unassociated.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Wrap(spacing: 4, runSpacing: 4, children: [
+                for (final n in ambiguous.take(12)) jump(n.notehead, '${n.notehead} staff?', ambiguousStaffColor),
+                for (final n in missing.take(12)) jump(n.notehead, '${n.notehead} inferred', inferredLedgerColor),
+                for (final l in unassociated.take(12)) jump(l.id, '${l.id} unlinked', const Color(0xFFE65100)),
+              ]),
+            ),
+        ],
+        const SizedBox(height: 4),
+        Wrap(spacing: 4, runSpacing: 4, children: [
+          _SmallButton('Recalculate links', Icons.link, enabled ? () => s.recalculateLedgerLines(redetect: false) : null,
+              key: const ValueKey('ledger-recalculate-links')),
+          _SmallButton('Re-detect', Icons.refresh, enabled ? () => s.recalculateLedgerLines() : null,
+              key: const ValueKey('ledger-redetect')),
+        ]),
+        Text('Uses the corrected noteheads; manual, edited and verified ledger lines are kept and deleted ones '
+            'stay deleted. Undoable.',
+            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
+      ]),
     );
   }
 }

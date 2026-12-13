@@ -575,6 +575,77 @@ Parameters: `barline.*` (`--list-params`): `min_coverage`, `end_tolerance`,
 * Printed measure numbers are not read. Multi-measure rests, volta brackets
   and invisible barlines are not detected.
 
+## Ledger lines and extended staff geometry (step 14)
+
+`LedgerLineDetector` (`recognition/ledger/`) is the last recognition stage
+(`RecognitionStage::kLedgerLines`, engine stage 13, after key/time
+signatures). It needs noteheads and uses stems, beams, accidentals, rests
+and clefs as context. Pitch and octave are not computed (step 15).
+
+Positions: bottom line 0, first space 1, middle line 4, top line 8; above
+9, 10 (first ledger line), 12, …; below -1, -2 (first ledger line), -4, ….
+Each line and notehead stores the continuous position, the quantised
+position, the residual and an uncertainty. Positions come from the local
+staff geometry (`Staff::stepAt`, so curved staves are followed).
+
+Detection, per staff and per ledger position up to `max_ledger_count`:
+
+1. Columns are tracked along the expected height. A column is accepted when
+   it has a thin ink run (≤ min(`max_thickness`·d, `thickness_factor`·line
+   thickness + 1)) within ±0.3 d; the track follows the previous column.
+   Thicker ink (a notehead or stem crossing the line) is a gap.
+2. Runs of at least `min_segment`·d become pieces. Pieces either side of a
+   notehead are joined across gaps up to `merge_gap`·d. They are compared
+   by the heights at their facing ends, and the gap must be ≥ 85 % ink.
+3. Geometric checks, each with a rejection code: thickness, length
+   (`min_length`–`max_length`·d), slope relative to the staff
+   (`max_slope`), position residual (`position_tolerance`). A line seen
+   from two staves is one physical line with two fits. Lines overlapping a
+   beam, accidental, rest or clef are rejected.
+4. Association: a line is linked (`kLedgerLineNotehead`, many-to-many) to
+   every notehead whose position needs it and that it covers horizontally
+   (`min_head_overlap`). Its overhang beyond the heads it explains is
+   limited (`max_overhang`). A line no notehead needs is rejected as
+   `no_notehead`: this removes tenuto marks, underlines and lone dashes. Two
+   exceptions keep it as *ambiguous*: an unrecognised notehead-sized blob
+   touches it, or it is an inner rung of a ladder whose outer line was kept.
+5. Staff assignment: each notehead scores every nearby staff by ledger lines
+   found vs required, distance and stem support. The decision is ambiguous
+   when the best two differ by less than `assignment_margin`. Alternatives
+   are kept. Manually assigned or verified noteheads are never reassigned.
+
+`buildExtendedStaffGeometry()` derives the geometry from the (corrected)
+graph whenever it is needed, like measures. For each notehead it records
+the required ledger positions with evidence *detected*, *manual* or
+*inferred* (needed but not found). Inferred positions are never reported as
+physical lines. Noteheads outside the staff are measured from the nearest
+observed ledger line when there is one.
+
+`planLedgerRecalculation()` redoes the stage on the corrected graph. With
+redetection it replaces only automatic, unedited ledger lines and suppresses
+detections the user deleted. It recomputes automatic associations and never
+removes manual relationships.
+
+| File | Content |
+|------|---------|
+| `recognized_ledger_lines.json` | `navasync.ledger_lines/1`: lines (staff, system, side, positions, residual, bounds and endpoints in both spaces, noteheads, confidence or null, provenance, evidence, verification, warnings) |
+| `ledger_line_associations.json` | `navasync.ledger_line_associations/1`: line–notehead links; per notehead its required ledgers with evidence |
+| `extended_staff_geometry.json` | `navasync.extended_staff_geometry/1`: per staff the position range and the observed and inferred ledger positions; per notehead the positions, uncertainty and reference |
+| `staff_assignment_report.json` | `navasync.staff_assignment/1`: assignment status and scored candidate staves per notehead |
+| `ledger_line_recognition_report.json` | `navasync.ledger_line_report/1`: counts, candidates with rejection codes, ambiguous noteheads, unresolved associations |
+| `14_ledger_lines.png`, `14_extended_staff_geometry.png` | overlays (`--debug` / `--overlays`) |
+
+Parameters: `ledger.*` (`--list-params`): `max_thickness`,
+`thickness_factor`, `min_length`, `max_length`, `min_segment`, `merge_gap`,
+`max_slope`, `position_tolerance`, `max_ledger_count`, `max_overhang`,
+`min_head_overlap`, `keep_unassociated_with_blob`, `assignment_margin`,
+`max_staff_distance`, `min_confidence`, `keep_rejected`.
+
+Known limits: a ledger line is found only where a recognised (or
+blob-shaped) notehead needs it, so a notehead missed by step 6 can leave
+its inner ledger lines ambiguous or rejected. Ledger lines drawn at
+irregular spacing (hand-written) fall outside `position_tolerance`.
+
 ## Evaluation
 
 See [evaluation.md](evaluation.md) for the held-out evaluation tool and

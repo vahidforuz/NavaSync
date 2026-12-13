@@ -19,6 +19,7 @@ std::string_view toString(RecognitionStage stage) noexcept {
     case RecognitionStage::kRests: return "rests";
     case RecognitionStage::kAccidentals: return "accidentals";
     case RecognitionStage::kBarlines: return "barlines";
+    case RecognitionStage::kLedgerLines: return "ledger_lines";
   }
   return "unknown";
 }
@@ -36,7 +37,7 @@ bool parseRecognitionStage(std::string_view name, RecognitionStage& stage) {
 std::vector<RecognitionStage> allRecognitionStages() {
   return {RecognitionStage::kNoteheads, RecognitionStage::kStems, RecognitionStage::kBeamsFlags,
           RecognitionStage::kClefs, RecognitionStage::kRests, RecognitionStage::kAccidentals,
-          RecognitionStage::kBarlines};
+          RecognitionStage::kBarlines, RecognitionStage::kLedgerLines};
 }
 
 // --- configuration --------------------------------------------------------------
@@ -51,6 +52,7 @@ Status RecognitionConfig::validate() const {
   if (auto st = barline.validate(); !st) return st;
   if (auto st = key_signature.validate(); !st) return st;
   if (auto st = time_signature.validate(); !st) return st;
+  if (auto st = ledger.validate(); !st) return st;
   return okStatus();
 }
 
@@ -64,12 +66,13 @@ bool RecognitionConfig::stageEnabled(RecognitionStage stage) const {
     case RecognitionStage::kRests: return rests;
     case RecognitionStage::kAccidentals: return accidentals;
     case RecognitionStage::kBarlines: return barlines;
+    case RecognitionStage::kLedgerLines: return ledger_lines && noteheads;
   }
   return false;
 }
 
 void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) {
-  noteheads = stems = beams_flags = clefs = rests = accidentals = barlines = false;
+  noteheads = stems = beams_flags = clefs = rests = accidentals = barlines = ledger_lines = false;
   for (RecognitionStage s : stages) {
     switch (s) {
       case RecognitionStage::kNoteheads: noteheads = true; break;
@@ -79,6 +82,7 @@ void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) 
       case RecognitionStage::kRests: rests = true; break;
       case RecognitionStage::kAccidentals: accidentals = stems = noteheads = true; break;
       case RecognitionStage::kBarlines: barlines = stems = noteheads = true; break;
+      case RecognitionStage::kLedgerLines: ledger_lines = stems = noteheads = true; break;
     }
   }
 }
@@ -212,6 +216,21 @@ const std::vector<Parameter>& parameters() {
       NAVASYNC_NUM("barline.ambiguity_margin", barline.ambiguity_margin),
       NAVASYNC_FLAG("barline.resolve_stem_conflicts", barline.resolve_stem_conflicts),
       NAVASYNC_FLAG("barline.keep_rejected", barline.keep_rejected),
+      NAVASYNC_NUM("ledger.max_thickness", ledger.max_thickness),
+      NAVASYNC_NUM("ledger.thickness_factor", ledger.thickness_factor),
+      NAVASYNC_NUM("ledger.min_length", ledger.min_length),
+      NAVASYNC_NUM("ledger.max_length", ledger.max_length),
+      NAVASYNC_NUM("ledger.min_segment", ledger.min_segment),
+      NAVASYNC_NUM("ledger.merge_gap", ledger.merge_gap),
+      NAVASYNC_NUM("ledger.max_slope", ledger.max_slope),
+      NAVASYNC_NUM("ledger.position_tolerance", ledger.position_tolerance),
+      NAVASYNC_NUM("ledger.max_overhang", ledger.max_overhang),
+      NAVASYNC_NUM("ledger.min_head_overlap", ledger.min_head_overlap),
+      NAVASYNC_NUM("ledger.assignment_margin", ledger.assignment_margin),
+      NAVASYNC_NUM("ledger.max_staff_distance", ledger.max_staff_distance),
+      NAVASYNC_NUM("ledger.min_confidence", ledger.min_confidence),
+      NAVASYNC_FLAG("ledger.keep_unassociated_with_blob", ledger.keep_unassociated_with_blob),
+      NAVASYNC_FLAG("ledger.keep_rejected", ledger.keep_rejected),
   };
   return table;
 }
@@ -653,6 +672,23 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
     if (!times) return times.error();
     r.time_signatures = std::move(times).value();
     collectWarnings(r, RecognitionStage::kBarlines, r.time_signatures.warnings);
+  }
+  if (config_.stageEnabled(RecognitionStage::kLedgerLines)) {
+    // Ledger lines from the image, validated by the final noteheads; the
+    // noteheads' staff assignment follows the ledger evidence.
+    auto ledger = timed(r, RecognitionStage::kLedgerLines,
+                        [&] { return LedgerLineDetector(config_.ledger).detect(input, r.graph); });
+    if (!ledger) return prefix(RecognitionStage::kLedgerLines, ledger.error());
+    r.ledger_lines = std::move(ledger).value();
+    applyLedgerLines(r.graph, r.ledger_lines, input.staves, input.transform);
+    for (const auto& ra : r.ledger_lines.reassignments) {
+      for (auto& h : r.noteheads.noteheads) {
+        if (h.id != ra.notehead || ra.to_staff < 0) continue;
+        h.staff_index = ra.to_staff;
+        h.staff_step = input.staves.staves[static_cast<std::size_t>(ra.to_staff)].stepAt(h.center.y, h.center.x);
+      }
+    }
+    collectWarnings(r, RecognitionStage::kLedgerLines, r.ledger_lines.warnings);
   }
   r.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   NAVASYNC_LOG(kInfo, "recognition", "page " << r.page_index << ": " << r.graph.symbols().size() << " symbols, "

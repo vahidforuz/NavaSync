@@ -76,6 +76,7 @@ class ProjectPage {
       this.report,
       this.measures,
       this.signatures,
+      this.ledger,
       this.corrections});
 
   factory ProjectPage.fromJson(Map<String, dynamic> j) => ProjectPage(
@@ -87,6 +88,7 @@ class ProjectPage {
         report: j['report'] as Map<String, dynamic>?,
         measures: j['measures'] as Map<String, dynamic>?,
         signatures: j['signatures'] as Map<String, dynamic>?,
+        ledger: j['ledger'] as Map<String, dynamic>?,
         corrections: j['corrections'] as Map<String, dynamic>?,
       );
 
@@ -101,6 +103,10 @@ class ProjectPage {
   /// shown when the project was saved; optional (older projects lack it).
   /// Signature corrections themselves are part of [corrections].
   final Map<String, dynamic>? signatures;
+
+  /// Step 14 results (extended staff geometry, staff assignment, ledger
+  /// lines), as in PageRecognition.ledgerJson. Absent in older projects.
+  final Map<String, dynamic>? ledger;
   /// Manual corrections relative to the automatic result (version 2;
   /// navasync.correction_set/1). [symbols] and [relationships] already
   /// include them.
@@ -115,6 +121,7 @@ class ProjectPage {
         if (report != null) 'report': report,
         if (measures != null) 'measures': measures,
         if (signatures != null) 'signatures': signatures,
+        if (ledger != null) 'ledger': ledger,
         if (corrections != null) 'corrections': corrections,
       };
 }

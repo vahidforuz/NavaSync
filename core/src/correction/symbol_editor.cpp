@@ -92,6 +92,7 @@ std::vector<SymbolId> findDuplicates(const SymbolGraph& graph, SymbolType type, 
 std::optional<RelationshipKind> relationshipKindFor(SymbolType from, SymbolType to) {
   if (from == SymbolType::kAccidental && to == SymbolType::kNotehead) return RelationshipKind::kAccidentalNotehead;
   if (from == SymbolType::kRepeatDot && to == SymbolType::kBarline) return RelationshipKind::kRepeatDotBarline;
+  if (from == SymbolType::kLedgerLine && to == SymbolType::kNotehead) return RelationshipKind::kLedgerLineNotehead;
   if (to != SymbolType::kStem) return std::nullopt;
   switch (from) {
     case SymbolType::kNotehead: return RelationshipKind::kNoteheadStem;
@@ -113,7 +114,7 @@ constexpr auto kWarning = GraphIssue::Severity::kWarning;
 bool isSymbolKind(SymbolType t) {
   return t == SymbolType::kNotehead || t == SymbolType::kStem || t == SymbolType::kBeam || t == SymbolType::kFlag ||
          t == SymbolType::kClef || t == SymbolType::kRest || t == SymbolType::kAccidental || t == SymbolType::kBarline ||
-         t == SymbolType::kRepeatDot || isSignatureCorrection(t);
+         t == SymbolType::kRepeatDot || t == SymbolType::kLedgerLine || isSignatureCorrection(t);
 }
 
 /// Identity of an issue, to tell new errors from existing ones.
@@ -353,6 +354,13 @@ std::vector<GraphIssue> validateGraph(const SymbolGraph& graph, int staff_count)
         if (stems == 0) {
           out.push_back(issue(kWarning, "repeat_dot_unattached",
                               "repeat dot " + s.id.str() + " is not associated with a barline", {s.id}));
+        }
+        break;
+      case SymbolType::kLedgerLine:
+        // Many-to-many: a ledger line supports every notehead of a chord.
+        if (stems == 0) {
+          out.push_back(issue(kWarning, "ledger_line_without_notehead",
+                              "ledger line " + s.id.str() + " is not associated with a notehead", {s.id}));
         }
         break;
       default: break;

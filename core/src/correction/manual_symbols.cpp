@@ -208,6 +208,7 @@ void deriveAttributes(MusicalSymbol& s, const StaffDetectionResult& staves, cons
       break;
     }
     case SymbolType::kBarline: deriveBarline(s, staves, keep); break;
+    case SymbolType::kLedgerLine: deriveLedgerLineAttributes(s, staves); break;
     case SymbolType::kRepeatDot:
       if (staff) set("staff_step", staff->stepAt(s.center.y, s.center.x));
       else erase("staff_step");
@@ -746,7 +747,20 @@ Result<LinkSuggestions> suggestLinks(const StaffDetectionResult& staves, const S
     for (const auto& l : accidentalLinkSuggestions(graph, *x, il, 0.5)) {
       if (const MusicalSymbol* o = graph.find(l.other)) add(*o, l.kind, true, l.distance, "the notehead is right of the accidental at its height");
     }
-  } else if (x->type == SymbolType::kNotehead) {
+  } else if (x->type == SymbolType::kLedgerLine) {
+    for (const auto& [head, d] : ledgerLineSupportedNoteheads(graph, staves, *x)) {
+      if (const MusicalSymbol* o = graph.find(head)) {
+        add(*o, RelationshipKind::kLedgerLineNotehead, true, d, "the notehead needs a ledger line at this position");
+      }
+    }
+  }
+  if (x->type == SymbolType::kNotehead) {
+    // Ledger lines this head needs.
+    for (const auto* l : graph.ofType(SymbolType::kLedgerLine)) {
+      for (const auto& [head, d] : ledgerLineSupportedNoteheads(graph, staves, *l)) {
+        if (head == x->id) add(*l, RelationshipKind::kLedgerLineNotehead, false, d, "the head needs this ledger line");
+      }
+    }
     // Accidentals that would alter this head.
     for (const auto* a : graph.ofType(SymbolType::kAccidental)) {
       for (const auto& l : accidentalLinkSuggestions(graph, *a, interlineNear(staves, a->center, 20.0), 0.5)) {

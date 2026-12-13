@@ -28,6 +28,9 @@ class OverlayControls extends StatelessWidget {
         OverlayLayer.timeSignatures => timeOccurrenceColor,
         OverlayLayer.musicalContext => contextColor,
         OverlayLayer.signatureWarnings => signatureWarningColor,
+        OverlayLayer.ledgerLines => symbolColor(SymbolKind.ledgerLine),
+        OverlayLayer.ledgerGeometry => inferredLedgerColor,
+        OverlayLayer.staffAmbiguity => ambiguousStaffColor,
         _ => null,
       };
 

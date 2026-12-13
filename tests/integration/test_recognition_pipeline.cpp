@@ -103,6 +103,11 @@ TEST(RecognitionPipeline, StemsAndAssociationsOnACompletePage) {
       EXPECT_EQ(g.find(rel.to)->type, SymbolType::kNotehead);
       continue;
     }
+    if (rel.kind == RelationshipKind::kLedgerLineNotehead) {  // step 14
+      EXPECT_EQ(g.find(rel.from)->type, SymbolType::kLedgerLine);
+      EXPECT_EQ(g.find(rel.to)->type, SymbolType::kNotehead);
+      continue;
+    }
     EXPECT_EQ(g.find(rel.to)->type, SymbolType::kStem);
     const SymbolType from = g.find(rel.from)->type;
     EXPECT_EQ(from, rel.kind == RelationshipKind::kNoteheadStem ? SymbolType::kNotehead

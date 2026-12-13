@@ -163,7 +163,8 @@ class OverlayPainter extends CustomPainter {
         canvas.drawRect(r, boxPaint);
       }
       if (s.kind == SymbolKind.barline) _barlineLines(canvas, s, color, px);
-      if (s.isManual && (s.kind == SymbolKind.barline || s.kind == SymbolKind.repeatDot)) {
+      if (s.kind == SymbolKind.ledgerLine) _ledgerStroke(canvas, s, color, px);
+      if (s.isManual && (s.kind == SymbolKind.barline || s.kind == SymbolKind.repeatDot || s.kind == SymbolKind.ledgerLine)) {
         // Manual barlines and dots: a second, outer frame.
         canvas.drawRect(
             r.inflate(3 * px),
@@ -200,6 +201,95 @@ class OverlayPainter extends CustomPainter {
     }
 
     _paintSignatures(canvas, px);
+    _paintLedgerGeometry(canvas, px, byId);
+  }
+
+  /// The fitted centre line of a ledger line (its endpoints, processed
+  /// coordinates), over its box.
+  void _ledgerStroke(Canvas canvas, RecognizedSymbol s, Color color, double px) {
+    final a = s.attributes;
+    final g = page.geometry;
+    final lx = a['left_x'], ly = a['left_y'], rx = a['right_x'], ry = a['right_y'];
+    if (lx == null || ly == null || rx == null || ry == null) return;
+    Offset map(Offset p) => g == null ? p : g.toSpace(p, space);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.5, 2.5 * px)
+      ..color = color.withValues(alpha: opacity);
+    final p1 = map(Offset(lx, ly)), p2 = map(Offset(rx, ry));
+    if (s.status != 'recognized') {
+      _dashed(canvas, p1, p2, paint, 4 * px);
+    } else {
+      canvas.drawLine(p1, p2, paint);
+    }
+  }
+
+  /// Step 14: ledger line → notehead links of the selection, ledger
+  /// positions a notehead needs but that were not found (dashed orange,
+  /// labelled "inferred": never drawn as detected lines), staff position
+  /// labels of noteheads outside the staff, and ambiguous staff
+  /// assignments (dashed red frame with the candidate staves).
+  void _paintLedgerGeometry(Canvas canvas, double px, Map<String, RecognizedSymbol> byId) {
+    final lg = page.ledgerGeometry;
+    final showLedgers = _on(OverlayLayer.ledgerLines);
+    final showGeometry = _on(OverlayLayer.ledgerGeometry);
+    final showAmbiguous = _on(OverlayLayer.staffAmbiguity);
+    final g = page.geometry;
+    Offset map(Offset p) => g == null ? p : g.toSpace(p, space);
+    if (showLedgers) {
+      for (final r in page.relationships) {
+        if (r.kind != 'ledger_line_notehead') continue;
+        final highlighted = selection.contains(r.from) || selection.contains(r.to) || hovered == r.from || hovered == r.to;
+        if (!highlighted && !_on(OverlayLayer.relationships)) continue;
+        final a = byId[r.from], b = byId[r.to];
+        if (a == null || b == null) continue;
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.0, (highlighted ? 2.5 : 1.2) * px)
+          ..color = (highlighted ? associatedColor : symbolColor(SymbolKind.ledgerLine))
+              .withValues(alpha: (highlighted ? 1.0 : 0.6) * opacity);
+        final p1 = a.centerIn(space), p2 = b.centerIn(space);
+        r.ambiguous ? _dashed(canvas, p1, p2, paint, 3 * px) : canvas.drawLine(p1, p2, paint);
+      }
+    }
+    if (lg == null || (!showGeometry && !showAmbiguous)) return;
+    for (final n in lg.noteheads.values) {
+      final h = page.symbol(n.notehead);
+      if (h == null) continue;
+      final hb = h.bounds; // processed
+      final selected = selection.contains(h.id) || hovered == h.id;
+      if (showGeometry) {
+        final il = h.attributes['interline'] ?? hb.height;
+        for (final rl in n.requiredLedgers) {
+          if (rl.evidence != LedgerEvidence.inferred) continue;
+          final paint = Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = math.max(1.5, 2 * px)
+            ..color = inferredLedgerColor.withValues(alpha: opacity);
+          final p1 = map(Offset(hb.left - 0.4 * il, rl.y)), p2 = map(Offset(hb.right + 0.4 * il, rl.y));
+          _dashed(canvas, p1, p2, paint, 3 * px);
+          if (scale > 0.35 || selected) {
+            _label(canvas, 'inferred ${rl.position}', p2 + Offset(3 * px, -6 * px), inferredLedgerColor, px);
+          }
+        }
+        final outside = n.position > 9 || n.position < -1;
+        if ((outside || selected) && (scale > 0.5 || selected)) {
+          final at = h.boundsIn(space);
+          _label(canvas, 'p ${n.position}', at.bottomLeft + Offset(0, 2 * px), staffPositionColor, px);
+        }
+      }
+      if (showAmbiguous && n.assignment == StaffAssignment.ambiguous) {
+        final r = h.boundsIn(space).inflate(5 * px);
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, 2 * px)
+          ..color = ambiguousStaffColor.withValues(alpha: opacity);
+        _dashedRect(canvas, r, paint, 3 * px);
+        final staves = n.candidates.take(2).map((c) => c.staffIndex + 1).join('/');
+        _label(canvas, 'staff? ${staves.isEmpty ? '' : staves}', r.topRight + Offset(2 * px, -12 * px),
+            ambiguousStaffColor, px);
+      }
+    }
   }
 
   /// Key and time signatures, deleted signatures, musical context and

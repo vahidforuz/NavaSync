@@ -32,13 +32,15 @@ enum CorrectionTool {
       'Click a missed accidental to detect it there, or drag a box around it to place it manually.'),
   addBarline('Add barline', 'L',
       'Click a missed barline to detect it there (type, staves and repeat dots), or drag along it from top to bottom.'),
+  addLedgerLine('Add ledger line', 'G',
+      'Click a missed ledger line to snap to its ink, or drag along it. With no ink there the line is placed at the nearest ledger position (forced addition).'),
   move('Move symbol', null, 'Drag a symbol to move it.'),
   resize('Resize symbol', null,
       'Select a symbol, then drag one of its corners or edges.'),
   delete('Delete symbol', null,
       'Click a symbol to delete its recognition record (the image is not changed).'),
   link('Link symbols', null,
-      'Click two symbols to connect them (notehead–stem, beam–stem, flag–stem, accidental–notehead).'),
+      'Click two symbols to connect them (notehead–stem, beam–stem, flag–stem, accidental–notehead, ledger line–notehead).'),
   unlink('Unlink symbols', null, 'Click two connected symbols to remove their relationship.'),
   recognizeRegion('Re-recognize region', null,
       'Drag a rectangle: recognition runs only there and proposes the symbols it finds.'),
@@ -64,6 +66,7 @@ enum CorrectionTool {
         addRest => Icons.pause_outlined,
         addAccidental => Icons.tag,
         addBarline => Icons.view_column_outlined,
+        addLedgerLine => Icons.short_text,
         move => Icons.open_with,
         resize => Icons.aspect_ratio,
         delete => Icons.delete_outline,
@@ -84,7 +87,7 @@ enum CorrectionTool {
   MouseCursor get cursor => switch (this) {
         select => SystemMouseCursors.basic,
         pan => SystemMouseCursors.grab,
-        addNotehead || addStem || addBeam || addFlag || addClef || addRest || addAccidental || addBarline =>
+        addNotehead || addStem || addBeam || addFlag || addClef || addRest || addAccidental || addBarline || addLedgerLine =>
           SystemMouseCursors.precise,
         move => SystemMouseCursors.move,
         resize => SystemMouseCursors.resizeUpLeftDownRight,
@@ -107,6 +110,7 @@ enum CorrectionTool {
         'R' => LogicalKeyboardKey.keyR,
         'A' => LogicalKeyboardKey.keyA,
         'L' => LogicalKeyboardKey.keyL,
+        'G' => LogicalKeyboardKey.keyG,
         'K' => LogicalKeyboardKey.keyK,
         'T' => LogicalKeyboardKey.keyT,
         _ => null,
@@ -309,6 +313,7 @@ const regionStageNames = {
   'rests': 'Rests',
   'accidentals': 'Accidentals',
   'barlines': 'Barlines and repeat dots',
+  'ledger_lines': 'Ledger lines',
 };
 
 /// One detection of a region re-recognition.
@@ -401,6 +406,13 @@ const derivedAttributes = {
   'reference_x',
   'reference_y',
   'interline',
+  // Ledger lines (re-derived by the engine from the box and endpoints).
+  'position',
+  'position_continuous',
+  'residual',
+  'thickness_px',
+  'between_staves',
+  'alternative_staff',
 };
 
 /// A symbol being added: proposed by the engine (assisted detection) or
@@ -540,5 +552,6 @@ List<String> subtypesOf(SymbolKind kind) => switch (kind) {
       SymbolKind.accidental => accidentalTypes,
       SymbolKind.barline => barlineTypes,
       SymbolKind.repeatDot => const ['dot'],
+      SymbolKind.ledgerLine => const ['above', 'below'],
       SymbolKind.other => const [],
     };

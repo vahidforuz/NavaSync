@@ -111,6 +111,7 @@ int recognitionStage(const std::string& name) {
   if (name.rfind("clef.", 0) == 0) return NS_STAGE_CLEFS;
   if (name.rfind("accidental.", 0) == 0) return NS_STAGE_ACCIDENTALS;
   if (name.rfind("barline.", 0) == 0) return NS_STAGE_BARLINES;
+  if (name.rfind("ledger.", 0) == 0) return NS_STAGE_LEDGER_LINES;
   return NS_STAGE_RESTS;
 }
 
@@ -223,6 +224,9 @@ const std::vector<Def>& definitions() {
       };
       d.push_back(std::move(r));
     }
+    d.push_back(integer("ledger.max_ledger_count", NS_STAGE_LEDGER_LINES, 1, 12,
+                        "Ledger lines searched on each side of a staff",
+                        [](PipelineConfig& c) -> int& { return c.recognition.ledger.max_ledger_count; }));
     return d;
   }();
   return defs;

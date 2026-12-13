@@ -421,6 +421,33 @@ and the inspector offer **Edit**, **Delete** (with confirmation; a deleted
 signature can be restored), **Verify** and **Correct association**.
 Ctrl+Z / Ctrl+Shift+Z undo and redo.
 
+## Ledger lines and staff assignment (step 14)
+
+The extended staff geometry is derived from the corrected symbols, so every
+correction below updates the positions and evidence at once.
+
+* **Add ledger line (G).** Click a missed ledger line, or drag along it.
+  The proposal snaps to the nearest ledger position of the staff and to the
+  ink there, and is linked to the notehead that needs it. Without ink at
+  that position it is a forced (manual) addition at the expected height.
+* Move, resize, delete, verify and reset work as for other symbols. The
+  position and endpoints are re-derived from the box.
+* **Link / Unlink** connect a ledger line and a notehead
+  (`ledger_line_notehead`). Duplicate and incompatible links are refused.
+* **Staff assignment.** The inspector of a notehead lists its candidate
+  staves. Choosing one sets the staff and verifies the notehead, so later
+  recalculations keep it. Ambiguous assignments are drawn with a dashed red
+  frame (layer *Ambiguous staff assignment*).
+* **Recalculate** (pipeline panel, step 14): *Recalculate links* redoes the
+  automatic associations, and *Re-detect* runs the detector again on the
+  corrected noteheads. Manual, edited and verified ledger lines are kept and
+  deleted ones stay deleted. Each is one undoable transaction (C ABI:
+  `ns_session_recalculate_ledger_lines`).
+
+Ledger lines and their relationships are ordinary symbols in the correction
+set. They are therefore saved, restored and reconciled after reprocessing
+like other symbols: a deleted ledger line is not re-added.
+
 ## Modifying, deleting and verifying symbols
 
 Selection works as in inspection mode: click, Ctrl+click (toggle),

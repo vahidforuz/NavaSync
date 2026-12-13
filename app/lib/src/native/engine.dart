@@ -328,6 +328,25 @@ class NativeEngine {
   void recalculateContext(int page) =>
       _check(_b, _b.sessionRecalculateContext(_s, page));
 
+  /// Step 14 recalculation on the corrected graph as one undoable
+  /// transaction: with [redetect], automatic ledger lines are detected again
+  /// (user-made, edited or verified ones are kept; deleted ones stay
+  /// deleted); otherwise only the automatic associations are recomputed.
+  /// Returns {removed, added, related, unrelated, suppressed, edit}.
+  Map<String, dynamic> recalculateLedgerLines(int page, {bool redetect = true}) {
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(
+        _b,
+        _b.sessionRecalculateLedgerLines(_s, page, redetect ? 1 : 0, out),
+      );
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
+    } finally {
+      calloc.free(out);
+    }
+  }
+
   /// A JSON document, or null when the engine has none (e.g. stage not run).
   // --- manual correction -------------------------------------------------------
 

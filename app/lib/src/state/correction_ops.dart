@@ -558,6 +558,43 @@ extension CorrectionOps on AppState {
         'space': _space(space),
       }, 'Looking for a barline…');
 
+  /// Assisted ledger line addition: a click at [a] (or a line [a]–[b] drawn
+  /// along it). The line snaps to the nearest ledger position of the staff
+  /// and to the ink there; without ink it is a forced (manual) addition. The
+  /// proposal (with the notehead that needs it) becomes the draft.
+  Future<void> assistLedgerLine(Offset a, Offset? b, CoordinateSpace space) => _propose({
+        'action': 'ledger_line',
+        if (b == null) 'point': _pt(a) else ...{'from': _pt(a), 'to': _pt(b)},
+        'space': _space(space),
+      }, 'Looking for a ledger line…');
+
+  /// Step 14 recalculation on the corrected symbols (one undoable step):
+  /// with [redetect] the automatic ledger lines are detected again from the
+  /// corrected noteheads (manual, edited or verified ones are kept, deleted
+  /// ones stay deleted); otherwise only automatic associations are redone.
+  Future<void> recalculateLedgerLines({bool redetect = true}) async {
+    final e = _engine;
+    if (e == null || !canCorrect || correctionBusy) return;
+    correctionBusy = true;
+    notifyListeners();
+    final page = currentPage;
+    try {
+      final r = e.recalculateLedgerLines(page, redetect: redetect);
+      final changed = r['edit'] != null;
+      _afterCorrection(page);
+      _feedback(changed
+          ? 'Ledger lines recalculated: ${r['added'] ?? 0} detected, ${r['removed'] ?? 0} replaced, '
+              '${r['related'] ?? 0} links added, ${r['unrelated'] ?? 0} removed'
+              '${(r['suppressed'] ?? 0) > 0 ? ', ${r['suppressed']} deleted line(s) kept deleted' : ''}.'
+          : 'Ledger lines are up to date.');
+    } on EngineException catch (ex) {
+      _feedback(ex.message, error: true);
+    } finally {
+      correctionBusy = false;
+      notifyListeners();
+    }
+  }
+
   /// A stem along the line [a]–[b] (a click when they coincide), snapped to
   /// the ink when [snapToInk].
   Future<void> assistStem(Offset a, Offset b, CoordinateSpace space) => _propose(

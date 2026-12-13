@@ -25,6 +25,11 @@ enum Stage {
     12,
     'Barline and Measure Detection',
     'Barline detection, repeat dots and measure reconstruction',
+  ),
+  ledgerLines(
+    13,
+    'Ledger lines',
+    'Ledger line detection, notehead association and extended staff geometry',
   );
 
   const Stage(this.id, this.label, this.description);
@@ -57,9 +62,15 @@ enum Stage {
     Stage.rests => 'rests',
     Stage.accidentals => 'accidentals',
     Stage.barlines => 'barlines',
+    Stage.ledgerLines => 'ledger_lines',
   };
 
   bool get isRecognition => id >= Stage.noteheads.id;
+
+  /// Number of the processing step shown to the user. Step 13 (key and time
+  /// signatures) has no engine stage of its own (it is computed with
+  /// barlines), so ledger lines, engine stage 13, are Step 14.
+  int get step => this == Stage.ledgerLines ? 14 : id;
 }
 
 enum StageState {
@@ -176,6 +187,18 @@ enum ScoreView {
     'Measure reconstruction',
     Stage.barlines,
     CoordinateSpace.processed,
+  ),
+  ledgerLines(
+    19,
+    'Ledger line detection',
+    Stage.ledgerLines,
+    CoordinateSpace.processed,
+  ),
+  extendedStaff(
+    20,
+    'Extended staff geometry',
+    Stage.ledgerLines,
+    CoordinateSpace.processed,
   );
 
   const ScoreView(this.code, this.label, this.requires, this.space);
@@ -216,4 +239,9 @@ abstract final class JsonKind {
   static const musicalContext = 18;
   static const signatureReport = 19;
   static const contextIssues = 20;
+  static const ledgerLines = 21; // navasync.ledger_lines/1
+  static const ledgerAssociations = 22; // navasync.ledger_line_associations/1
+  static const extendedStaffGeometry = 23; // navasync.extended_staff_geometry/1
+  static const staffAssignment = 24; // navasync.staff_assignment/1
+  static const ledgerReport = 25; // navasync.ledger_line_report/1
 }

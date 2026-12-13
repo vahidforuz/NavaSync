@@ -90,6 +90,7 @@ std::string_view toString(RelationshipKind kind) noexcept {
     case RelationshipKind::kClefStaff: return "clef_staff";
     case RelationshipKind::kAccidentalNotehead: return "accidental_notehead";
     case RelationshipKind::kRepeatDotBarline: return "repeat_dot_barline";
+    case RelationshipKind::kLedgerLineNotehead: return "ledger_line_notehead";
   }
   return "unknown";
 }

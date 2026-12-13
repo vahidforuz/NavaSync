@@ -1,7 +1,8 @@
 // Recognition results as delivered by the engine's JSON documents
 // (navasync.symbols/1, navasync.relationships/1, navasync.page/1,
 // navasync.page_status/1, navasync.recognition_report/1,
-// navasync.measures/1).
+// navasync.measures/1, navasync.extended_staff_geometry/1,
+// navasync.staff_assignment/1, navasync.ledger_lines/1).
 
 import 'dart:ui';
 
@@ -30,6 +31,7 @@ enum SymbolKind {
   accidental('accidental', 'Accidental'),
   barline('barline', 'Barline'),
   repeatDot('repeat_dot', 'Repeat dot'),
+  ledgerLine('ledger_line', 'Ledger line'),
   other('unknown', 'Other');
 
   const SymbolKind(this.engineName, this.label);
@@ -48,6 +50,7 @@ enum SymbolKind {
         SymbolKind.rest => Stage.rests,
         SymbolKind.accidental => Stage.accidentals,
         SymbolKind.barline || SymbolKind.repeatDot => Stage.barlines,
+        SymbolKind.ledgerLine => Stage.ledgerLines,
         SymbolKind.other => null,
       };
 }
@@ -596,6 +599,238 @@ SignatureRecognitionResult signaturesFromBundle(Map<String, dynamic> b) {
       m('key_signatures'), m('time_signatures'), m('musical_context'), m('signature_report'));
 }
 
+// --- Step 14: ledger lines and extended staff geometry -------------------------------
+
+/// Kind of evidence behind a ledger line (navasync.ledger_lines/1 "evidence").
+/// An inferred ledger is a position a notehead needs but no line was found
+/// for: it is never a physical line.
+enum LedgerEvidence {
+  detected('detected', 'Detected'),
+  manual('manual', 'Manual'),
+  inferred('inferred', 'Inferred (no line found)');
+
+  const LedgerEvidence(this.engineName, this.label);
+  final String engineName;
+  final String label;
+
+  static LedgerEvidence parse(String? s) =>
+      LedgerEvidence.values.firstWhere((e) => e.engineName == s, orElse: () => LedgerEvidence.inferred);
+}
+
+/// How a notehead's staff was decided.
+enum StaffAssignment {
+  automatic('automatic', 'Automatic'),
+  ambiguous('ambiguous', 'Ambiguous'),
+  manual('manual', 'Manual'),
+  unassigned('unassigned', 'Unassigned');
+
+  const StaffAssignment(this.engineName, this.label);
+  final String engineName;
+  final String label;
+
+  static StaffAssignment parse(String? s) =>
+      StaffAssignment.values.firstWhere((e) => e.engineName == s, orElse: () => StaffAssignment.unassigned);
+}
+
+/// Staff positions: bottom line 0, middle line 4, top line 8; first ledger
+/// line above 10, below -2.
+bool isLedgerPosition(int p) => p.isEven && (p >= 10 || p <= -2);
+
+String staffPositionLabel(int p) {
+  if (p >= 0 && p <= 8) return p.isEven ? 'line ${p ~/ 2 + 1}' : 'space ${(p + 1) ~/ 2}';
+  if (p > 8) return p.isEven ? 'ledger ${(p - 8) ~/ 2} above' : 'space above ledger ${(p - 9) ~/ 2}';
+  return p.isEven ? 'ledger ${-p ~/ 2} below' : 'space below ledger ${(-p - 1) ~/ 2}';
+}
+
+/// A ledger position a notehead needs (navasync.extended_staff_geometry/1).
+class RequiredLedger {
+  const RequiredLedger(this.position, this.evidence, this.ledgerId, this.y);
+  final int position;
+  final LedgerEvidence evidence;
+  final String? ledgerId; // null when inferred
+  final double y;
+}
+
+/// One candidate staff of a notehead (navasync.staff_assignment/1).
+class StaffCandidate {
+  const StaffCandidate(this.staffIndex, this.score, this.position, this.ledgersRequired, this.ledgersFound,
+      this.stemSupport);
+  final int staffIndex;
+  final double score;
+  final int position;
+  final int ledgersRequired;
+  final int ledgersFound;
+  final bool stemSupport;
+}
+
+/// Staff position of a notehead in the extended staff geometry.
+class NoteheadStaffPosition {
+  NoteheadStaffPosition({
+    required this.notehead,
+    required this.staffIndex,
+    required this.assignment,
+    required this.position,
+    required this.continuousPosition,
+    required this.residual,
+    required this.uncertainty,
+    required this.reference,
+    required this.requiredLedgers,
+    required this.ledgerLines,
+    required this.warnings,
+    this.candidates = const [],
+    this.recognizedStaffIndex,
+  });
+
+  factory NoteheadStaffPosition.fromJson(Map<String, dynamic> j, Map<String, dynamic>? assignment) =>
+      NoteheadStaffPosition(
+        notehead: j['notehead'] as String? ?? '',
+        staffIndex: (j['staff_index'] as num?)?.toInt(),
+        assignment: StaffAssignment.parse(j['staff_assignment'] as String?),
+        position: (j['position'] as num?)?.toInt() ?? 0,
+        continuousPosition: (j['position_continuous'] as num?)?.toDouble() ?? 0,
+        residual: (j['residual'] as num?)?.toDouble() ?? 0,
+        uncertainty: (j['uncertainty'] as num?)?.toDouble() ?? 0,
+        reference: j['reference'] as String? ?? '',
+        requiredLedgers: [
+          for (final r in (j['required_ledgers'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+            RequiredLedger((r['position'] as num?)?.toInt() ?? 0, LedgerEvidence.parse(r['evidence'] as String?),
+                r['ledger_line'] as String?, (r['y'] as num?)?.toDouble() ?? 0),
+        ],
+        ledgerLines: (j['ledger_lines'] as List<dynamic>? ?? const []).cast<String>(),
+        warnings: (j['warnings'] as List<dynamic>? ?? const []).cast<String>(),
+        recognizedStaffIndex: (assignment?['recognized_staff_index'] as num?)?.toInt(),
+        candidates: [
+          for (final c in (assignment?['candidates'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+            StaffCandidate(
+              (c['staff_index'] as num?)?.toInt() ?? -1,
+              (c['score'] as num?)?.toDouble() ?? 0,
+              (c['position'] as num?)?.toInt() ?? 0,
+              (c['ledgers_required'] as num?)?.toInt() ?? 0,
+              (c['ledgers_found'] as num?)?.toInt() ?? 0,
+              c['stem_support'] as bool? ?? false,
+            ),
+        ],
+      );
+
+  final String notehead;
+  final int? staffIndex;
+  final StaffAssignment assignment;
+  final int position;
+  final double continuousPosition;
+  final double residual;
+  final double uncertainty;
+
+  /// "staff_lines", "ledger_line" or "extrapolated".
+  final String reference;
+  final List<RequiredLedger> requiredLedgers;
+  final List<String> ledgerLines;
+  final List<String> warnings;
+  final List<StaffCandidate> candidates;
+  final int? recognizedStaffIndex;
+
+  bool get hasMissingEvidence => requiredLedgers.any((r) => r.evidence == LedgerEvidence.inferred);
+}
+
+/// One ledger line as described by navasync.ledger_lines/1.
+class LedgerLineInfo {
+  const LedgerLineInfo({
+    required this.id,
+    required this.staffIndex,
+    required this.position,
+    required this.continuousPosition,
+    required this.residual,
+    required this.evidence,
+    required this.noteheads,
+    required this.warnings,
+  });
+
+  factory LedgerLineInfo.fromJson(Map<String, dynamic> j) => LedgerLineInfo(
+        id: j['id'] as String? ?? '',
+        staffIndex: (j['staff_index'] as num?)?.toInt(),
+        position: (j['position'] as num?)?.toInt() ?? 0,
+        continuousPosition: (j['position_continuous'] as num?)?.toDouble() ?? 0,
+        residual: (j['residual'] as num?)?.toDouble() ?? 0,
+        evidence: LedgerEvidence.parse(j['evidence'] as String?),
+        noteheads: (j['noteheads'] as List<dynamic>? ?? const []).cast<String>(),
+        warnings: (j['warnings'] as List<dynamic>? ?? const []).cast<String>(),
+      );
+
+  final String id;
+  final int? staffIndex;
+  final int position;
+  final double continuousPosition;
+  final double residual;
+  final LedgerEvidence evidence;
+  final List<String> noteheads;
+  final List<String> warnings;
+}
+
+/// Positional range of one staff in the extended geometry.
+class ExtendedStaffInfo {
+  const ExtendedStaffInfo(this.staffIndex, this.minPosition, this.maxPosition, this.observed, this.inferred,
+      this.ambiguousNoteheads);
+  final int staffIndex;
+  final int minPosition;
+  final int maxPosition;
+  final List<int> observed;
+  final List<int> inferred;
+  final int ambiguousNoteheads;
+}
+
+/// Step 14 results of a page: the bundle {extended_staff_geometry,
+/// staff_assignment, ledger_lines} as read from the engine or a project.
+class LedgerGeometry {
+  LedgerGeometry({required this.staves, required this.noteheads, required this.ledgerLines, required this.warnings});
+
+  factory LedgerGeometry.fromBundle(Map<String, dynamic> b) {
+    final geo = b['extended_staff_geometry'] as Map<String, dynamic>? ?? const {};
+    final assignment = b['staff_assignment'] as Map<String, dynamic>? ?? const {};
+    final lines = b['ledger_lines'] as Map<String, dynamic>? ?? const {};
+    final byHead = <String, Map<String, dynamic>>{
+      for (final a in (assignment['noteheads'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+        a['notehead'] as String? ?? '': a,
+    };
+    final heads = [
+      for (final n in (geo['noteheads'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+        NoteheadStaffPosition.fromJson(n, byHead[n['notehead']]),
+    ];
+    return LedgerGeometry(
+      staves: [
+        for (final s in (geo['staves'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          ExtendedStaffInfo(
+            (s['staff_index'] as num?)?.toInt() ?? 0,
+            (s['min_position'] as num?)?.toInt() ?? 0,
+            (s['max_position'] as num?)?.toInt() ?? 8,
+            (s['observed_ledger_positions'] as List<dynamic>? ?? const []).map((e) => (e as num).toInt()).toList(),
+            (s['inferred_ledger_positions'] as List<dynamic>? ?? const []).map((e) => (e as num).toInt()).toList(),
+            (s['ambiguous_noteheads'] as num?)?.toInt() ?? 0,
+          ),
+      ],
+      noteheads: {for (final h in heads) h.notehead: h},
+      ledgerLines: {
+        for (final l in (lines['ledger_lines'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          l['id'] as String? ?? '': LedgerLineInfo.fromJson(l),
+      },
+      warnings: (geo['warnings'] as List<dynamic>? ?? const []).cast<String>(),
+    );
+  }
+
+  final List<ExtendedStaffInfo> staves;
+  final Map<String, NoteheadStaffPosition> noteheads;
+  final Map<String, LedgerLineInfo> ledgerLines;
+  final List<String> warnings;
+
+  NoteheadStaffPosition? notehead(String id) => noteheads[id];
+  LedgerLineInfo? ledgerLine(String id) => ledgerLines[id];
+
+  /// Noteheads whose staff is ambiguous.
+  List<NoteheadStaffPosition> get ambiguous =>
+      [for (final n in noteheads.values) if (n.assignment == StaffAssignment.ambiguous) n];
+
+  /// Noteheads needing a ledger line that was not found.
+  List<NoteheadStaffPosition> get missingEvidence => [for (final n in noteheads.values) if (n.hasMissingEvidence) n];
+}
+
 class PageRecognition {
   PageRecognition({
     required this.pageIndex,
@@ -610,9 +845,11 @@ class PageRecognition {
     this.relationshipsJson,
     this.measuresJson,
     this.signaturesJson,
+    this.ledgerJson,
     this.restored = false,
   })  : measures = measuresJson == null ? null : MeasureSet.fromJson(measuresJson),
-        signatures = signaturesJson == null ? null : signaturesFromBundle(signaturesJson) {
+        signatures = signaturesJson == null ? null : signaturesFromBundle(signaturesJson),
+        ledgerGeometry = ledgerJson == null ? null : LedgerGeometry.fromBundle(ledgerJson) {
     for (final s in symbols) {
       _byId[s.id] = s;
     }
@@ -638,6 +875,11 @@ class PageRecognition {
   final Map<String, dynamic>? signaturesJson;
   final SignatureRecognitionResult? signatures;
 
+  /// Step 14 results (see [LedgerGeometry.fromBundle]): extended staff
+  /// geometry, staff assignment and ledger line descriptions.
+  final Map<String, dynamic>? ledgerJson;
+  final LedgerGeometry? ledgerGeometry;
+
   /// True when this data comes from a project file rather than the engine.
   final bool restored;
   final Map<String, RecognizedSymbol> _byId = {};
@@ -648,6 +890,37 @@ class PageRecognition {
 
   List<SymbolRelationship> relationshipsOf(String id) =>
       [for (final r in relationships) if (r.from == id || r.to == id) r];
+
+  /// Noteheads ledger line [id] is associated with.
+  List<String> ledgerNoteheads(String id) =>
+      [for (final r in relationships) if (r.kind == 'ledger_line_notehead' && r.from == id) r.to];
+
+  /// Ledger lines associated with notehead [id].
+  List<String> noteheadLedgers(String id) =>
+      [for (final r in relationships) if (r.kind == 'ledger_line_notehead' && r.to == id) r.from];
+
+  /// Interpretation warnings of a ledger line, computed here so that they
+  /// follow corrections (and exist for restored results); the engine's
+  /// geometry warnings are added when available.
+  List<String> ledgerWarnings(RecognizedSymbol l) {
+    final out = <String>[];
+    final heads = ledgerNoteheads(l.id);
+    final pos = l.attributes['position']?.round();
+    if (l.staffIndex < 0 || pos == null) {
+      out.add('no staff position');
+    } else if (!isLedgerPosition(pos)) {
+      out.add('not at a ledger position (position $pos)');
+    }
+    if (heads.isEmpty) out.add('no associated notehead');
+    if (l.status == 'ambiguous' && !l.verified) out.add('uncertain detection');
+    final alt = l.attributes['alternative_staff'];
+    if (alt != null && alt >= 0 && !l.verified) out.add('could also belong to staff ${alt.round() + 1}');
+    final info = ledgerGeometry?.ledgerLine(l.id);
+    for (final w in info?.warnings ?? const <String>[]) {
+      if (!out.contains(w)) out.add(w);
+    }
+    return out;
+  }
 
   /// Notehead links of accidental [id] (firm first).
   List<SymbolRelationship> accidentalLinks(String id) => [

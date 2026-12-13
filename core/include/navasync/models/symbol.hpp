@@ -26,10 +26,10 @@ enum class SymbolType : int {
   kRest = 6,
   kAccidental = 7,  // step 11
   kBarline = 8,     // step 12 (single, double, final and repeat barlines)
-  // Reserved for later phases.
+  // Key/time signature corrections (step 13; recognised signatures are not symbols).
   kKeySignature = 9,
   kTimeSignature = 10,
-  kLedgerLine = 11,
+  kLedgerLine = 11,  // step 14: a ledger line ("G" ids), linked to the noteheads it supports
   kRepeatDot = 12,  // step 12: a dot of a repeat sign, linked to its barline
 };
 /// Highest SymbolType value (for iteration over every kind).
@@ -142,9 +142,10 @@ enum class RelationshipKind : int {
   kClefStaff = 3,     // reserved: clef applies to a staff (staff_index holds it)
   kAccidentalNotehead = 4,  // from accidental to the notehead it alters
   kRepeatDotBarline = 5,    // from a repeat dot to the barline whose repeat sign it completes
+  kLedgerLineNotehead = 6,  // step 14: from a ledger line to a notehead it supports (many-to-many)
 };
 /// Highest RelationshipKind value (for iteration over every kind).
-inline constexpr RelationshipKind kLastRelationshipKind = RelationshipKind::kRepeatDotBarline;
+inline constexpr RelationshipKind kLastRelationshipKind = RelationshipKind::kLedgerLineNotehead;
 std::string_view toString(RelationshipKind kind) noexcept;
 
 /// A directed relationship ("from" belongs to / attaches to "to").

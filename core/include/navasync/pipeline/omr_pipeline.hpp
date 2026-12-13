@@ -110,6 +110,12 @@ std::string documentSummaryToJson(const DocumentMetadata& metadata, const std::v
 /// barline_recognition_report.json, with overlays 12_barlines.png and
 /// 12_measures.png. Measures are numbered from `first_measure_index`
 /// (continuing earlier pages; 1 = first page of the document).
+/// When ledger lines were recognised or added (step 14):
+/// recognized_ledger_lines.json, ledger_line_associations.json,
+/// extended_staff_geometry.json, staff_assignment_report.json and
+/// ledger_line_recognition_report.json (derived from the current graph, so
+/// corrections are reflected), with overlays 14_ledger_lines.png and
+/// 14_extended_staff_geometry.png.
 /// Returns the written paths.
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& page,
                                                               const std::filesystem::path& directory, bool debug,

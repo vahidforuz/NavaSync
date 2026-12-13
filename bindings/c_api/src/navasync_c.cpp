@@ -397,6 +397,13 @@ ns_status ns_session_redo(ns_session* session, int32_t page, char** label) {
   return stringResult(label, [&] { return session->impl.redo(page); });
 }
 
+ns_status ns_session_recalculate_ledger_lines(ns_session* session, int32_t page, int32_t redetect,
+                                              char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(result_json, [&] { return session->impl.recalculateLedgerLines(page, redetect != 0); });
+}
+
 char* ns_session_assist(ns_session* session, int32_t page, const char* request_json) {
   if (!session || !request_json) {
     g_last_error = "null argument";

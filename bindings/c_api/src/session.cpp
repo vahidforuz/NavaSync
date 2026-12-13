@@ -40,6 +40,7 @@ const char* stageName(int stage) {
     case NS_STAGE_RESTS: return "rests";
     case NS_STAGE_ACCIDENTALS: return "accidentals";
     case NS_STAGE_BARLINES: return "barlines";
+    case NS_STAGE_LEDGER_LINES: return "ledger_lines";
     default: return "unknown";
   }
 }
@@ -87,6 +88,8 @@ int requiredStageForView(int view) {
     case NS_VIEW_ACCIDENTALS: return NS_STAGE_ACCIDENTALS;
     case NS_VIEW_BARLINES:
     case NS_VIEW_MEASURES: return NS_STAGE_BARLINES;
+    case NS_VIEW_LEDGER_LINES:
+    case NS_VIEW_EXTENDED_STAFF: return NS_STAGE_LEDGER_LINES;
     case NS_VIEW_ALL_SYMBOLS: return NS_STAGE_NOTEHEADS;
     default: return -1;
   }
@@ -803,6 +806,22 @@ Result<std::string> Session::json(int page, int kind) const {
       local.changes.clear();
       return musicalContextToJson(local);
     }
+    case NS_JSON_LEDGER_LINES:
+    case NS_JSON_LEDGER_ASSOCIATIONS:
+    case NS_JSON_EXTENDED_STAFF_GEOMETRY:
+    case NS_JSON_STAFF_ASSIGNMENT:
+    case NS_JSON_LEDGER_REPORT: {
+      if (!completed(NS_STAGE_LEDGER_LINES)) return stateError("ledger line results need the 'ledger_lines' stage");
+      // Derived from the corrected graph on every read.
+      const SymbolRecognitionResult rec = effectiveRecognition(d);
+      const ExtendedStaffGeometry geo = buildExtendedStaffGeometry(rec.graph, d.staves, d.deskew.transform,
+                                                                   static_cast<std::size_t>(page), config_.recognition.ledger);
+      if (kind == NS_JSON_LEDGER_LINES) return recognizedLedgerLinesToJson(geo);
+      if (kind == NS_JSON_LEDGER_ASSOCIATIONS) return ledgerLineAssociationsToJson(rec.graph, geo);
+      if (kind == NS_JSON_EXTENDED_STAFF_GEOMETRY) return extendedStaffGeometryToJson(geo);
+      if (kind == NS_JSON_STAFF_ASSIGNMENT) return staffAssignmentReportToJson(geo);
+      return ledgerLineReportToJson(geo, &d.recognition[NS_STAGE_LEDGER_LINES].ledger_lines);
+    }
     default: return makeError(ErrorCode::kInvalidArgument, "unknown JSON kind");
   }
 }
@@ -832,6 +851,7 @@ Result<cv::Mat> Session::image(int page, int view) const {
   PageData d;
   SymbolRecognitionResult recognition;
   MeasureStructure measures;
+  LedgerLineDetectionConfig ledgerConfig;
   int recognitionStage = 0;
   {
     std::lock_guard lock(mutex_);
@@ -849,6 +869,7 @@ Result<cv::Mat> Session::image(int page, int view) const {
     recognitionStage = recognitionStageOf(live);
     if (recognitionStage != 0) recognition = effectiveRecognition(live);
     if (view == NS_VIEW_MEASURES) measures = measuresLocked(page);
+    ledgerConfig = config_.recognition.ledger;
   }
   OverlayBackground bg;
   bg.image = d.deskew.gray.empty() ? d.deskew.binary : d.deskew.gray;
@@ -873,6 +894,14 @@ Result<cv::Mat> Session::image(int page, int view) const {
     case NS_VIEW_ACCIDENTALS: m = drawAccidentalOverlay(bg, recognition); break;
     case NS_VIEW_BARLINES: m = drawBarlineOverlay(bg, recognition); break;
     case NS_VIEW_MEASURES: m = drawMeasureOverlay(bg, recognition.graph, measures, recognition.interline); break;
+    case NS_VIEW_LEDGER_LINES:
+    case NS_VIEW_EXTENDED_STAFF: {
+      const ExtendedStaffGeometry geo = buildExtendedStaffGeometry(recognition.graph, d.staves, d.deskew.transform,
+                                                                   static_cast<std::size_t>(page), ledgerConfig);
+      m = view == NS_VIEW_LEDGER_LINES ? drawLedgerLineOverlay(bg, recognition, geo)
+                                       : drawExtendedStaffGeometryOverlay(bg, d.staves, geo);
+      break;
+    }
     case NS_VIEW_ALL_SYMBOLS:
       if (recognitionStage == 0) return stateError("no recognition result");
       m = drawSymbolOverlay(bg, recognition);
@@ -1013,6 +1042,77 @@ Result<CorrectionEditor*> Session::editorLocked(int page) {
     }
   }
   return d.editor.get();
+}
+
+Result<std::string> Session::recalculateLedgerLines(int page, bool redetect) {
+  if (run_active_) return stateError("busy: corrections are not possible while a recognition run is in progress");
+  std::lock_guard lock(mutex_);
+  if (!document_) return stateError("no document is open");
+  if (auto st = checkPage(page); !st) return st.error();
+  PageData& d = pages_[static_cast<std::size_t>(page)];
+  if (d.stages[NS_STAGE_LEDGER_LINES].state != NS_STATE_COMPLETED) {
+    return stateError("ledger line recalculation needs the 'ledger_lines' stage");
+  }
+  auto e = editorLocked(page);
+  if (!e) return e.error();
+  CorrectionEditor& editor = **e;
+  PageResult pr;
+  pr.page_index = static_cast<std::size_t>(page);
+  pr.deskew = d.deskew;
+  pr.staves = d.staves;
+  pr.removal = d.removal;
+  const RecognitionInput input = recognitionInput(pr);
+  // Ledger lines the user deleted must not come back.
+  std::vector<MusicalSymbol> deleted;
+  for (const auto& x : currentCorrections(d).deleted) {
+    if (x.type == SymbolType::kLedgerLine) deleted.push_back(x);
+  }
+  auto plan = planLedgerRecalculation(input, editor.graph(), deleted, redetect, config_.recognition.ledger);
+  if (!plan) return plan.error();
+  CorrectionDraft draft = editor.begin(redetect ? "Recalculate ledger lines" : "Recalculate ledger line associations");
+  for (const auto& id : plan->removed) {
+    if (auto st = draft.remove(id); !st) return st.error();
+  }
+  for (const auto& r : plan->unrelated) {
+    if (auto st = draft.unrelate(r.from, r.to, r.kind); !st) return st.error();
+  }
+  for (std::size_t i = 0; i < plan->added.size(); ++i) {
+    auto id = draft.add(plan->added[i], /*allow_duplicate=*/true, /*detected=*/true);
+    if (!id) return id.error();
+    for (const auto& h : plan->added_noteheads[i]) {
+      if (!draft.graph().find(h)) continue;
+      if (auto st = draft.relate({*id, h, RelationshipKind::kLedgerLineNotehead, plan->added[i].confidence, false, false});
+          !st) {
+        return st.error();
+      }
+    }
+  }
+  for (const auto& r : plan->related) {
+    if (draft.graph().hasRelationship(r.from, r.to, r.kind)) continue;
+    if (auto st = draft.relate(r); !st) return st.error();
+  }
+  JsonWriter w(0);
+  w.beginObject();
+  w.field("removed", static_cast<std::uint64_t>(plan->removed.size()));
+  w.field("added", static_cast<std::uint64_t>(plan->added.size()));
+  w.field("related", static_cast<std::uint64_t>(plan->related.size()));
+  w.field("unrelated", static_cast<std::uint64_t>(plan->unrelated.size()));
+  w.field("suppressed", plan->suppressed);
+  w.key("edit");
+  std::string edit = "null";
+  if (!draft.empty()) {
+    auto r = editor.commit(std::move(draft));
+    if (!r) return r.error();
+    edit = commitResultToJson(*r);
+    NAVASYNC_LOG(kInfo, "correction", "page " << page + 1 << ": " << r->label);
+  }
+  w.null();
+  w.endObject();
+  std::string out = w.str();
+  // Embed the edit result (already JSON) in place of the null placeholder.
+  const auto pos = out.rfind("null");
+  if (pos != std::string::npos) out.replace(pos, 4, edit);
+  return out;
 }
 
 Status Session::importCorrections(int page, const std::string& json) {
@@ -1164,6 +1264,18 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     }
     auto r = action == "time_signature" ? proposeTimeSignature(input, graph, staff, box)
                                         : proposeKeySignature(graph, input.staves, staff, box);
+    if (!r) return r.error();
+    return proposalToJson(*r);
+  }
+  if (action == "ledger_line") {
+    // A click (point) or a line drawn along the ledger line (from, to).
+    auto a = pointOf(req.has("from") ? req["from"] : req["point"]);
+    if (!a) return a.error();
+    auto b = req.has("to") ? pointOf(req["to"]) : a;
+    if (!b) return b.error();
+    std::optional<int> staff;
+    if (req["staff_index"].isNumber()) staff = req["staff_index"].asInt(-1);
+    auto r = proposeLedgerLine(input, graph, *a, *b, staff);
     if (!r) return r.error();
     return proposalToJson(*r);
   }

@@ -35,6 +35,7 @@ Color symbolColor(SymbolKind k) => switch (k) {
       SymbolKind.accidental => const Color(0xFFD81B60), // magenta
       SymbolKind.barline => const Color(0xFF1565C0), // blue
       SymbolKind.repeatDot => const Color(0xFF00ACC1), // cyan
+      SymbolKind.ledgerLine => const Color(0xFF6D4C41), // brown
       SymbolKind.other => const Color(0xFF757575),
     };
 
@@ -82,3 +83,10 @@ Color stageStateColor(StageState s, ColorScheme c) => switch (s) {
       StageState.restored => c.tertiary,
       _ => c.outline,
     };
+
+// Step 14 overlays (the engine's 14_*.png use the same idea): inferred
+// ledger positions dashed orange, ambiguous staff assignments red, a
+// notehead's staff position label in dark brown.
+const Color inferredLedgerColor = Color(0xFFEF6C00); // orange, dashed: needed but not found
+const Color ambiguousStaffColor = Color(0xFFC62828); // red: staff assignment ambiguous
+const Color staffPositionColor = Color(0xFF4E342E); // dark brown: position labels

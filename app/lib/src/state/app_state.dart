@@ -42,6 +42,9 @@ enum OverlayLayer {
   measures('Measures'),
   measureNumbers('Measure numbers'),
   uncertainBoundaries('Inferred or uncertain boundaries'),
+  ledgerLines('Ledger lines'),
+  ledgerGeometry('Extended staff geometry'),
+  staffAmbiguity('Ambiguous staff assignment'),
   keySignatures('Key signatures'),
   timeSignatures('Time signatures'),
   musicalContext('Musical context'),
@@ -63,6 +66,7 @@ enum OverlayLayer {
         SymbolKind.accidental => OverlayLayer.accidentals,
         SymbolKind.barline => OverlayLayer.barlines,
         SymbolKind.repeatDot => OverlayLayer.repeatDots,
+        SymbolKind.ledgerLine => OverlayLayer.ledgerLines,
         SymbolKind.other => null,
       };
 }
@@ -400,7 +404,26 @@ class AppState extends ChangeNotifier {
       report: e.tryJson(index, JsonKind.report),
       measures: e.stageState(index, Stage.barlines) == StageState.completed ? e.tryJson(index, JsonKind.measures) : null,
       signatures: e.stageState(index, Stage.barlines) == StageState.completed ? _readSignatures(index) : null,
+      ledger: _readLedger(index),
     );
+  }
+
+  /// Step 14 results of a page (null until stage 13 has run). Derived by the
+  /// engine from the corrected graph, so they follow every correction.
+  Map<String, dynamic>? _readLedger(int index) {
+    final e = _engine!;
+    if (e.stageState(index, Stage.ledgerLines) != StageState.completed) return null;
+    final kinds = {
+      'extended_staff_geometry': JsonKind.extendedStaffGeometry,
+      'staff_assignment': JsonKind.staffAssignment,
+      'ledger_lines': JsonKind.ledgerLines,
+    };
+    final out = <String, dynamic>{};
+    for (final k in kinds.entries) {
+      final j = e.tryJson(index, k.value);
+      if (j != null) out[k.key] = j;
+    }
+    return out.isEmpty ? null : out;
   }
 
   /// Step 13 results of a page (computed by the engine with stage 12).
@@ -444,6 +467,7 @@ class AppState extends ChangeNotifier {
         relationshipsJson: old.relationshipsJson,
         measuresJson: old.measuresJson,
         signaturesJson: old.signaturesJson,
+        ledgerJson: old.ledgerJson,
         restored: true,
       );
     } else {
@@ -490,6 +514,7 @@ class AppState extends ChangeNotifier {
       measuresJson: m,
       // Context continues across pages: re-read it with the measures.
       signaturesJson: _readSignatures(index) ?? pr.signaturesJson,
+      ledgerJson: pr.ledgerJson,
     );
   }
 
@@ -776,6 +801,7 @@ class AppState extends ChangeNotifier {
         relationshipsJson: pr.relationshipsJson,
         measuresJson: pr.measuresJson,
         signaturesJson: pr.signaturesJson,
+        ledgerJson: pr.ledgerJson,
         restored: true,
       );
     }
@@ -1201,6 +1227,7 @@ class AppState extends ChangeNotifier {
           report: pp.report,
           measures: pp.measures,
           signatures: pp.signatures,
+          ledger: pp.ledger,
           corrections: corrections,
         ));
       } else {
@@ -1213,6 +1240,7 @@ class AppState extends ChangeNotifier {
           report: e.tryJson(i, JsonKind.report),
           measures: _pages[i]?.measuresJson,
           signatures: e.stageState(i, Stage.barlines) == StageState.completed ? _readSignatures(i) : null,
+          ledger: _readLedger(i),
           corrections: corrections,
         ));
       }
@@ -1300,6 +1328,7 @@ class AppState extends ChangeNotifier {
             report: pg.report,
             measures: pg.measures,
             signatures: pg.signatures,
+            ledger: pg.ledger,
             restored: true,
           );
           if (pr.stages.values.any((s) => s.state == StageState.restored)) {
@@ -1320,6 +1349,7 @@ class AppState extends ChangeNotifier {
               relationshipsJson: pr.relationshipsJson,
               measuresJson: pr.measuresJson,
               signaturesJson: pr.signaturesJson,
+              ledgerJson: pr.ledgerJson,
               restored: true,
             );
             restored++;
@@ -1437,6 +1467,7 @@ PageRecognition pageFromEngineJson({
   Map<String, dynamic>? report,
   Map<String, dynamic>? measures,
   Map<String, dynamic>? signatures,
+  Map<String, dynamic>? ledger,
   bool restored = false,
 }) {
   final stages = <Stage, StageStatus>{};
@@ -1471,6 +1502,7 @@ PageRecognition pageFromEngineJson({
     relationshipsJson: relationships,
     measuresJson: measures,
     signaturesJson: signatures,
+    ledgerJson: ledger,
     restored: restored,
   );
 }
@@ -1503,5 +1535,6 @@ ProjectPage projectPageFromRecognition(PageRecognition pr) {
     report: pr.report,
     measures: pr.measuresJson,
     signatures: pr.signaturesJson,
+    ledger: pr.ledgerJson,
   );
 }

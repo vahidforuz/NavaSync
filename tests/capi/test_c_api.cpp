@@ -106,8 +106,8 @@ TEST_F(CApi, RunAllStagesAndReadResults) {
   openScore();
   ASSERT_EQ(ns_session_page_count(s_), 1);
   EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_NOT_STARTED);
-  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
-  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_BARLINES; ++st) {
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_LEDGER_LINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_LEDGER_LINES; ++st) {
     EXPECT_EQ(ns_session_stage_state(s_, 0, st), NS_STATE_COMPLETED) << st;
   }
   EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_BARLINES)).find("navasync.barlines/1"), std::string::npos);
@@ -1019,6 +1019,160 @@ TEST_F(CApi, BarlineStageMeasuresAssistAndCorrections) {
   ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 0, 1), NS_OK) << lastError();
   for (const char* name : {"recognized_barlines.json", "recognized_measures.json", "symbol_measure_associations.json",
                            "barline_recognition_report.json", "12_barlines.png", "12_measures.png"}) {
+    EXPECT_TRUE(fs::exists(out / "recognition" / name)) << name;
+  }
+}
+
+TEST_F(CApi, LedgerLineStageGeometryAssistRecalculationAndCorrections) {
+  // One staff with notes above and below it (ledger lines 10, 12, -2, -4).
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 18;
+  navasync::test::LabeledScoreOptions o;
+  o.spacing = d;
+  o.thickness = 2;
+  o.staves = 1;
+  o.width = 50 * d;
+  o.first_staff_top = 8 * d;
+  o.height = o.first_staff_top + 4 * d + 9 * d;
+  o.margin_left = o.margin_right = 4 * d;
+  LabeledScoreBuilder b(o);
+  for (int x : {6, 10, 14}) b.note(0, x * d, 4, "filled", 1);
+  b.note(0, 20 * d, -4, "filled", -1);  // position 12
+  b.note(0, 26 * d, 11, "filled", 1);   // position -3
+  b.note(0, 32 * d, 12, "half", 1);     // position -4
+  const auto page = b.finish();
+  const fs::path file = dir_ / "ledgers.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_set_parameter(s_, "deskew.detect_orientation", "false"), NS_OK) << lastError();
+  // Ledger results need stage 13.
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_LEDGER_LINES), nullptr);
+  EXPECT_NE(lastError().find("ledger"), std::string::npos);
+  char* result = nullptr;
+  EXPECT_EQ(ns_session_recalculate_ledger_lines(s_, 0, 1, &result), NS_ERR_STATE);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_LEDGER_LINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_LEDGER_LINES), NS_STATE_COMPLETED);
+  ns_image img{};
+  for (int view : {NS_VIEW_LEDGER_LINES, NS_VIEW_EXTENDED_STAFF}) {
+    ASSERT_EQ(ns_session_image(s_, 0, view, 400, &img), NS_OK) << lastError();
+    EXPECT_GT(img.width, 0);
+    ns_image_free(&img);
+  }
+  auto json = [&](int kind) {
+    auto v = navasync::parseJson(takeString(ns_session_json(s_, 0, kind)));
+    EXPECT_TRUE(static_cast<bool>(v)) << lastError();
+    return v ? *v : navasync::JsonValue{};
+  };
+  auto lines = json(NS_JSON_LEDGER_LINES);
+  ASSERT_EQ(lines["format"].asString(), "navasync.ledger_lines/1");
+  std::map<int, int> positions;
+  for (const auto& l : lines["ledger_lines"].items()) positions[l["position"].asInt()]++;
+  EXPECT_EQ(positions, (std::map<int, int>{{-4, 1}, {-2, 2}, {10, 1}, {12, 1}}));
+  EXPECT_EQ(json(NS_JSON_LEDGER_ASSOCIATIONS)["format"].asString(), "navasync.ledger_line_associations/1");
+  const auto geo = json(NS_JSON_EXTENDED_STAFF_GEOMETRY);
+  EXPECT_EQ(geo["format"].asString(), "navasync.extended_staff_geometry/1");
+  std::map<int, int> headPositions;
+  for (const auto& n : geo["noteheads"].items()) headPositions[n["position"].asInt()]++;
+  EXPECT_EQ(headPositions[12], 1);
+  EXPECT_EQ(headPositions[-3], 1);
+  EXPECT_EQ(headPositions[-4], 1);
+  EXPECT_EQ(json(NS_JSON_STAFF_ASSIGNMENT)["format"].asString(), "navasync.staff_assignment/1");
+  EXPECT_EQ(json(NS_JSON_LEDGER_REPORT)["format"].asString(), "navasync.ledger_line_report/1");
+
+  // Delete the ledger line at -4: the head now lacks evidence (inferred).
+  std::string lowId;
+  for (const auto& l : lines["ledger_lines"].items()) {
+    if (l["position"].asInt() == -4) lowId = l["id"].asString();
+  }
+  ASSERT_FALSE(lowId.empty());
+  ASSERT_EQ(ns_session_edit(s_, 0, (R"({"label":"Delete","operations":[{"op":"delete","id":")" + lowId + R"("}]})").c_str(),
+                            &result),
+            NS_OK)
+      << lastError();
+  takeString(result);
+  auto inferred = [&]() {
+    int n = 0;
+    const auto g = json(NS_JSON_EXTENDED_STAFF_GEOMETRY);
+    for (const auto& h : g["noteheads"].items()) {
+      for (const auto& rl : h["required_ledgers"].items()) n += rl["evidence"].asString() == "inferred";
+    }
+    return n;
+  };
+  EXPECT_EQ(inferred(), 1);
+  // Redetection does not bring it back.
+  ASSERT_EQ(ns_session_recalculate_ledger_lines(s_, 0, 1, &result), NS_OK) << lastError();
+  auto recalc = navasync::parseJson(takeString(result));
+  ASSERT_TRUE(static_cast<bool>(recalc));
+  EXPECT_EQ((*recalc)["suppressed"].asInt(), 1);
+  EXPECT_EQ(json(NS_JSON_LEDGER_LINES)["ledger_lines"].items().size(), 4u);
+  ASSERT_EQ(ns_session_recalculate_ledger_lines(s_, 0, 0, &result), NS_OK) << lastError();
+  takeString(result);
+
+  // Assisted re-addition: a click near the erased line snaps to its ink.
+  const auto& st = b.staff(0);
+  const std::string cx = std::to_string(32 * d), cy = std::to_string(st.lineCenter(4) + 2 * d + 3);
+  auto proposal = navasync::parseJson(
+      takeString(ns_session_assist(s_, 0, (R"({"action":"ledger_line","point":[)" + cx + "," + cy + "]}").c_str())));
+  ASSERT_TRUE(static_cast<bool>(proposal)) << lastError();
+  EXPECT_EQ((*proposal)["format"].asString(), "navasync.proposal/1");
+  EXPECT_EQ((*proposal)["method"].asString(), "ink");
+  ASSERT_EQ((*proposal)["links"].items().size(), 1u);
+  const auto& bb = (*proposal)["symbol"]["bounds"];
+  const auto& link = (*proposal)["links"].items()[0];
+  std::string add = R"({"label":"Add ledger line","operations":[{"op":"add","type":"ledger_line","bounds":{"x":)" +
+                    std::to_string(bb["x"].asInt()) + R"(,"y":)" + std::to_string(bb["y"].asInt()) + R"(,"width":)" +
+                    std::to_string(bb["width"].asInt()) + R"(,"height":)" + std::to_string(bb["height"].asInt()) +
+                    R"(},"staff_index":0,"allow_duplicate":true},{"op":"relate","from":"$0","to":")" +
+                    link["to"].asString() + R"("}]})";
+  EXPECT_EQ(link["from"].asString(), "$new");
+  ASSERT_EQ(ns_session_edit(s_, 0, add.c_str(), &result), NS_OK) << lastError();
+  takeString(result);
+  EXPECT_EQ(inferred(), 0);
+  int manual = 0;
+  const auto withManual = json(NS_JSON_LEDGER_LINES);
+  for (const auto& l : withManual["ledger_lines"].items()) {
+    if (l["provenance"].asString() == "manual") {
+      ++manual;
+      EXPECT_EQ(l["position"].asInt(), -4);
+      EXPECT_EQ(l["noteheads"].items().size(), 1u);
+    }
+  }
+  EXPECT_EQ(manual, 1);
+  // Undo/redo.
+  ASSERT_EQ(ns_session_undo(s_, 0, &result), NS_OK);
+  EXPECT_EQ(takeString(result), "Add ledger line");
+  EXPECT_EQ(inferred(), 1);
+  ASSERT_EQ(ns_session_redo(s_, 0, &result), NS_OK);
+  takeString(result);
+  EXPECT_EQ(inferred(), 0);
+
+  // A ledger parameter reruns stage 13 only; the corrections survive.
+  ASSERT_EQ(ns_session_set_parameter(s_, "ledger.min_confidence", "0.35"), NS_OK) << lastError();
+  EXPECT_NE(ns_session_stage_state(s_, 0, NS_STAGE_LEDGER_LINES), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_BARLINES), NS_STATE_COMPLETED);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_LEDGER_LINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  const auto rerunDoc = json(NS_JSON_LEDGER_LINES);
+  const auto& rerun = rerunDoc["ledger_lines"].items();
+  EXPECT_EQ(rerun.size(), 5u);
+  manual = 0;
+  for (const auto& l : rerun) manual += l["provenance"].asString() == "manual";
+  EXPECT_EQ(manual, 1);
+  EXPECT_EQ(ns_session_set_parameter(s_, "ledger.min_confidence", "3"), NS_ERR_INVALID_ARGUMENT);
+  // Bad requests fail cleanly.
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"ledger_line"})"), nullptr);
+  EXPECT_EQ(ns_session_assist(s_, 0, R"({"action":"ledger_line","point":[-4,-4]})"), nullptr);
+  EXPECT_EQ(ns_session_recalculate_ledger_lines(nullptr, 0, 1, &result), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_recalculate_ledger_lines(s_, 5, 1, &result), NS_ERR_INVALID_ARGUMENT);
+
+  // Export: the five step-14 files and two overlays.
+  const fs::path out = dir_ / "ledger_export";
+  fs::remove_all(out);
+  ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 0, 1), NS_OK) << lastError();
+  for (const char* name : {"recognized_ledger_lines.json", "ledger_line_associations.json",
+                           "extended_staff_geometry.json", "staff_assignment_report.json",
+                           "ledger_line_recognition_report.json", "14_ledger_lines.png",
+                           "14_extended_staff_geometry.png"}) {
     EXPECT_TRUE(fs::exists(out / "recognition" / name)) << name;
   }
 }
