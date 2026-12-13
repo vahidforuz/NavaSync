@@ -174,6 +174,11 @@ struct InterpretedNote {
   // Manual correction.
   bool manual_override = false;
   bool verified = false;
+  /// Step 16.6: inserted by the user in the digital score (no notehead in
+  /// the image; `notehead` is the "E" event id).
+  bool inserted = false;
+  /// Step 16.6: accidental the user asked to show (-2..2, 0 = natural sign).
+  std::optional<int> written_accidental;
   /// The automatic reading when an override or verification replaces it.
   std::optional<std::string> automatic_name;
 

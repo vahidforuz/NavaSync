@@ -57,6 +57,7 @@ add_library(navasync_core
   src/correction/correction_persistence.cpp
   src/correction/correction_json.cpp
   src/correction/ledger_correction.cpp
+  src/correction/music_edit.cpp
   src/pipeline/omr_pipeline.cpp
   src/pipeline/page_json.cpp
   src/pipeline/artifacts.cpp

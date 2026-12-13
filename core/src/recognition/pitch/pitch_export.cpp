@@ -142,6 +142,10 @@ void writeNote(JsonWriter& w, const InterpretedNote& n) {
   else w.null();
   w.field("status", std::string(toString(n.status)));
   w.field("manual_override", n.manual_override);
+  w.field("inserted", n.inserted);
+  w.key("written_accidental");
+  if (n.written_accidental) w.value(static_cast<std::int64_t>(*n.written_accidental));
+  else w.null();
   w.field("manually_verified", n.verified);
   optStr(w, "automatic_display_name", n.automatic_name);
   w.field("confidence", n.confidence, 3);

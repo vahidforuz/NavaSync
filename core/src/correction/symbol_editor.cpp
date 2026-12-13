@@ -117,7 +117,7 @@ bool isSymbolKind(SymbolType t) {
   return t == SymbolType::kNotehead || t == SymbolType::kStem || t == SymbolType::kBeam || t == SymbolType::kFlag ||
          t == SymbolType::kClef || t == SymbolType::kRest || t == SymbolType::kAccidental || t == SymbolType::kBarline ||
          t == SymbolType::kRepeatDot || t == SymbolType::kLedgerLine || t == SymbolType::kAugmentationDot ||
-         isSignatureCorrection(t);
+         t == SymbolType::kMusicalEvent || isSignatureCorrection(t);
 }
 
 /// Identity of an issue, to tell new errors from existing ones.
@@ -391,9 +391,11 @@ void CorrectionDraft::record(GraphChange change) {
   changes_.push_back(std::move(change));
 }
 
-Result<SymbolId> CorrectionDraft::add(MusicalSymbol s, bool allow_duplicate, bool detected) {
+Result<SymbolId> CorrectionDraft::add(MusicalSymbol s, bool allow_duplicate, bool detected,
+                                      std::optional<SymbolId> preferred) {
   if (!isSymbolKind(s.type)) return makeError(ErrorCode::kInvalidArgument, "unsupported symbol type for addition");
-  if (s.bounds.width <= 0 || s.bounds.height <= 0) {
+  // Events inserted in the digital score have no image evidence (empty box).
+  if (s.type != SymbolType::kMusicalEvent && (s.bounds.width <= 0 || s.bounds.height <= 0)) {
     return makeError(ErrorCode::kInvalidArgument, "the symbol needs a non-empty bounding box");
   }
   const int staves = static_cast<int>(editor_->context_.staves.staves.size());
@@ -409,7 +411,8 @@ Result<SymbolId> CorrectionDraft::add(MusicalSymbol s, bool allow_duplicate, boo
                        "duplicate: the new " + std::string(toString(s.type)) + " overlaps " + list);
     }
   }
-  s.id = editor_->allocateId(s.type);
+  if (preferred && (preferred->type != s.type || graph_.find(*preferred))) preferred.reset();
+  s.id = editor_->allocateId(s.type, preferred);
   s.page_index = editor_->context_.page_index;
   if (detected) {
     s.origin = SymbolOrigin::kAutomatic;
@@ -430,7 +433,8 @@ Status CorrectionDraft::update(MusicalSymbol s) {
   if (s.type != old->type) {
     return makeError(ErrorCode::kInvalidArgument, "the type of " + s.id.str() + " cannot change; delete and add instead");
   }
-  if (s.bounds.width <= 0 || s.bounds.height <= 0) {
+  // Events inserted in the digital score have no image evidence (empty box).
+  if (s.type != SymbolType::kMusicalEvent && (s.bounds.width <= 0 || s.bounds.height <= 0)) {
     return makeError(ErrorCode::kInvalidArgument, "the symbol needs a non-empty bounding box");
   }
   const int staves = static_cast<int>(editor_->context_.staves.staves.size());
@@ -551,8 +555,12 @@ CorrectionEditor::CorrectionEditor(SymbolGraph automatic, CorrectionContext cont
 
 CorrectionDraft CorrectionEditor::begin(std::string label) { return CorrectionDraft(*this, std::move(label)); }
 
-SymbolId CorrectionEditor::allocateId(SymbolType type) {
+SymbolId CorrectionEditor::allocateId(SymbolType type, std::optional<SymbolId> preferred) {
   const auto t = static_cast<std::size_t>(type) % 16;
+  if (preferred) {
+    next_manual_[t] = std::max(next_manual_[t], preferred->index);
+    return *preferred;
+  }
   std::uint32_t next = std::max(next_manual_[t], kManualIdBase);
   for (const auto& s : graph_.symbols()) {
     if (s.type == type && s.id.index > next) next = s.id.index;

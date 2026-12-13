@@ -452,7 +452,9 @@ class Reconciler {
       if (used_.contains(d)) continue;
       if (draft_.remove(d)) ++sum_.duplicates;
     }
-    auto id = draft_.add(s, true, stored.origin == SymbolOrigin::kAutomatic);
+    // Inserted musical events have no detection to match: they keep their id.
+    auto id = draft_.add(s, true, stored.origin == SymbolOrigin::kAutomatic,
+                         stored.type == SymbolType::kMusicalEvent ? std::optional<SymbolId>(stored.id) : std::nullopt);
     if (!id) {
       sum_.review.push_back(note("review_missing", stored.id.str() + " could not be restored: " + id.error().message,
                                  {stored.id}));

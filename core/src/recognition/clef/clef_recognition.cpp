@@ -96,6 +96,85 @@ ClefRecognizer::ClefRecognizer(ClefRecognitionConfig config) : config_(config) {
 
 namespace {
 
+/// The page without staff lines, for clef segmentation. Removes, on each
+/// staff line, the vertical black runs of the binary page no taller than a
+/// line (plus blur): a symbol crossing the line keeps its pixels, so no gap
+/// healing is needed. Unlike the general staff removal (step 5), which
+/// keeps line pixels near symbols, this leaves no line stubs joining a clef
+/// to the system barline or to the key signature (common on photographed
+/// pages, where the lines are locally thicker than their mean).
+cv::Mat lineFreeImage(const cv::Mat& binary, const StaffDetectionResult& staves) {
+  cv::Mat out = binary.clone();
+  const int rows = out.rows, cols = out.cols;
+  struct Run {
+    int x, a, b;
+  };
+  std::vector<Run> erased;
+  for (const Staff& staff : staves.staves) {
+    const double d = staff.geometry.interline;
+    const double t = std::max(1.0, staff.geometry.line_thickness);
+    if (d <= 0) continue;
+    const int reach = static_cast<int>(std::ceil(t / 2 + std::max(2.0, 0.15 * d)));
+    const int maxRun = static_cast<int>(std::lround(std::max(1.8 * t, t + 0.25 * d)));
+    const int margin = static_cast<int>(std::lround(d));
+    const int x0 = std::max(0, staff.geometry.left - margin), x1 = std::min(cols - 1, staff.geometry.right + margin);
+    for (int step = 0; step <= 8; step += 2) {
+      for (int x = x0; x <= x1; ++x) {
+        const int yc = static_cast<int>(std::lround(staff.yForStep(step, x)));
+        const int lo = std::max(0, yc - reach), hi = std::min(rows - 1, yc + reach);
+        for (int y = lo; y <= hi; ++y) {
+          if (!out.at<unsigned char>(y, x)) continue;
+          int a = y, b = y;
+          while (a > 0 && out.at<unsigned char>(a - 1, x)) --a;
+          while (b + 1 < rows && out.at<unsigned char>(b + 1, x)) ++b;
+          if (b - a + 1 <= maxRun) {
+            for (int k = a; k <= b; ++k) out.at<unsigned char>(k, x) = 0;
+            erased.push_back({x, a, b});
+          }
+          y = b;
+        }
+      }
+    }
+  }
+  // A symbol crossing a line (also diagonally) continues just above and just
+  // below the erased run: put the run back. Bare line stubs stay erased.
+  auto inkNear = [&](int y, int x) {
+    if (y < 0 || y >= rows) return false;
+    for (int dx = -2; dx <= 2; ++dx) {
+      const int xx = x + dx;
+      if (xx >= 0 && xx < cols && out.at<unsigned char>(y, xx)) return true;
+    }
+    return false;
+  };
+  std::vector<Run> restore;
+  for (const Run& r : erased) {
+    if (inkNear(r.a - 1, r.x) && inkNear(r.b + 1, r.x)) restore.push_back(r);
+  }
+  for (const Run& r : restore) {
+    for (int k = r.a; k <= r.b; ++k) out.at<unsigned char>(k, r.x) = 255;
+  }
+  // System barlines and braces (vertical runs longer than any clef stroke,
+  // > 8.5 interlines): a clef touching the barline at the system start
+  // would otherwise be one component with it.
+  double d = staves.global_interline;
+  if (d <= 0 && !staves.staves.empty()) d = staves.staves.front().geometry.interline;
+  if (d > 0) {
+    const int longRun = static_cast<int>(std::lround(8.5 * d));
+    for (int x = 0; x < cols; ++x) {
+      for (int y = 0; y < rows; ++y) {
+        if (!out.at<unsigned char>(y, x)) continue;
+        int b = y;
+        while (b + 1 < rows && out.at<unsigned char>(b + 1, x)) ++b;
+        if (b - y + 1 > longRun) {
+          for (int k = y; k <= b; ++k) out.at<unsigned char>(k, x) = 0;
+        }
+        y = b;
+      }
+    }
+  }
+  return out;
+}
+
 struct Component {
   cv::Rect box;
   int area = 0;
@@ -110,7 +189,37 @@ class Recognizer {
 
   ClefRecognitionResult run() {
     ClefRecognitionResult result;
-    healed_ = in_.staff_mask.empty() ? in_.staff_removed : healStaffGaps(in_.staff_removed, in_.staff_mask);
+    std::vector<Clef> clefs;
+    // Pass 1: the staff-removed page with gaps healed (clean pages).
+    segment(in_.staff_mask.empty() ? in_.staff_removed : healStaffGaps(in_.staff_removed, in_.staff_mask));
+    detect(result, clefs, {});
+    // Pass 2, for staves still without a clef at their start: the page with
+    // the staff lines cut from the binary image and barlines/braces
+    // removed. On photographed pages the step-5 removal keeps line stubs
+    // that join the clef to the system barline or the key signature, so
+    // pass 1 sees one large non-clef shape there.
+    std::vector<int> missing;
+    for (std::size_t k = 0; k < in_.staves.staves.size(); ++k) {
+      const Staff& staff = in_.staves.staves[k];
+      const bool found = std::any_of(clefs.begin(), clefs.end(), [&](const Clef& c) {
+        return c.staff_index == static_cast<int>(k) &&
+               c.bounds.x <= staff.geometry.left + 8 * staff.geometry.interline;
+      });
+      if (!found) missing.push_back(static_cast<int>(k));
+    }
+    if (!missing.empty() && !in_.binary.empty()) {
+      segment(lineFreeImage(in_.binary, in_.staves));
+      recovery_ = true;
+      detect(result, clefs, missing);
+      recovery_ = false;
+    }
+    finish(result, clefs);
+    return result;
+  }
+
+  void segment(const cv::Mat& image) {
+    healed_ = image;
+    comps_.clear();
     cv::Mat stats, centroids;
     const int n = cv::connectedComponentsWithStats(healed_, labels_, stats, centroids, 8, CV_32S);
     for (int i = 1; i < n; ++i) {
@@ -118,6 +227,11 @@ class Recognizer {
                                  stats.at<int>(i, cv::CC_STAT_WIDTH), stats.at<int>(i, cv::CC_STAT_HEIGHT)),
                         stats.at<int>(i, cv::CC_STAT_AREA), i});
     }
+  }
+
+  /// Seeds and evaluates groups of the current segmentation. With `only`
+  /// non-empty, accepts start-of-staff clefs on those staves only.
+  void detect(ClefRecognitionResult& result, std::vector<Clef>& clefs, const std::vector<int>& only) {
     // Seeds: tall parts near a staff, largest first.
     std::vector<std::size_t> seeds;
     for (std::size_t i = 0; i < comps_.size(); ++i) {
@@ -125,26 +239,33 @@ class Recognizer {
       const cv::Point2d centre = detail::rectCenter(c.box);
       const int staff = nearestStaff(in_.staves, centre, 3.0);
       if (staff < 0) continue;
-      const double d = in_.staves.staves[static_cast<std::size_t>(staff)].geometry.interline;
+      const Staff& st = in_.staves.staves[static_cast<std::size_t>(staff)];
+      const double d = st.geometry.interline;
       if (c.box.height < cfg_.min_part_height * d || c.box.height > 10 * d || c.box.width > 4 * d) continue;
+      if (!only.empty() && (std::find(only.begin(), only.end(), staff) == only.end() ||
+                            c.box.x > st.geometry.left + 8 * d)) {
+        continue;
+      }
       seeds.push_back(i);
     }
     std::sort(seeds.begin(), seeds.end(), [&](std::size_t p, std::size_t q) { return comps_[p].area > comps_[q].area; });
     std::vector<bool> used(comps_.size(), false);
-    std::vector<Clef> clefs;
     for (std::size_t s : seeds) {
       if (used[s]) continue;
       std::vector<std::size_t> group = grow(s, used);
       ClefCandidate c;
       std::optional<Clef> clef = evaluate(group, c);
+      if (clef && !only.empty() && std::find(only.begin(), only.end(), clef->staff_index) == only.end()) {
+        c.accepted = false;
+        c.rejection = "second pass: staff already has a clef";
+        clef.reset();
+      }
       if (clef) {
         for (std::size_t g : group) used[g] = true;
         clefs.push_back(std::move(*clef));
       }
       if (c.accepted || cfg_.keep_rejected) result.candidates.push_back(std::move(c));
     }
-    finish(result, clefs);
-    return result;
   }
 
  private:
@@ -175,7 +296,8 @@ class Recognizer {
     for (std::size_t i = 0; i < comps_.size(); ++i) {
       if (used[i] || std::find(group.begin(), group.end(), i) != group.end()) continue;
       const cv::Rect b = comps_[i].box;
-      if (b.width > 0.6 * d || b.height > 0.6 * d) continue;
+      // Pass 2: dots touching a staff line keep a short line remnant.
+      if (b.width > 0.6 * d || b.height > (recovery_ ? 1.0 : 0.6) * d) continue;
       if ((b & zone) != b) continue;
       group.push_back(i);
     }
@@ -218,10 +340,10 @@ class Recognizer {
     std::vector<cv::Point2d> dots;
     for (std::size_t g : group) {
       const cv::Rect b = comps_[g].box;
-      if (b.width > 0.6 * d || b.height > 0.6 * d || b.width < 0.12 * d) continue;
+      if (b.width > 0.6 * d || b.height > (recovery_ ? 1.0 : 0.6) * d || b.width < 0.12 * d) continue;
       if (b.x < box.x + 0.55 * box.width) continue;
       const double aspect = static_cast<double>(b.width) / b.height;
-      if (aspect < 0.6 || aspect > 1.6) continue;
+      if (aspect < (recovery_ ? 0.45 : 0.6) || aspect > 1.6) continue;
       dots.push_back(detail::rectCenter(b));
     }
     // A pair of dots one interline apart.
@@ -328,6 +450,15 @@ class Recognizer {
         else {
           yRef = box.y + 0.19 * box.height;
           refQuality = 0.7;
+          // One dot (the other lost to a staff line or merged with it): the
+          // dots straddle the reference line, so the line is half an
+          // interline above or below it; take the side nearer the body
+          // estimate.
+          if (recovery_ && dots.size() == 1) {
+            const double up = dots[0].y - d / 2, down = dots[0].y + d / 2;
+            yRef = std::abs(up - yRef) <= std::abs(down - yRef) ? up : down;
+            refQuality = 0.8;
+          }
         }
         break;
       case ClefShape::kC: yRef = box.y + box.height / 2.0; break;
@@ -408,6 +539,7 @@ class Recognizer {
   const NoteheadDetectionResult& nh_;
   const StemDetectionResult& st_;
   cv::Mat healed_, labels_;
+  bool recovery_ = false;  ///< pass 2 (line-free segmentation at staff starts)
   std::vector<Component> comps_;
 };
 

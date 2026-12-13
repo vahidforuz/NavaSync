@@ -60,6 +60,12 @@ flutter run -d linux
 No developer-specific path is compiled in. The library checks its ABI version
 (`ns_abi_version()`) at load time.
 
+**Rebuild the bundle after pulling engine or Dart changes.** An old
+`build/linux/x64/release/bundle` carries its own matching older Dart code and
+`lib/libnavasync_c.so`, so it starts without any error but shows the older
+pipeline (for example only Steps 1–13). `flutter build linux --release`
+refreshes both. See `docs/OMR_PIPELINE_AUDIT_REPORT.md`.
+
 ## Threading, memory and errors
 
 * Opening a document, running stages, rendering images and exporting all run
@@ -172,6 +178,114 @@ still load.
 Not verified at application level: the overlays, the inspector, the
 correction controls and the tile were checked only by `flutter analyze` and
 by the pure model tests (`test/duration_model_test.dart`).
+
+## Digital score (step 16.5)
+
+- **Generate Digital Score** (main toolbar, right of the Correct chip and
+  the mode selector) exports the corrected musical data as MusicXML (draft
+  by default) and renders it offline with Verovio on a worker isolate.
+  - It needs Step 16 on at least one page in scope.
+  - Unresolved durations or contexts do not disable it.
+- **Mode selector:**
+  - *Original*: the page without overlays.
+  - *Recognition*: the existing views and overlays.
+  - *Digital score*: the rendered notation.
+  - *Side by side*: the recognition view on the left, the digital score on
+    the right, with independent zoom and pan.
+- **Pane toolbar:**
+  - status;
+  - Regenerate;
+  - rendered page ◀ n / N ▶;
+  - zoom, Fit width, Fit page;
+  - Export (MusicXML, or MusicXML + SVG pages and render reports);
+  - settings: draft or strict, all pages or current page, automatic
+    regeneration;
+  - diagnostics: recognised, exported, rendered and omitted counts,
+    unresolved pitches and durations, provisional staff-measures, warnings.
+- **Banners:**
+  - draft: "Draft score — recognition is incomplete…";
+  - Outdated, with a Regenerate button.
+- **Selection:**
+  - clicking a rendered note or rest selects its recognised symbol on its
+    scanned page, and the inspector shows pitch and duration;
+  - selecting a symbol highlights its rendered counterpart.
+- **Corrections** are made as usual and mark the score Outdated.
+- **Statuses:**
+  - Not generated, Generating MusicXML, Rendering, Ready, Ready with
+    warnings;
+  - *No renderable musical events*: recognised noteheads gave no rendered
+    note. The explanation is shown and the page stays viewable;
+  - Outdated, Failed.
+- **Diagnostics (ⓘ):**
+  - export policy;
+  - noteheads; pitches resolved, with alternatives, unknown; resolved
+    durations;
+  - exportable, exported, rendered and omitted notes; provisional
+    staff-measures;
+  - omitted notes and rests grouped by reason. Clicking one selects its
+    symbol on the scanned page.
+- **Omission marks:** "N omitted" above measures is off by default (setting
+  ⚙ *Show "N omitted" marks in the score*).
+- **Icons:** toolbar icons are Material icons.
+  - The release build tree-shakes the icon font.
+  - If icons show stray (for example CJK) characters after an update, the
+    build reused a stale font: `rm -rf app/build/flutter_assets` (or
+    `flutter clean`) and rebuild.
+  - `flutter test test/bundle_icons_test.dart` checks the built bundle.
+
+## Editing the digital score (step 16.6)
+
+When Step 16 has completed on the page, a second toolbar row appears in the
+digital score pane:
+
+- Tools: **Select**, **Pan**, **Insert note**, **Insert rest**.
+- Edits: Replace, Convert to rest/note, Delete.
+- Pitch: step, semitone and octave up and down.
+- Settings: duration, accidental and dots.
+- History and files: Undo, Redo, Save.
+- View: clean black-and-white score or editing colours.
+
+A musical property inspector on the right shows the selection, with "Mixed"
+for values that differ.
+
+**Selection**
+
+- Click, Ctrl-click (toggle), Shift-click (range) or drag a rectangle on
+  empty space.
+- Ctrl+A selects all; Escape clears the selection.
+- The selection is shared with the scanned page.
+
+**Dragging**
+
+- Press a selected note and drag it vertically: a ghost note, ledger lines and
+  the proposed pitch follow the pointer, snapped to lines and spaces.
+- Release commits one undoable edit; Escape cancels.
+- Several selected notes move together by the same number of steps, each with
+  its own clef. If any note would become invalid, nothing moves.
+
+**Inserting**
+
+- With an insert tool, a ghost follows the pointer on the staff.
+- Click to insert after the event on the left (or before the first one, or in
+  an empty measure).
+
+**Keyboard** (only while the score has focus)
+
+| Keys | Action |
+|---|---|
+| Delete or Backspace | Delete |
+| Up / Down | One step |
+| Shift+Up / Shift+Down | Semitone |
+| Ctrl+Up / Ctrl+Down | Octave |
+| Ctrl+Z | Undo |
+| Ctrl+Shift+Z or Ctrl+Y | Redo |
+| Ctrl+S | Save |
+
+**Context menu** (right-click on a note or rest): Edit Pitch, Change
+Duration, Change Accidental, Replace Note, Convert, Insert Before/After,
+Delete, Verify, Restore Automatic Recognition.
+
+The score is regenerated automatically 300 ms after each edit.
 
 ## Export
 

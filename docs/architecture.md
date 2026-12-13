@@ -383,3 +383,57 @@ the rendered page and box. Callers:
 
 Dependency and license: `docs/dependencies.md`.
 
+## Digital score workspace (steps 16.5.3–16.5.4)
+
+```text
+AppState ── PreviewController (state/preview_controller.dart; pure logic)
+   │           status, mode, render config, result + source revision
+   │  generatePreview (state/preview_ops.dart)
+   │     Engine.previewMusicXmlAsync ─┐ worker isolates (FFI, no UI blocking)
+   │     Engine.renderPreviewAsync  ──┘ → navasync.preview_render/1 + SVG pages
+   └─ DigitalScorePane (ui/digital_score.dart)
+         SvgScene (preview/svg_scene.dart): Verovio SVG subset → dart:ui paths
+         tap → RenderedScore.hit → source symbol → AppState.select
+```
+
+* The native corrected recognition stays authoritative. MusicXML and SVG are
+  derived and regenerated; they are never edited and never saved in projects
+  (only the preview settings are).
+* SVG display needs no Flutter package. `svg_scene.dart` draws the subset
+  Verovio writes: nested viewBox, `use`, paths, polygons, ellipses and text.
+  Anything else is counted as "not drawn" in the diagnostics.
+* A render records `recognitionRevision`, which is built from the page and
+  correction revisions that every stage run, correction, undo and redo
+  bumps. A later revision marks it Outdated. A render overtaken by a newer
+  one, or by a document change, is discarded.
+* The MusicXML export and the render receive the same request (policy,
+  `omission_marks`). The policy actually used is read back from the export
+  report.
+
+## Musical editing (step 16.6)
+
+The digital score edits the engine's data, never its derived files.
+`Session::musicEdit` (`bindings/c_api/src/music_edit_session.cpp`, C ABI
+`ns_session_music_edit`, ABI 10) turns each request into one
+`CorrectionEditor` transaction.
+
+- **Recognised notes and rests** get pitch, duration and `written_accidental`
+  override attributes.
+- **Inserted events** are `kMusicalEvent` symbols (`E` ids, empty box, no
+  confidence). The pitch stage appends them through `appendInsertedNotes`
+  (`core/src/correction/music_edit.cpp`); the duration stage reads inserted
+  rests like recognised rests.
+
+Undo/redo, project persistence (correction set) and rerun reconciliation are
+the existing correction mechanisms. Restoration keeps inserted ids
+(`CorrectionDraft::add(..., preferred)`).
+
+On the Dart side:
+
+- `MusicEditOps` (state) sends the requests;
+- `ScoreEditController` (pure) holds tools, selection rules and the drag
+  state machine;
+- `SvgScene.staffRegions` provides the rendered staff geometry for snapping,
+  mapped to native staves and measures through the preview source map.
+
+Details: `docs/STEP_16_6_INTERACTIVE_NOTE_EDITING.md`.

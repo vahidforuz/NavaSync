@@ -32,9 +32,13 @@ enum class SymbolType : int {
   kLedgerLine = 11,  // step 14: a ledger line ("G" ids), linked to the noteheads it supports
   kRepeatDot = 12,  // step 12: a dot of a repeat sign, linked to its barline
   kAugmentationDot = 13,  // step 16: a dot lengthening a note or rest ("P" ids)
+  // Step 16.6: a note or rest inserted by the user in the digital score
+  // ("E" ids; subtype "note" or "rest"). It has no image evidence: its box is
+  // empty and its centre only orders it within its staff and measure.
+  kMusicalEvent = 14,
 };
 /// Highest SymbolType value (for iteration over every kind).
-inline constexpr SymbolType kLastSymbolType = SymbolType::kAugmentationDot;
+inline constexpr SymbolType kLastSymbolType = SymbolType::kMusicalEvent;
 
 /// "notehead", "stem", ... (stable, used in JSON).
 std::string_view toString(SymbolType type) noexcept;

@@ -117,6 +117,7 @@ class CorrectionDraft {
  public:
   [[nodiscard]] const SymbolGraph& graph() const noexcept { return graph_; }
   [[nodiscard]] const std::string& label() const noexcept { return label_; }
+  void setLabel(std::string label) { label_ = std::move(label); }
 
   /// Adds a manual symbol: a new id is allocated (origin manual,
   /// user_edited, no confidence). The type must be a symbol kind; `bounds`,
@@ -126,7 +127,11 @@ class CorrectionDraft {
   /// accepted by the user (or is a corrected detection carried over): it
   /// keeps origin automatic, its confidence, user_edited and verified (it
   /// still gets a new id above kManualIdBase).
-  Result<SymbolId> add(MusicalSymbol symbol, bool allow_duplicate = false, bool detected = false);
+  /// `preferred`: keep this id when it is free (restoring a stored symbol
+  /// that has no image evidence to be matched again, e.g. an inserted
+  /// musical event); otherwise a new id is allocated.
+  Result<SymbolId> add(MusicalSymbol symbol, bool allow_duplicate = false, bool detected = false,
+                       std::optional<SymbolId> preferred = std::nullopt);
   /// Replaces the symbol with the same id (type and id cannot change; to
   /// change the type, delete and add). Marks it user_edited.
   Status update(MusicalSymbol symbol);
@@ -214,7 +219,7 @@ class CorrectionEditor {
 
  private:
   friend class CorrectionDraft;
-  SymbolId allocateId(SymbolType type);
+  SymbolId allocateId(SymbolType type, std::optional<SymbolId> preferred = std::nullopt);
   static void applyForward(SymbolGraph& graph, const GraphChange& change);
   static void applyBackward(SymbolGraph& graph, const GraphChange& change);
 

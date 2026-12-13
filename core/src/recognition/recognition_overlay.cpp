@@ -245,6 +245,7 @@ Result<cv::Mat> drawSymbolOverlay(const OverlayBackground& background, const Sym
     cv::line(out, cv::Point2d(a->center), cv::Point2d(b->center), color, 1, cv::LINE_AA);
   }
   for (const auto& s : g.symbols()) {
+    if (s.type == SymbolType::kMusicalEvent) continue;  // inserted in the digital score: not in the image
     const double d = result.interline > 0 ? result.interline : 20.0;
     detail::drawSymbolBox(out, s, d, s.type != SymbolType::kStem);
   }

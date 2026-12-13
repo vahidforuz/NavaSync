@@ -4,6 +4,7 @@
 add_library(navasync_c SHARED
   src/navasync_c.cpp
   src/session.cpp
+  src/music_edit_session.cpp
   src/parameters.cpp
 )
 target_include_directories(navasync_c

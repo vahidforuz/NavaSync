@@ -709,8 +709,12 @@ Result<DurationInterpretation> interpretDurations(const SymbolGraph& graph, cons
     n.duration = std::move(d);
   }
 
-  // Rests.
-  for (const auto* r : graph.ofType(SymbolType::kRest)) {
+  // Rests (recognised, and rests inserted in the digital score, step 16.6).
+  std::vector<const MusicalSymbol*> restSymbols = graph.ofType(SymbolType::kRest);
+  for (const auto* e : graph.ofType(SymbolType::kMusicalEvent)) {
+    if (e->subtype == "rest") restSymbols.push_back(e);
+  }
+  for (const auto* r : restSymbols) {
     if (!alive(r)) continue;
     InterpretedRest ir;
     ir.id = "rest_" + r->id.str();
@@ -741,7 +745,7 @@ Result<DurationInterpretation> interpretDurations(const SymbolGraph& graph, cons
     NoteDuration& d = ir.duration;
     d.type = noteTypeOfRestClass(r->subtype);
     d.status = d.type ? DurationStatus::kResolved : DurationStatus::kUnresolved;
-    if (!d.type) d.warnings.push_back("rest class '" + r->subtype + "' gives no duration");
+    if (!d.type && r->type == SymbolType::kRest) d.warnings.push_back("rest class '" + r->subtype + "' gives no duration");
     if (r->status == RecognitionStatus::kAmbiguous) {
       for (const auto& a : r->alternatives) {
         if (auto t = noteTypeOfRestClass(a.label); t && t != d.type) {

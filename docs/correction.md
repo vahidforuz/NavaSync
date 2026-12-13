@@ -448,6 +448,23 @@ Ledger lines and their relationships are ordinary symbols in the correction
 set. They are therefore saved, restored and reconciled after reprocessing
 like other symbols: a deleted ledger line is not re-added.
 
+## Corrections from the digital score (step 16.5.4)
+
+- Clicking a note or rest in the digital score selects the recognised
+  notehead or rest it comes from.
+- Its pitch and duration corrections are the usual inspector ones:
+  - pitch, octave, alteration;
+  - duration, type, dots;
+  - verify, clear override;
+  - undo and redo.
+- They change the native recognition, which stays authoritative. The
+  digital score is then marked Outdated and is regenerated from the
+  corrected data, either by hand or automatically if enabled.
+- MusicXML and SVG are never edited directly.
+- Omitted notes and rests (no pitch, no duration, no measure) are listed by
+  reason in the digital score diagnostics. Clicking one selects its
+  recognised symbol on its page, ready to correct.
+
 ## Modifying, deleting and verifying symbols
 
 Selection works as in inspection mode: click, Ctrl+click (toggle),
@@ -756,3 +773,21 @@ NAVASYNC_ACCEPTANCE_SCORE=/path/to/score.png \
 ```
 
 Each step prints an `[acceptance] step N: …` line.
+
+## Musical editing in the digital score (step 16.6)
+
+Musical edits are corrections like any other: one transaction per request,
+undo/redo, persistence in the correction set, reconciliation after reruns.
+
+- **Recognised notes and rests** keep their ids. They get pitch overrides,
+  `written_accidental` and duration overrides; `restore` returns them to the
+  automatic reading.
+- **Inserted notes and rests** are `musical_event` symbols (`E` ids) with an
+  empty box and no confidence. They have no image evidence; the page view
+  does not draw them, and their ids survive project reload and reruns.
+- **Converting** a recognised note to a rest (or the reverse) deletes it and
+  inserts an `E` event at its place.
+- **`reset_edits`** removes the page's inserted events and its pitch,
+  duration and accidental edits (it needs `confirm: true` and can be undone).
+
+See `docs/STEP_16_6_INTERACTIVE_NOTE_EDITING.md`.

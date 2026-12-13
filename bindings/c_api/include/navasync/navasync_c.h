@@ -40,13 +40,14 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 9  /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 10 /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
                              5: ledger lines and extended staff geometry (stage 13);
                              6: pitch and octave interpretation (stage 14);
                              7: augmentation dots and durations (stage 15);
                              8: MusicXML preview (step 16.5; additive);
-                             9: SVG rendering of the preview (step 16.5.2; additive) */
+                             9: SVG rendering of the preview (step 16.5.2; additive);
+                             10: musical editing of the digital score (step 16.6; additive) */
 
 typedef int32_t ns_status;
 enum {
@@ -415,6 +416,39 @@ NS_API char* ns_session_event_duration(ns_session* session, int32_t page, const 
 NS_API ns_status ns_session_duration_correction(ns_session* session, int32_t page, const char* request_json,
                                                 char** result_json);
 
+/* Step 16.6: musical editing of the page's notes and rests (needs the
+   'duration' stage). Events are named by their symbol ids: "N12"
+   (recognised note), "R3" (recognised rest), "E5" (inserted note or rest;
+   no image evidence). Each request is ONE correction transaction (one
+   undo/redo step, persisted and kept across recognition reruns); invalid
+   requests change nothing, a multi-event operation is all or nothing.
+   request_json {"op": ..., "validate_only": bool, "label": "..."}:
+     list                             → navasync.music_events/1 (every note
+                                        and rest with pitch, duration,
+                                        staff, measure, order, context);
+     insert_note {staff, measure_id, after|before: id (optional; none: at
+         the end), position (staff position, bottom line 0, with the clef in
+         effect) | step + octave, accidental: context|none|sharp|flat|natural|
+         double_sharp|double_flat | alter, type, dots, tuplet {actual, normal}};
+     insert_rest {staff, measure_id, after|before, type, dots, full_measure};
+     delete {events: [...]};
+     set_pitch {events, step, octave, alter | accidental};
+     move {events, diatonic: n | semitones: n | octaves: n,
+         accidental_policy: context (default; key and measure) | keep};
+     set_accidental {events, accidental: sharp|flat|natural|double_sharp|
+         double_flat|none (none: from the key and the measure)};
+     set_duration {events, type, dots, tuplet (null removes)};
+     replace {event, with: {kind: note|rest, ...as insert}};
+     verify {events};  restore {events} (automatic reading of recognised
+         events); reset_edits {confirm: true} (removes inserted events and
+         pitch/duration/accidental edits of the page).
+   Nothing is guessed: an unknown clef or key asks for an explicit pitch or
+   accidental. *result_json (may be NULL): navasync.music_edit/1 {op, label,
+   created, changed, deleted, warnings, validated_only}. Free with
+   ns_string_free. */
+NS_API ns_status ns_session_music_edit(ns_session* session, int32_t page, const char* request_json,
+                                       char** result_json);
+
 /* Step 16: recalculates the page's durations from the current corrected
    inputs. *result_json (may be NULL): {"notes": {"resolved", "ambiguous",
    "unresolved", "unsupported"}, "rests": {...}, "manual", "measures":
@@ -425,7 +459,11 @@ NS_API ns_status ns_session_recalculate_durations(ns_session* session, int32_t p
    (notes with pitch and duration, rests, clefs, keys, meters, barlines).
    page >= 0: that page; page == -1: every page whose 'duration' stage
    completed, in order (other pages are listed in the report's warnings).
-   request_json (may be NULL): {"policy": "draft" | "strict", "title": "..."}.
+   request_json (may be NULL): {"policy": "draft" | "strict", "title": "...",
+   "omission_marks": true | false (draft: "N omitted" above staff-measures
+   that lost events; default true; the report lists the omissions either way),
+   "color_provisional": true | false (draft: colours provisional events;
+   false gives a clean black score; the map still flags them)}.
      draft  — every event with a known pitch and duration; measures whose
               rhythm is not complete (incomplete, overfilled, not_sequential,
               unknown meter) or that lost events are marked provisional and

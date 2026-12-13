@@ -126,6 +126,9 @@ class Session {
   Result<std::string> recalculatePitches(int page);
   Result<std::string> eventDuration(int page, const std::string& id) const;
   Result<std::string> durationCorrection(int page, const std::string& request);
+  /// Step 16.6: musical editing of notes and rests (one transaction per
+  /// request; "list" returns the editable events). See navasync_c.h.
+  Result<std::string> musicEdit(int page, const std::string& request);
   Result<std::string> recalculateDurations(int page);
   // Step 16.5: MusicXML preview of one page (page >= 0) or of every page
   // whose 'duration' stage completed (page == -1). Request: {"policy":

@@ -1,5 +1,6 @@
 // Clef recognition and staff association (step 9).
 
+#include <opencv2/imgproc.hpp>
 #include <gtest/gtest.h>
 
 #include <map>
@@ -226,4 +227,30 @@ TEST(ClefRecognition, NamesConfigAndStagePlumbing) {
   ASSERT_TRUE(rec.ok());
   ASSERT_EQ(rec->clefs.clefs.size(), 1u);
   EXPECT_EQ(rec->clefs.clefs[0].type, ClefType::kBass);
+}
+
+
+// Regression (Step 13 context fix): on photographed pages the clef at the
+// system start touches the system barline (blur, thick ink), so the first
+// segmentation sees one tall barline-and-clef shape and no clef; every
+// key signature and context of the page then lacked a clef. The staff-start
+// recovery pass cuts the barline away and finds both clefs.
+TEST(ClefRecognition, ClefsTouchingTheSystemBarlineAreRecovered) {
+  auto o = pageOptions(20, 2);
+  o.grand_staff = true;
+  LabeledScoreBuilder b(o);
+  b.clef(0, 110, "treble");
+  b.clef(1, 110, "bass");
+  b.note(0, 400, 4, "filled", 1);
+  b.note(1, 400, 4, "filled", 1);
+  const int top = static_cast<int>(b.stepY(0, 0)), bottom = static_cast<int>(b.stepY(1, 8));
+  auto s = b.finish();
+  int x = 0;
+  for (const auto* c : s.of(GtKind::kClef)) x = std::max(x, c->box.x + 1);
+  cv::line(s.image, {x, top}, {x, bottom}, cv::Scalar(0), 4);
+  const auto r = recognize(s.image);
+  const auto sc = score(s, r);
+  EXPECT_EQ(sc.tp, 2) << describe(sc);
+  EXPECT_EQ(sc.fp, 0) << describe(sc);
+  EXPECT_EQ(sc.accuracy(), 1.0) << describe(sc);
 }

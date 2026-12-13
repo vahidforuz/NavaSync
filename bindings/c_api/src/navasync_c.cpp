@@ -438,6 +438,12 @@ ns_status ns_session_duration_correction(ns_session* session, int32_t page, cons
   return stringResult(result_json, [&] { return session->impl.durationCorrection(page, request_json); });
 }
 
+ns_status ns_session_music_edit(ns_session* session, int32_t page, const char* request_json, char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session || !request_json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(result_json, [&] { return session->impl.musicEdit(page, request_json); });
+}
+
 ns_status ns_session_recalculate_durations(ns_session* session, int32_t page, char** result_json) {
   if (result_json) *result_json = nullptr;
   if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");

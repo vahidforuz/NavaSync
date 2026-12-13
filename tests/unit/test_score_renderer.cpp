@@ -255,3 +255,87 @@ TEST(ScoreRenderer, InvalidAndEmptyInput) {
 
 }  // namespace
 }  // namespace navasync
+
+namespace navasync {
+namespace {
+
+// Preview fix (16.5): the renderer alone, on hand-written MusicXML (no
+// recognition, no exporter). Separates renderer problems from data problems.
+constexpr const char* kKnownGood = R"(<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1"><part-name>Upper</part-name></score-part>
+    <score-part id="P2"><part-name>Lower</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions><key><fifths>-3</fifths></key>
+        <time><beats>3</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <note id="k1"><pitch><step>E</step><alter>-1</alter><octave>5</octave></pitch><duration>2</duration><type>quarter</type></note>
+      <note id="k2"><pitch><step>F</step><octave>5</octave></pitch><duration>1</duration><type>eighth</type><beam number="1">begin</beam></note>
+      <note id="k3"><pitch><step>G</step><octave>5</octave></pitch><duration>1</duration><type>eighth</type><beam number="1">end</beam></note>
+      <note id="k4"><rest/><duration>2</duration><type>quarter</type></note>
+    </measure>
+    <measure number="2">
+      <note id="k5"><pitch><step>B</step><alter>0</alter><octave>4</octave></pitch><duration>3</duration><type>quarter</type><dot/><accidental>natural</accidental></note>
+      <note id="k6"><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><type>eighth</type></note>
+      <note id="k7"><pitch><step>D</step><alter>1</alter><octave>5</octave></pitch><duration>2</duration><type>quarter</type><accidental>sharp</accidental></note>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="1">
+      <attributes><divisions>2</divisions><key><fifths>-3</fifths></key>
+        <time><beats>3</beats><beat-type>4</beat-type></time><clef><sign>F</sign><line>4</line></clef></attributes>
+      <note id="k8"><pitch><step>E</step><alter>-1</alter><octave>3</octave></pitch><duration>4</duration><type>half</type></note>
+      <note id="k9"><rest/><duration>2</duration><type>quarter</type></note>
+    </measure>
+    <measure number="2">
+      <note id="k10"><pitch><step>G</step><octave>2</octave></pitch><duration>6</duration><type>half</type><dot/></note>
+    </measure>
+  </part>
+</score-partwise>)";
+
+int countOf(const std::string& s, const std::string& what) { return test::count(s, what); }
+
+TEST(ScoreRenderer, KnownGoodMusicXmlRendersRealNotesDirectly) {
+  auto r = renderer();
+  ASSERT_TRUE(r);
+  std::vector<std::string> ids;
+  for (int i = 1; i <= 10; ++i) ids.push_back("k" + std::to_string(i));
+  auto out = r->render(kKnownGood, RenderOptions{}, ids);
+  ASSERT_TRUE(out) << out.error().message;
+  ASSERT_EQ(out->pages.size(), 1u);
+  const std::string& svg = out->pages[0].svg;
+  // Exactly the written content, not merely a non-empty SVG.
+  EXPECT_EQ(countOf(svg, "class=\"note\""), 8);
+  EXPECT_EQ(countOf(svg, "class=\"rest\""), 2);
+  EXPECT_EQ(countOf(svg, "class=\"clef\""), 2);
+  EXPECT_EQ(countOf(svg, "class=\"keySig\""), 2);
+  EXPECT_EQ(countOf(svg, "class=\"meterSig\""), 2);
+  EXPECT_EQ(countOf(svg, "class=\"measure\""), 2);
+  EXPECT_EQ(countOf(svg, "class=\"dots\""), 2);
+  EXPECT_EQ(countOf(svg, "class=\"beam\""), 1);
+  EXPECT_GE(countOf(svg, "class=\"accid\""), 2);  // natural and sharp (plus the written flat if shown)
+  EXPECT_EQ(countOf(svg, "class=\"notehead\""), 8);
+  EXPECT_EQ(countOf(svg, "class=\"stem\""), 8);  // every note here has a stem
+  // Every glyph reference resolves to a definition in the same SVG.
+  std::size_t refs = 0;
+  for (auto p = svg.find("xlink:href=\"#"); p != std::string::npos; p = svg.find("xlink:href=\"#", p + 1)) {
+    const auto start = p + 13;
+    const std::string id = svg.substr(start, svg.find('"', start) - start);
+    EXPECT_NE(svg.find("id=\"" + id + "\""), std::string::npos) << id;
+    ++refs;
+  }
+  EXPECT_GT(refs, 10u);
+  // Every requested id was found on page 1, inside the page.
+  ASSERT_EQ(out->elements.size(), ids.size());
+  for (const auto& e : out->elements) {
+    EXPECT_EQ(e.page, 1) << e.id;
+    ASSERT_TRUE(e.box) << e.id;
+    EXPECT_GT(e.box->x, 0) << e.id;
+    EXPECT_LT(e.box->x + e.box->width, out->pages[0].width) << e.id;
+  }
+}
+
+}  // namespace
+}  // namespace navasync

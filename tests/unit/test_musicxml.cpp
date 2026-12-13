@@ -147,6 +147,71 @@ TEST(MusicXml, UnknownPitchAndDurationAreOmittedNeverInvented) {
   EXPECT_EQ(count(strict.musicxml, "color="), 0);
 }
 
+// Preview fix (16.5): draft eligibility is per event. A note with a pitch
+// and a duration is exported whatever its measure or neighbours look like.
+TEST(MusicXml, DraftExportsEveryValidNoteWhateverItsMeasure) {
+  Page p;
+  p.measure("M1", 0, 0, 100, 0, "incomplete");
+  p.measure("M2", 0, 100, 200, 0, "overfilled");
+  p.measure("M3", 0, 200, 300, 0, "unresolved_events");
+  p.ctx(0, "M1", 0, "treble", std::nullopt, std::nullopt);  // key and meter unknown
+  p.note(0, "M1", 10, 0, 0, 4, Page::dur(NoteType::kQuarter));
+  for (int i = 0; i < 5; ++i) p.note(0, "M2", 110 + 10 * i, i, 0, 4, Page::dur(NoteType::kQuarter));
+  auto& manual = p.note(0, "M3", 210, 4, 0, 4, Page::dur(NoteType::kQuarter, 1));
+  manual.manual_override = true;
+  auto& unknown = p.note(0, "M3", 230, 0, 0, 4, Page::dur(NoteType::kQuarter));
+  unknown.step.reset();
+  unknown.status = PitchStatus::kUnresolved;
+  const auto draft = run(p);
+  EXPECT_EQ(draft.notes, 7);
+  EXPECT_EQ(count(draft.musicxml, "<note"), 7);
+  ASSERT_EQ(draft.omitted.size(), 1u);
+  EXPECT_EQ(draft.omitted[0].id, unknown.id);
+  EXPECT_EQ(draft.omitted[0].staff_index, 0);
+  EXPECT_EQ(draft.omitted[0].measure_id, "M3");
+  EXPECT_NE(draft.omitted[0].reason.find("pitch unknown"), std::string::npos);
+  EXPECT_EQ(draft.provisional_measures.size(), 3u);
+  EXPECT_EQ(count(draft.musicxml, "<time"), 0);  // unknown meter: none invented
+  EXPECT_EQ(count(draft.musicxml, "<key>"), 0);
+  EXPECT_EQ(count(draft.musicxml, "<dot/>"), 1);
+  // Strict keeps none of these provisional measures' notes.
+  EXPECT_EQ(run(p, MusicXmlPolicy::kStrict).notes, 0);
+}
+
+TEST(MusicXml, EventsWithoutAMeasureAreReportedNotDropped) {
+  Page p;
+  p.measure("M1", 0, 0, 100);
+  p.ctx(0, "M1", 0, "treble", 0, Meter{1, 4});
+  p.note(0, "M1", 10, 0, 0, 4, Page::dur(NoteType::kQuarter));
+  auto& loose = p.note(0, "", 150, 2, 0, 4, Page::dur(NoteType::kQuarter));
+  const std::string looseId = loose.id;
+  const auto x = run(p);
+  EXPECT_EQ(x.notes, 1);
+  ASSERT_EQ(x.omitted.size(), 1u);
+  EXPECT_EQ(x.omitted[0].id, looseId);
+  EXPECT_EQ(x.omitted[0].reason, "no staff or measure association");
+}
+
+TEST(MusicXml, OmissionMarksCanBeLeftOutOfTheScore) {
+  Page p;
+  p.measure("M1", 0, 0, 100, 0, "unresolved_events");
+  p.ctx(0, "M1", 0, "treble", 0, Meter{4, 4});
+  auto& unknown = p.note(0, "M1", 10, 0, 0, 4, Page::dur(NoteType::kQuarter));
+  unknown.step.reset();
+  unknown.status = PitchStatus::kUnresolved;
+  const std::string unknownId = unknown.id;  // the reference does not survive the next note
+  p.note(0, "M1", 30, 2, 0, 4, Page::dur(NoteType::kHalf));
+  MusicXmlOptions o;
+  o.omission_marks = false;
+  const auto r = exportMusicXml({p.input()}, o);
+  ASSERT_TRUE(r);
+  EXPECT_EQ(count(r->musicxml, "omitted"), 0);
+  EXPECT_EQ(r->notes, 1);
+  ASSERT_EQ(r->omitted.size(), 1u);  // still reported
+  EXPECT_NE(r->report_json.find(unknownId), std::string::npos);
+  EXPECT_NE(run(p).musicxml.find("1 omitted"), std::string::npos);  // default: marked
+}
+
 TEST(MusicXml, StrictSkipsNonSequentialMeasuresDraftMarksThem) {
   Page p;
   p.measure("M1", 0, 0, 100, 0, "complete");

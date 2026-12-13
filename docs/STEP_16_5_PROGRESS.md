@@ -4,8 +4,8 @@
 |---|---|
 | 16.5.1 Basic MusicXML generation | **Done** (implemented and unit-tested) |
 | 16.5.2 Offline notation rendering | **Done** (implemented and unit-tested; real Verovio output) |
-| 16.5.3 Flutter digital score workspace | Not started |
-| 16.5.4 Interactive preview and correction sync | Not started (the source map and Dart model it needs exist) |
+| 16.5.3 Flutter digital score workspace | **Implemented** (pure Dart tests; not verified in the running application) |
+| 16.5.4 Interactive preview and correction sync | **Implemented** for notes and rests (pure Dart tests; not verified in the running application) |
 
 ## 16.5.1 — Basic MusicXML generation
 
@@ -317,3 +317,154 @@ and resources are described in `docs/dependencies.md` (Verovio section).
 
 **Remaining tasks:** none for 16.5.2. 16.5.3 (Flutter workspace) can use
 `Engine.renderPreview`, `renderedSvg` and `RenderedScore`.
+
+## 16.5.3 — Flutter digital score workspace
+
+**Audit at the start:**
+
+- 16.5.1 and 16.5.2 were present and working: 562/562 C++ tests (26 C API
+  tests); the CLI renders real notation.
+- 16.5.3 and 16.5.4 were missing.
+- The working tree does **not** contain the later Step 13 context fix or the
+  pipeline-audit Dart changes (no `clef_export.cpp`, no `field_status`, no
+  `pipelineSteps`). Those live on other branches.
+
+**Implementation**
+
+* `preview/svg_scene.dart`:
+  * Verovio's SVG is drawn with `dart:ui` paths; no package and no network
+    are needed.
+  * Handled: a minimal XML parser, all SVG path commands, translate, scale,
+    rotate and matrix transforms, nested viewBox, `use`, fill and
+    currentColor, Verovio's stroke rule and hidden placeholders.
+  * The drawing is recorded once into a picture and replayed.
+* `state/preview_controller.dart`:
+  * modes Original, Recognition, Digital score and Side by side;
+  * states Not generated, Generating MusicXML, Rendering, Ready, Ready with
+    warnings, Outdated and Failed;
+  * diagnostics: recognised, exported, rendered and omitted notes and rests,
+    unresolved pitches and durations, provisional staff-measures, warnings,
+    and the draft banner;
+  * protection against stale results;
+  * persisted settings: mode, fit, policy, render options, scope and
+    automatic regeneration.
+* `state/preview_ops.dart`:
+  * `generatePreview` runs on worker isolates
+    (`Engine.previewMusicXmlAsync`, `renderPreviewAsync`);
+  * `recognitionRevision` drives outdating;
+  * selection links and export.
+* `ui/digital_score.dart`:
+  * **Generate Digital Score** / Regenerate;
+  * mode selector;
+  * pane toolbar: status, rendered page navigation, zoom, fit width or page,
+    Export MusicXML, Export MusicXML + SVG, settings (draft/strict, all
+    pages or current page, automatic regeneration), diagnostics;
+  * outdated and draft banners;
+  * an explicit message when nothing can be rendered;
+  * independent zoom and pan (its own `TransformationController`).
+* `ui/viewer.dart`:
+  * Original mode shows the page without overlays;
+  * Side by side puts the recognition pane on the left and the digital score
+    on the right.
+* `ui/workspace.dart`: the main toolbar has the mode selector and the
+  Generate Digital Score button.
+* Draft is the default policy. The button is enabled as soon as one page in
+  scope has Step 16 results, even with unresolved durations or contexts.
+
+## 16.5.4 — Interactive preview and correction sync
+
+* **Rendered → recognised:**
+  * a click resolves to the render-map entry: MusicXML id, SVG id,
+    interpreted note or rest id, source symbol, scanned page, staff and
+    measure;
+  * the app switches to the scanned page and selects the notehead or rest
+    symbol;
+  * the inspector, with the existing pitch and duration inspectors, shows
+    its properties.
+  * Identical repeated notes stay separate: they are found by box, not by
+    pitch or order.
+* **Recognised → rendered:** selecting a symbol highlights its rendered
+  counterpart and shows its rendered page. Omitted or unmapped symbols
+  highlight nothing.
+* **Corrections:**
+  * the existing native corrections (pitch, octave, alteration, duration,
+    note type, dots, verification, clear overrides, undo and redo) are made
+    on the selected symbol;
+  * every one bumps the recognition revision, so the preview becomes
+    Outdated; Regenerate, or the optional debounced automatic regeneration,
+    redraws it;
+  * the selected MusicXML id is kept when it still exists.
+  * SVG and MusicXML are never edited.
+
+**Results (actual output; engine rebuilt from this tree):**
+
+Command:
+
+```
+build/default/tools/navasync-cli <score> -o build/preview-16.5/<name> --render-preview
+```
+
+| Score | Export | Render |
+|---|---|---|
+| `test-scores/low_res_violin.png` (single voice) | 91 notes, 6 rests, 25 omitted, 7 provisional | 1 page, 97 events mapped, 0 unmapped |
+| `test-scores/single_page_piano.png` | 260 notes, 10 rests, 0 omitted, 36 provisional | 1 page, 270 mapped, 0 unmapped |
+| `example/BachInvention5.jpg` | 0 notes, 1 rest, 328 omitted (no clef recognised in this tree) | 1 page, 1 mapped |
+
+The violin, piano and first-score SVGs were drawn through
+`svg_scene.dart`, rasterised and inspected:
+
+- the notation is correct, with clefs, keys, meters, beams, flags, dots,
+  accidentals, the tuplet bracket and chords;
+- provisional notes are orange;
+- no element was skipped.
+
+**Tests:**
+
+- C++: 562/562, including 26/26 C API tests (native code unchanged).
+- Pure Dart: 52/52 in 9 files. New:
+  - `svg_scene_test.dart` (6): real page, map boxes against drawn shapes,
+    repeated notes, subset features, malformed input, painting;
+  - `preview_controller_test.dart` (9): states, diagnostics, omissions,
+    empty strict export, failures, outdating, stale-render protection,
+    document change, selection, persistence.
+- `flutter analyze`: clean.
+- No widget or application tests were run, and the app was not launched.
+
+**Remaining:**
+
+- application-level verification;
+- selecting non-note elements;
+- synchronised scrolling in Side by side;
+- Verovio's text font.
+
+## Preview fix (empty digital score, toolbar characters)
+
+Details: `docs/STEP_16_5_PREVIEW_FIX_REPORT.md`.
+
+- **Empty score on `example/BachInvention5.jpg`.**
+  - Cause: Step 9 recognised no clef, so every pitch was unknown and all 328
+    notes were omitted.
+  - The staff-start clef recovery pass was restored. Result: 304 notes
+    exported, rendered and mapped; 23 omitted with reasons.
+- **Characters on the toolbar.**
+  - Cause: a stale tree-shaken MaterialIcons font in the release bundle.
+  - The icons were replaced, the bundle rebuilt, and a guard test added
+    (`test/bundle_icons_test.dart`).
+- **Exporter.** Events without a staff or measure association are now
+  reported as omissions instead of being skipped silently.
+- **Diagnostics.**
+  - new status "No renderable musical events";
+  - diagnostics show the policy, recognition counts and grouped omission
+    reasons; clicking an entry selects the omitted symbol;
+  - "N omitted" marks in the score are optional, off in the app
+    (`omission_marks`).
+- **Tests:** C++ 567/567; pure Dart 59/59 in 11 files; `flutter analyze` clean.
+
+## Continued by Step 16.6
+
+Interactive musical editing of the digital score is tracked in
+`docs/STEP_16_6_PROGRESS.md`.
+
+- Preview requests gain `color_provisional`, so the score can be shown clean
+  (black and white).
+- The C ABI is now version 10. The change is additive: `ns_session_music_edit`.

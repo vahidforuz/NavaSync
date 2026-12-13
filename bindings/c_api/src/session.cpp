@@ -15,6 +15,7 @@
 #include "navasync/common/logging.hpp"
 #include "navasync/correction/correction_json.hpp"
 #include "navasync/correction/manual_symbols.hpp"
+#include "navasync/correction/music_edit.hpp"
 #include "navasync/correction/region_recognition.hpp"
 #include "navasync/io/json_reader.hpp"
 #include "navasync/io/json_writer.hpp"
@@ -945,8 +946,12 @@ Result<PitchInterpretation> Session::pitchesLocked(int page) const {
   const MeasureStructure measures = measuresLocked(page);
   PitchInterpretationConfig cfg = config_.pitch;
   cfg.ledger_evidence_expected = d.stages[NS_STAGE_LEDGER_LINES].state == NS_STATE_COMPLETED;
-  return interpretPitches(rec.graph, d.staves, d.deskew.transform, static_cast<std::size_t>(page), measures,
-                          &*context, cfg);
+  auto notes = interpretPitches(rec.graph, d.staves, d.deskew.transform, static_cast<std::size_t>(page), measures,
+                                &*context, cfg);
+  if (!notes) return notes;
+  // Step 16.6: notes inserted in the digital score, and requested accidentals.
+  appendInsertedNotes(rec.graph, d.staves, static_cast<std::size_t>(page), measures, &*context, *notes);
+  return notes;
 }
 
 Result<std::string> Session::notePitch(int page, const std::string& id) const {
@@ -1934,6 +1939,8 @@ Result<std::pair<std::vector<int>, MusicXmlOptions>> Session::previewRequest(int
     if (policy == "strict") options.policy = MusicXmlPolicy::kStrict;
     else if (policy != "draft") return makeError(ErrorCode::kInvalidArgument, "preview: policy must be draft or strict");
     if (parsed->has("title")) options.title = (*parsed)["title"].asString();
+    options.omission_marks = (*parsed)["omission_marks"].asBool(true);
+    if (!(*parsed)["color_provisional"].asBool(true)) options.provisional_color.clear();
   }
   std::vector<int> pages;
   if (page == -1) {

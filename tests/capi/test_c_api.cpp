@@ -1402,6 +1402,11 @@ TEST_F(CApi, MusicXmlPreviewFollowsCorrections) {
   const auto strict = preview(R"({"policy":"strict","title":"T"})");
   EXPECT_EQ(strict["report"]["policy"].asString(), "strict");
   EXPECT_NE(strict["musicxml"].asString().find("<work-title>T</work-title>"), std::string::npos);
+  // Omission marks are optional in the score; the report keeps the omissions.
+  const auto unmarked = preview(R"({"policy":"draft","omission_marks":false})");
+  EXPECT_EQ(unmarked["musicxml"].asString().find(" omitted</words>"), std::string::npos);
+  EXPECT_EQ(unmarked["report"]["omitted"].items().size(), draft["report"]["omitted"].items().size());
+  EXPECT_EQ(unmarked["report"]["policy"].asString(), "draft");
 
   // A duration correction is reflected by the next preview (no rerun).
   const int before = static_cast<int>(countText(xml, "<type>whole</type>"));
@@ -1409,6 +1414,33 @@ TEST_F(CApi, MusicXmlPreviewFollowsCorrections) {
   ASSERT_EQ(ns_session_duration_correction(s_, 0, set.c_str(), nullptr), NS_OK) << lastError();
   const auto after = preview(nullptr);
   EXPECT_EQ(static_cast<int>(countText(after["musicxml"].asString(), "<type>whole</type>")), before + 1);
+  // A pitch correction too, and undo restores it; the corrected note keeps
+  // its MusicXML id (mapping by source symbol, not by pitch or order).
+  auto idOf = [&](const navasync::JsonValue& doc) {
+    for (const auto& e : doc["source_map"]["events"].items()) {
+      if (e["source_symbol_id"].asString() == head) return e["musicxml_id"].asString();
+    }
+    return std::string();
+  };
+  const std::string pitchSet = R"({"notehead":")" + head + R"(","action":"set","step":"E","octave":3,"alter":1})";
+  ASSERT_EQ(ns_session_pitch_correction(s_, 0, pitchSet.c_str(), nullptr), NS_OK) << lastError();
+  const auto corrected = preview(nullptr);
+  auto hasEsharp3 = [](const std::string& text) {
+    for (auto p = text.find("<step>E</step>"); p != std::string::npos; p = text.find("<step>E</step>", p + 1)) {
+      const auto end = text.find("</pitch>", p);
+      const auto a = text.find("<alter>1</alter>", p), o = text.find("<octave>3</octave>", p);
+      if (a < end && o < end) return true;
+    }
+    return false;
+  };
+  EXPECT_FALSE(hasEsharp3(after["musicxml"].asString()));
+  EXPECT_TRUE(hasEsharp3(corrected["musicxml"].asString()));
+  EXPECT_FALSE(idOf(corrected).empty());
+  EXPECT_EQ(idOf(corrected), idOf(after));
+  char* undone = nullptr;
+  ASSERT_EQ(ns_session_undo(s_, 0, &undone), NS_OK) << lastError();
+  ns_string_free(undone);
+  EXPECT_FALSE(hasEsharp3(preview(nullptr)["musicxml"].asString()));
 
   const fs::path outDir = dir_ / "preview-out";
   EXPECT_EQ(ns_session_export_preview(s_, 0, nullptr, nullptr), NS_ERR_INVALID_ARGUMENT);
@@ -1595,4 +1627,201 @@ TEST_F(CApi, PitchStageNotesCorrectionsAndRecalculation) {
                            "interpretation_report.json", "15_pitch_interpretation.png"}) {
     EXPECT_TRUE(fs::exists(out / "recognition" / name)) << name;
   }
+}
+
+// Step 16.6: musical editing of the digital score through the C ABI — the
+// whole native sequence (insert, move, batch move, duration, accidental,
+// replace, delete), the derived MusicXML and SVG, undo/redo, save/load of
+// the corrections and protection across a recognition rerun.
+TEST_F(CApi, MusicEditingSequenceHistoryPersistenceAndRerun) {
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 20;
+  LabeledScoreBuilder b(navasync::test::pageOptions(d, 1));
+  b.clef(0, 110, "treble");
+  b.timeSignature(0, 110 + 3 * d, 4, 4);
+  b.note(0, 110 + 8 * d, 5, "filled", 1);
+  b.note(0, 110 + 13 * d, 6, "filled", 1);
+  b.note(0, 110 + 17 * d, 5, "half", 1);
+  b.barline(0, 110 + 22 * d);
+  b.rest(0, 110 + 26 * d, "quarter");
+  const auto page = b.finish();
+  const fs::path file = dir_ / "edit.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  char* out = nullptr;
+  // Before the duration stage: refused.
+  EXPECT_EQ(ns_session_music_edit(s_, 0, R"({"op":"list"})", &out), NS_ERR_STATE);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+
+  auto edit = [&](const std::string& req, ns_status expected = NS_OK) {
+    char* r = nullptr;
+    const ns_status st = ns_session_music_edit(s_, 0, req.c_str(), &r);
+    EXPECT_EQ(st, expected) << req << ": " << lastError();
+    auto doc = navasync::parseJson(st == NS_OK ? takeString(r) : std::string("{}"));
+    return doc ? *doc : navasync::JsonValue{};
+  };
+  auto events = [&] { return edit(R"({"op":"list"})")["events"].items(); };
+  auto find = [&](const std::string& id) {
+    for (const auto& e : events()) {
+      if (e["id"].asString() == id) return e;
+    }
+    return navasync::JsonValue{};
+  };
+  auto musicxml = [&] {
+    char* r = nullptr;
+    EXPECT_EQ(ns_session_preview_musicxml(s_, 0, R"({"policy":"draft"})", &r), NS_OK) << lastError();
+    auto doc = navasync::parseJson(takeString(r));
+    return doc ? (*doc)["musicxml"].asString() : std::string();
+  };
+
+  std::vector<navasync::JsonValue> notes, rests;
+  for (const auto& e : events()) (e["kind"].asString() == "note" ? notes : rests).push_back(e);
+  ASSERT_EQ(notes.size(), 3u);
+  ASSERT_EQ(rests.size(), 1u);
+  for (const auto& n : notes) {
+    EXPECT_EQ(n["provenance"].asString(), "automatic");
+    EXPECT_EQ(n["clef"].asString(), "treble");
+  }
+  const std::string n1 = notes[0]["id"].asString(), n2 = notes[1]["id"].asString(), n3 = notes[2]["id"].asString();
+  const std::string r1 = rests[0]["id"].asString();
+  const std::string m1 = notes[0]["measure_id"].asString(), m2 = rests[0]["measure_id"].asString();
+  ASSERT_NE(m1, m2);
+  const std::string original = musicxml();
+  ASSERT_NE(original.find("<note"), std::string::npos);
+  const int originalNotes = static_cast<int>(countText(original, "<pitch>"));
+
+  // Invalid requests change nothing.
+  edit(R"({"op":"fly"})", NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"delete","events":["N999"]})", NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"move","events":[")" + r1 + R"("],"diatonic":1})", NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"move","events":[")" + n1 + R"(",")" + n2 + R"("],"octaves":40})", NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"insert_note","staff":0,"measure_id":")" + m1 + R"(","position":4})", NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"insert_note","staff":3,"measure_id":")" + m1 + R"(","position":4,"type":"quarter"})",
+       NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_music_edit(s_, 0, nullptr, nullptr), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_music_edit(nullptr, 0, "{}", nullptr), NS_ERR_INVALID_ARGUMENT);
+  // validate_only checks without changing.
+  EXPECT_TRUE(edit(R"({"op":"move","events":[")" + n1 + R"("],"diatonic":1,"validate_only":true})")["validated_only"].asBool());
+  EXPECT_EQ(musicxml(), original);
+
+  int steps = 0;
+  // 1. Insert a note on the middle line (B4 in treble) after n1.
+  auto ins = edit(R"({"op":"insert_note","staff":0,"measure_id":")" + m1 + R"(","after":")" + n1 +
+                  R"(","position":4,"type":"quarter"})");
+  ++steps;
+  ASSERT_EQ(ins["created"].items().size(), 1u);
+  const std::string e1 = ins["created"].items()[0].asString();
+  EXPECT_EQ(e1[0], 'E');
+  {
+    const auto e = find(e1);
+    EXPECT_EQ(e["name"].asString(), "B4");
+    EXPECT_EQ(e["provenance"].asString(), "inserted");
+    EXPECT_EQ(e["measure_id"].asString(), m1);
+    EXPECT_EQ(e["position"].asInt(), 4);
+    EXPECT_GT(e["order"].asNumber(), find(n1)["order"].asNumber());
+    EXPECT_LT(e["order"].asNumber(), find(n2)["order"].asNumber());
+  }
+  // 2. Insert an eighth rest before r1.
+  const std::string e2 = edit(R"({"op":"insert_rest","staff":0,"measure_id":")" + m2 + R"(","before":")" + r1 +
+                              R"(","type":"eighth"})")["created"].items()[0].asString();
+  ++steps;
+  EXPECT_EQ(find(e2)["kind"].asString(), "rest");
+  EXPECT_EQ(find(e2)["written"].asString(), "1/2");
+  EXPECT_LT(find(e2)["order"].asNumber(), find(r1)["order"].asNumber());
+  // 3-4. Move n1 up one step, n2 down one step.
+  const std::string n1Before = find(n1)["name"].asString(), n2Before = find(n2)["name"].asString();
+  const std::string n3Before = find(n3)["name"].asString();
+  edit(R"({"op":"move","events":[")" + n1 + R"("],"diatonic":1})");
+  edit(R"({"op":"move","events":[")" + n2 + R"("],"diatonic":-1})");
+  steps += 2;
+  EXPECT_NE(find(n1)["name"].asString(), n1Before);
+  EXPECT_EQ(find(n1)["provenance"].asString(), "corrected");
+  EXPECT_EQ(find(n1)["position"].asInt(), notes[0]["position"].asInt() + 1);
+  EXPECT_EQ(find(n2)["position"].asInt(), notes[1]["position"].asInt() - 1);
+  // 5. Move n1 and n3 together by two steps: one transaction, intervals kept.
+  const int p1 = find(n1)["position"].asInt(), p3 = find(n3)["position"].asInt();
+  edit(R"({"op":"move","events":[")" + n1 + R"(",")" + n3 + R"("],"diatonic":2})");
+  ++steps;
+  EXPECT_EQ(find(n1)["position"].asInt(), p1 + 2);
+  EXPECT_EQ(find(n3)["position"].asInt(), p3 + 2);
+  EXPECT_EQ(find(n3)["type"].asString(), notes[2]["type"].asString());  // duration untouched
+  EXPECT_EQ(find(n3)["measure_id"].asString(), m1);
+  // 6. Duration: n3 becomes a dotted quarter (exact 3/2).
+  edit(R"({"op":"set_duration","events":[")" + n3 + R"("],"type":"quarter","dots":1})");
+  ++steps;
+  EXPECT_EQ(find(n3)["written"].asString(), "3/2");
+  // 7. Accidental: n3 sharp, shown in the MusicXML.
+  edit(R"({"op":"set_accidental","events":[")" + n3 + R"("],"accidental":"sharp"})");
+  ++steps;
+  EXPECT_EQ(find(n3)["alter"].asInt(), 1);
+  EXPECT_NE(musicxml().find("<accidental>sharp</accidental>"), std::string::npos);
+  // 8. Replace n2 by a rest (new inserted event at its place).
+  auto rep = edit(R"({"op":"replace","event":")" + n2 + R"(","with":{"kind":"rest","type":"quarter"}})");
+  ++steps;
+  ASSERT_EQ(rep["created"].items().size(), 1u);
+  const std::string e3 = rep["created"].items()[0].asString();
+  EXPECT_EQ(rep["deleted"].items()[0].asString(), n2);
+  EXPECT_EQ(find(e3)["kind"].asString(), "rest");
+  EXPECT_EQ(find(e3)["measure_id"].asString(), m1);
+  // 9. Replace r1 by a note C5.
+  const std::string e4 = edit(R"({"op":"replace","event":")" + r1 +
+                              R"(","with":{"kind":"note","step":"C","octave":5,"type":"half"}})")["created"]
+                             .items()[0]
+                             .asString();
+  ++steps;
+  EXPECT_EQ(find(e4)["name"].asString(), "C5");
+  // 10. Delete the inserted note.
+  edit(R"({"op":"delete","events":[")" + e1 + R"("]})");
+  ++steps;
+  EXPECT_TRUE(find(e1)["id"].asString().empty());
+
+  // Derived MusicXML and SVG contain the edits.
+  const std::string edited = musicxml();
+  EXPECT_EQ(edited.find("_" + n2 + "\""), std::string::npos);  // n2 gone
+  EXPECT_NE(edited.find("note_" + e4), std::string::npos);
+  EXPECT_NE(edited.find("rest_" + e2), std::string::npos);
+  EXPECT_NE(edited.find("rest_" + e3), std::string::npos);
+  EXPECT_EQ(edited.find("note_" + e1), std::string::npos);
+  EXPECT_EQ(static_cast<int>(countText(edited, "<pitch>")), originalNotes);  // -n2 +e4 (e1 inserted, deleted)
+  ASSERT_EQ(ns_session_render_preview(s_, -1, R"({"policy":"draft"})", &out), NS_OK) << lastError();
+  auto rendered = navasync::parseJson(takeString(out));
+  ASSERT_TRUE(static_cast<bool>(rendered));
+  bool mappedE4 = false;
+  for (const auto& e : (*rendered)["map"]["events"].items()) {
+    if (e["source_symbol_id"].asString() == e4) mappedE4 = !e["svg_id"].asString().empty();
+  }
+  EXPECT_TRUE(mappedE4);
+  EXPECT_EQ((*rendered)["report"]["unmapped"].asInt(), 0);
+
+  // Undo everything, then redo everything.
+  for (int i = 0; i < steps; ++i) {
+    char* label = nullptr;
+    ASSERT_EQ(ns_session_undo(s_, 0, &label), NS_OK) << i << ": " << lastError();
+    ns_string_free(label);
+  }
+  EXPECT_EQ(musicxml(), original);
+  for (int i = 0; i < steps; ++i) {
+    char* label = nullptr;
+    ASSERT_EQ(ns_session_redo(s_, 0, &label), NS_OK) << i << ": " << lastError();
+    ns_string_free(label);
+  }
+  EXPECT_EQ(musicxml(), edited);
+
+  // Project round trip: the correction set restores the edits.
+  const std::string set = takeString(ns_session_json(s_, 0, NS_JSON_CORRECTION_SET));
+  ASSERT_FALSE(set.empty()) << lastError();
+  ASSERT_EQ(ns_session_discard_corrections(s_, 0), NS_OK) << lastError();
+  EXPECT_EQ(musicxml(), original);
+  ASSERT_EQ(ns_session_import_corrections(s_, 0, set.c_str()), NS_OK) << lastError();
+  EXPECT_EQ(musicxml(), edited);
+
+  // Recognition rerun: inserted events, edits and deletions are kept.
+  ASSERT_EQ(ns_session_invalidate(s_, 0, NS_STAGE_NOTEHEADS, 0), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(musicxml(), edited);
+
+  // Explicit reset of the musical edits (confirmation required).
+  edit(R"({"op":"reset_edits"})", NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"reset_edits","confirm":true})");
+  for (const auto& e : events()) EXPECT_NE(e["provenance"].asString(), "inserted");
 }

@@ -35,9 +35,23 @@ application through a C ABI and Dart FFI.
 > Verovio 6.4.1 (LGPL-3.0, dynamically linked), with a map from SVG ids and
 > boxes back to the recognised notes:
 > `navasync-cli score.pdf -o out --render-preview` writes
-> `out/preview_page_001.svg`. The Flutter score view and interactive
-> selection (16.5.3–16.5.4) are not done yet (see `docs/STEP_16_5_PROGRESS.md`). Voices,
-> ties, tuplet recognition, editing and audio synchronisation are out of scope so far.
+> `out/preview_page_001.svg`. In the application (16.5.3–16.5.4), **Generate
+> Digital Score** (main toolbar) shows that notation in a Digital score or
+> Side by side view, with diagnostics, export and selection linked to the
+> recognised symbols (not yet verified in the running application; see
+> `docs/STEP_16_5_PROGRESS.md`).
+> Step 16.6 makes the digital score an editor:
+>
+> - select, insert, delete and replace notes and rests;
+> - change pitch, accidental and duration;
+> - drag notes vertically to change their pitch.
+>
+> Every edit is one engine correction (undo/redo, saved with the project, kept
+> across reruns), and the score is regenerated from the corrected data. Edits
+> are tested natively and in pure Dart; the graphical interaction is not yet
+> verified in the running application. See
+> `docs/STEP_16_6_INTERACTIVE_NOTE_EDITING.md`. Voices, ties, tuplet
+> recognition and audio synchronisation are out of scope so far.
 
 ## Status
 
@@ -57,6 +71,7 @@ application through a C ABI and Dart FFI.
 | 12 | Barline detection and musical measure reconstruction | `feature/12-barline-measure-detection` |
 | 14 | Ledger line detection and extended staff geometry | `feature/14-ledger-line-detection` |
 | 15 | Musical pitch and octave calculation | `feature/15-pitch-octave-calculation` |
+| 16.6 | Interactive musical note editing in the digital score | `feature/16.6-interactive-note-editing` |
 
 See [docs/architecture.md](docs/architecture.md) for the design,
 [docs/recognition.md](docs/recognition.md) for symbol recognition,

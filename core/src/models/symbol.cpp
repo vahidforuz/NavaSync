@@ -21,6 +21,7 @@ std::string_view toString(SymbolType type) noexcept {
     case SymbolType::kLedgerLine: return "ledger_line";
     case SymbolType::kRepeatDot: return "repeat_dot";
     case SymbolType::kAugmentationDot: return "augmentation_dot";
+    case SymbolType::kMusicalEvent: return "musical_event";
     case SymbolType::kUnknown: break;
   }
   return "unknown";
@@ -41,6 +42,7 @@ char idPrefix(SymbolType type) noexcept {
     case SymbolType::kLedgerLine: return 'G';
     case SymbolType::kRepeatDot: return 'D';
     case SymbolType::kAugmentationDot: return 'P';
+    case SymbolType::kMusicalEvent: return 'E';
     case SymbolType::kUnknown: break;
   }
   return 'U';

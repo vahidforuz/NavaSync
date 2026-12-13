@@ -261,6 +261,48 @@
 * The note geometry in the render map is the notehead box.
 * Verovio is LGPL-3.0 and dynamically linked. iOS distribution needs a
   dynamic framework. Android and iOS builds have not been tried.
-* The Flutter score view (16.5.3) and interactive selection (16.5.4) do not
-  exist yet.
+* Application level (16.5.3–16.5.4): implemented, and the logic is
+  unit-tested in pure Dart. It has not been verified in the running
+  application.
+* **Missing notes.** A digital score shows only notes whose pitch and
+  duration were recognised. Notes without a clef context (Step 9) or without
+  a duration (Step 16) are omitted and listed in the diagnostics.
+  * On `example/BachInvention5.jpg`, 23 of 327 notes are omitted.
+  * The treble key is read as −1 instead of −3 (touching flats, Step 11), so
+    treble A♭ and E♭ render as A and E until K1 is corrected.
+  * 8 of 12 staff-start clefs are still not read there.
+* **Selection** maps notes and rests through the render map (notehead or
+  rest box). Clefs, keys, meters and barlines in the digital score are not
+  selectable. Omitted events have no rendered counterpart.
+* **Side by side** gives each pane its own zoom and pan. Selecting a symbol
+  shows its rendered counterpart; scrolling is not synchronised.
+* **Text** in the SVG (labels, tuplet numbers) is drawn with the platform
+  serif font, not Verovio's text font.
+* **Rendering** runs on a worker isolate. The SVG is turned into a display
+  list on the UI isolate, once per rendered page.
 
+## Musical editing (step 16.6)
+
+- **Not verified in the running application.** The graphical interactions
+  (drag, rectangle selection, ghost notes, context menu, shortcuts) were
+  implemented and statically analysed, and their logic is covered by pure
+  Dart tests. They have not been exercised in the running application,
+  because launching it and widget tests were out of scope.
+- **Inserting with an unknown clef.** Inserting by staff position needs a
+  known clef; otherwise the engine refuses and asks for an explicit pitch.
+- **Context accidentals.** These need a known key, or an earlier note of the
+  same step in the measure; otherwise the engine asks for an explicit
+  accidental.
+- **Ordering.** Inserted events are ordered by a provisional graphical x
+  (midpoints between neighbours). Rhythmic placement is not recomputed, and
+  measures are never fixed automatically.
+- **Out of scope** (Step 17 and later): chords, voices, horizontal (rhythmic)
+  dragging, and cross-staff moves.
+- **No image evidence.** Inserted events have no evidence on the scanned page
+  and are not drawn in the page overlay.
+- **Pages and atomicity.** Edits apply to the current scanned page.
+  Selections that span several scanned pages are not edited atomically
+  across pages.
+- **Clean score.** It hides the editing colours and the provisional
+  colouring. Colours are never written to exported files except the optional
+  provisional colour of draft exports.

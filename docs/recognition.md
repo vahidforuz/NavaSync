@@ -825,3 +825,16 @@ text). `tests/support/symbol_metrics.hpp` matches detections to ground truth
 one-to-one and reports TP/FP/FN, precision, recall, F1, classification
 accuracy and mean IoU. Glyphs are procedural; no font or score files are
 stored.
+
+## Edited and inserted events (step 16.6)
+
+- **Pitch interpretation** appends notes inserted in the digital score
+  (`musical_event`, subtype `note`) as manual notes. Each is resolved in its
+  staff-measure context, with its position computed from the clef in effect.
+- **Duration interpretation** reads inserted rests like recognised rests
+  (manual duration attributes).
+- **Recognition stages** never see inserted events: they filter by symbol
+  type.
+- **The MusicXML exporter** prints an accidental whenever the alteration
+  differs from the key or from the measure state, or when a written
+  accidental is requested.

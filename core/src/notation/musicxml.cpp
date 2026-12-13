@@ -7,6 +7,7 @@
 #include <numeric>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 #include "navasync/io/json_writer.hpp"
 
@@ -222,6 +223,27 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
     out.omitted.push_back({id, kind, pm.page ? pm.page->page_index : 0, pm.staff, pm.m ? pm.m->id : "",
                            std::move(reason)});
   };
+
+  // Events outside every exported staff-measure (no staff or measure
+  // association) are reported, never dropped silently.
+  {
+    std::set<std::tuple<const MusicXmlPageInput*, int, std::string>> covered;
+    for (const auto& part : parts) {
+      for (const auto& pm : part) {
+        if (pm.m) covered.insert({pm.page, pm.staff, pm.m->id});
+      }
+    }
+    for (const auto& page : pages) {
+      auto check = [&](const std::string& id, const char* kind, int staff, const std::string& measure) {
+        if (covered.count({&page, staff, measure}) != 0) return;
+        out.omitted.push_back({id, kind, page.page_index, staff, measure,
+                               staff < 0 || measure.empty() ? "no staff or measure association"
+                                                            : "staff-measure not in the exported layout"});
+      };
+      for (const auto& n : page.notes->notes) check(n.id, "note", n.staff_index, n.measure_id);
+      for (const auto& r : page.durations->rests) check(r.id, "rest", r.staff_index, r.measure_id);
+    }
+  }
 
   // Events of each staff-measure.
   std::int64_t divisions = 1;
@@ -519,7 +541,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
       };
       applyContext(pm.contexts.empty() ? nullptr : pm.contexts.front(), true);
       std::size_t nextContext = 1;
-      if (pm.omitted > 0 && !strict) {
+      if (pm.omitted > 0 && !strict && options.omission_marks) {
         x.open("direction", {{"placement", "above"}});
         x.open("direction-type");
         x.leaf("words", std::to_string(pm.omitted) + " omitted");
@@ -595,13 +617,17 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         x.leaf("normal-notes", std::to_string(td.tuplet->normal));
         x.close();
       };
+      std::map<int, int> accidentalState;  // diatonic index → alteration in effect (this measure)
       for (std::size_t ek = 0; ek < ne; ++ek) {
         const Event& e = pm.events[ek];
         while (nextContext < pm.contexts.size() && pm.contexts[nextContext]->x <= e.x) {
           applyContext(pm.contexts[nextContext++], false);
         }
         const auto dur = toDivisions(e.duration, divisions);
-        const std::string color = !strict && (e.provisional || pm.provisional) ? options.provisional_color : "";
+        const bool provisional = !strict && (e.provisional || pm.provisional);
+        // An empty provisional_color gives a clean black score (the map
+        // still says which events are provisional).
+        const std::string color = provisional ? options.provisional_color : "";
         auto common = [&](bool fullMeasure) {
           x.leaf("duration", std::to_string(dur.value_or(0)));
           x.leaf("voice", "1");
@@ -618,7 +644,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
           j.field("page_index", static_cast<std::uint64_t>(pm.page->page_index));
           j.field("system_index", pm.system).field("staff_index", pm.staff);
           j.field("measure_id", pm.m->id).field("part", pid).field("measure_number", number);
-          j.field("measure_musicxml_id", mid).field("chord", chord).field("provisional", !color.empty());
+          j.field("measure_musicxml_id", mid).field("chord", chord).field("provisional", provisional);
           j.field("label", label);
           j.endObject();
           eventEntries.push_back(j.str());
@@ -657,11 +683,23 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
           x.leaf("voice", "1");
           x.leaf("type", std::string(toString(*d.type)));
           for (int dd = 0; dd < d.dots; ++dd) x.empty("dot");
-          if (n.accidental) {
-            const std::string acc = accidentalName(*n.alter);
-            if (!acc.empty()) {
-              x.leaf("accidental", acc, n.courtesy_accidental ? Attrs{{"cautionary", "yes"}} : Attrs{});
+          // Shown accidentals: written ones (recognised or requested by the
+          // user), and any alteration the key and the measure's earlier
+          // accidentals do not already give (edited pitches). Unknown key:
+          // only written accidentals.
+          {
+            const int di = diatonicIndex(*n.step, *n.octave);
+            std::optional<int> expected;
+            if (auto it = accidentalState.find(di); it != accidentalState.end()) expected = it->second;
+            else if (n.fifths) expected = keyAlteration(*n.fifths, *n.step);
+            const bool show = n.accidental || n.written_accidental || (expected && *expected != *n.alter);
+            if (show) {
+              const std::string acc = accidentalName(n.written_accidental ? *n.written_accidental : *n.alter);
+              if (!acc.empty()) {
+                x.leaf("accidental", acc, n.courtesy_accidental ? Attrs{{"cautionary", "yes"}} : Attrs{});
+              }
             }
+            accidentalState[di] = *n.alter;
           }
           timeModification(d);
           if (ni == 0) beamAndTuplet(ek);

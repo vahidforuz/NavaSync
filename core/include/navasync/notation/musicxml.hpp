@@ -64,6 +64,9 @@ struct MusicXmlOptions {
   std::int64_t max_divisions = 1'000'000;
   /// Colour of provisional notes in draft mode ("" = none).
   std::string provisional_color = "#E65100";
+  /// Draft: write "N omitted" above staff-measures that lost events. The
+  /// omissions stay in the report either way.
+  bool omission_marks = true;
 };
 
 /// Why an event or staff-measure was not exported.
