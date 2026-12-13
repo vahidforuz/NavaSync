@@ -88,6 +88,32 @@ enum Stage {
   int get step => id >= Stage.ledgerLines.id ? id + 1 : id;
 }
 
+/// One row of the pipeline panel: an engine stage, or Step 13 (key and time
+/// signatures, musical context), which has no engine stage of its own.
+class PipelineStep {
+  const PipelineStep._(this.number, this.stage, this.label);
+  final int number;
+
+  /// Engine stage run by this row; for Step 13, null (it is run with
+  /// [signaturesEngineStage]).
+  final Stage? stage;
+  final String label;
+  bool get isSignatures => stage == null;
+
+  /// Engine stage that computes Step 13.
+  static const signaturesEngineStage = Stage.barlines;
+}
+
+/// The 16 processing steps in display order, numbered 1–16: the engine
+/// stages 1–12, Step 13, then engine stages 13–15 as Steps 14–16.
+final List<PipelineStep> pipelineSteps = List.unmodifiable([
+  for (final s in Stage.values)
+    if (s.step <= 12) PipelineStep._(s.step, s, s.label),
+  const PipelineStep._(13, null, 'Key & time signatures, context'),
+  for (final s in Stage.values)
+    if (s.step > 12) PipelineStep._(s.step, s, s.label),
+]);
+
 enum StageState {
   notStarted(0, 'Not started'),
   running(1, 'Running'),

@@ -318,6 +318,12 @@ class SignatureStepStatus {
   final List<String> details;
 }
 
+/// At most [max] lines of [details]; the rest summarised in a last line, so
+/// that a long warning list cannot push the later steps out of view.
+List<String> limitDetails(List<String> details, int max) => details.length <= max
+    ? details
+    : [...details.take(max), '… ${details.length - max} more (see the signature report)'];
+
 /// Context counts per status, in a fixed order, zero counts omitted:
 /// "12 resolved, 20 inherited, 4 conflicting". Inherited contexts carry a
 /// resolved context forward and are not problems.

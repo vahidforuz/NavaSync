@@ -92,13 +92,11 @@ class PipelinePanel extends StatelessWidget {
             key: const ValueKey('pipeline-stages'),
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
-              for (final stage in Stage.values)
-                if (stage != Stage.ledgerLines && stage != Stage.pitch && stage != Stage.duration)
-                  _StageTile(stage: stage, state: s, page: pr, selected: stage == sel),
-              _SignatureStepTile(state: s, page: pr),
-              _StageTile(stage: Stage.ledgerLines, state: s, page: pr, selected: sel == Stage.ledgerLines),
-              _StageTile(stage: Stage.pitch, state: s, page: pr, selected: sel == Stage.pitch),
-              _StageTile(stage: Stage.duration, state: s, page: pr, selected: sel == Stage.duration),
+              for (final step in pipelineSteps)
+                if (step.stage case final stage?)
+                  _StageTile(stage: stage, state: s, page: pr, selected: stage == sel)
+                else
+                  _SignatureStepTile(state: s, page: pr),
             ],
           ),
         ),
@@ -306,7 +304,7 @@ class _SignatureStepTileState extends State<_SignatureStepTile> {
               Padding(
                 padding: const EdgeInsets.only(left: 24, top: 4),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  for (final d in status.details) Text(d, style: theme.textTheme.bodySmall),
+                  for (final d in limitDetails(status.details, 12)) Text(d, style: theme.textTheme.bodySmall),
                   Text('Computed by the engine together with stage 12 (barlines).',
                       style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
                 ]),
