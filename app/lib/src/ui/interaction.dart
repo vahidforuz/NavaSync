@@ -23,6 +23,7 @@ import '../state/app_state.dart';
 import '../state/correction.dart';
 import 'app_scope.dart';
 import 'overlay_painter.dart';
+import 'signature_dialog.dart';
 import 'theme.dart';
 
 /// Handles of a box: corners, edges, or the inside (move).
@@ -412,6 +413,12 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
         } else {
           s.recognizeRegion(drag, space);
         }
+      case CorrectionTool.addKeySignature || CorrectionTool.addTimeSignature:
+        if (drag == null) {
+          s.showCorrectionHint('Drag a box around the ${tool == CorrectionTool.addKeySignature ? 'key' : 'time'} signature.');
+        } else {
+          _addSignature(s, tool == CorrectionTool.addKeySignature, drag, space);
+        }
       case CorrectionTool.link || CorrectionTool.unlink:
         final id = s.symbolAt(up, space, tolerance: 3 / s.zoom);
         if (id == null) {
@@ -430,6 +437,17 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
       default:
         break;
     }
+  }
+
+  /// Localized recognition in the drawn region, then the dialog to confirm
+  /// or enter the value (never defaulted), then the correction.
+  Future<void> _addSignature(AppState s, bool isKey, Rect drag, CoordinateSpace space) async {
+    final proposal = await s.proposeSignature(isKey, drag, space);
+    if (proposal == null || !mounted) return;
+    final (edit, message) = proposal;
+    final result = await showSignatureDialog(context, s, edit,
+        title: isKey ? 'Add key signature' : 'Add time signature', message: message);
+    if (result != null) s.saveSignature(result);
   }
 
   /// The link conflicts with an existing relationship: ask before replacing.

@@ -1,4 +1,5 @@
 #include "navasync/correction/symbol_editor.hpp"
+#include "navasync/recognition/context/signature_corrections.hpp"
 
 #include "navasync/recognition/accidental/accidental_recognition.hpp"
 #include "navasync/recognition/barline/barline_recognition.hpp"
@@ -112,7 +113,7 @@ constexpr auto kWarning = GraphIssue::Severity::kWarning;
 bool isSymbolKind(SymbolType t) {
   return t == SymbolType::kNotehead || t == SymbolType::kStem || t == SymbolType::kBeam || t == SymbolType::kFlag ||
          t == SymbolType::kClef || t == SymbolType::kRest || t == SymbolType::kAccidental || t == SymbolType::kBarline ||
-         t == SymbolType::kRepeatDot;
+         t == SymbolType::kRepeatDot || isSignatureCorrection(t);
 }
 
 /// Identity of an issue, to tell new errors from existing ones.
@@ -324,6 +325,30 @@ std::vector<GraphIssue> validateGraph(const SymbolGraph& graph, int staff_count)
       }
       case SymbolType::kAccidental: accidentalIssues(graph, s, out); break;
       case SymbolType::kBarline: barlineIssues(graph, s, staff_count, out); break;
+      case SymbolType::kKeySignature:
+      case SymbolType::kTimeSignature: {
+        const auto check = checkSignatureCorrection(s);
+        if (!check.error.empty()) out.push_back(issue(kError, "invalid_signature", check.error, {s.id}));
+        if (!check.warning.empty()) out.push_back(issue(kWarning, "unsupported_signature", check.warning, {s.id}));
+        // Two kept corrections of one place that disagree.
+        if (s.attribute("deleted", 0) == 0) {
+          for (const auto& o : graph.symbols()) {
+            if (o.type != s.type || !(s.id < o.id) || o.staff_index != s.staff_index || o.attribute("deleted", 0) != 0) continue;
+            const bool overlap = std::max(s.bounds.x, o.bounds.x) <= std::min(s.bounds.x + s.bounds.width, o.bounds.x + o.bounds.width);
+            const bool same = s.subtype == o.subtype && s.attribute("fifths", 99) == o.attribute("fifths", 99) &&
+                              s.attribute("numerator", 0) == o.attribute("numerator", 0) &&
+                              s.attribute("denominator", 0) == o.attribute("denominator", 0) &&
+                              s.attribute("unknown", 0) == o.attribute("unknown", 0);
+            if (overlap && !same) {
+              out.push_back(issue(kWarning, "conflicting_signatures",
+                                  s.id.str() + " and " + o.id.str() + (s.verified && o.verified ? " (both verified)" : "") +
+                                      " correct the same place with different values",
+                                  {s.id, o.id}));
+            }
+          }
+        }
+        break;
+      }
       case SymbolType::kRepeatDot:
         if (stems == 0) {
           out.push_back(issue(kWarning, "repeat_dot_unattached",

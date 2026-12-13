@@ -1,5 +1,7 @@
 #pragma once
 
+#include "navasync/recognition/key/key_signature.hpp"
+
 // Time signature recognition (step 13.2).
 //
 // Time signatures are recognised from the page image (the staff-removed
@@ -82,6 +84,19 @@ struct TimeSignature {
   std::string measure_id;
   int measure_index = 0;
   std::vector<std::string> warnings;
+
+  // --- manual correction (step 13.4.3, see signature_corrections.hpp) ---
+  /// "automatic", "manual" or "verified".
+  std::string provenance = "automatic";
+  /// Confirmed by a user.
+  bool user_confirmed = false;
+  std::string correction_id;
+  std::vector<std::string> replaces;
+  /// A value entered by the user that is not a supported meter (kept as
+  /// entered; `meter` is then unset and the status unknown).
+  std::optional<Meter> unsupported;
+  /// Corrected effective position (deskewed x).
+  std::optional<double> effective_x;
 };
 
 /// Meter in effect on a staff from x on.
@@ -116,6 +131,10 @@ struct TimeSignatureConfig {
   double min_shape_score = 0.6;
   /// Meter in effect before the page (carried from the previous page).
   std::optional<Meter> initial;
+  /// Drop uncertain readings that no other staff of their system supports.
+  /// Off for localized recognition in a region drawn by the user, where the
+  /// other staves are outside the input and the user asserts a signature.
+  bool require_system_support = true;
   bool keep_rejected = true;
 
   [[nodiscard]] Status validate() const;
@@ -131,6 +150,10 @@ struct TimeSignatureResult {
   [[nodiscard]] const TimeSignature* find(std::string_view id) const;
   /// Meter in effect at (staff, x); nullopt when unknown (no default).
   [[nodiscard]] std::optional<Meter> meterAt(int staff_index, double x) const;
+  /// Deleted by the user (step 13.4.3).
+  std::vector<DeletedSignature> deleted;
+  /// Automatic occurrences replaced or suppressed by corrections.
+  std::vector<TimeSignature> overridden;
 };
 
 /// Classifies a binary glyph image (ink = non-zero) as a digit: scores of

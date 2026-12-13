@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import '../state/correction.dart';
 import 'app_scope.dart';
+import 'signature_dialog.dart';
 
 class CorrectionToolbar extends StatelessWidget {
   const CorrectionToolbar({super.key});
@@ -49,6 +50,35 @@ class CorrectionToolbar extends StatelessWidget {
       [CorrectionTool.move, CorrectionTool.resize, CorrectionTool.delete],
       [CorrectionTool.link, CorrectionTool.unlink],
       [CorrectionTool.recognizeRegion],
+      [CorrectionTool.addKeySignature, CorrectionTool.addTimeSignature],
+    ];
+    final sigSelected = s.selectedSignature != null && s.canCorrect;
+    final deletedSelected = s.selectedDeleted != null;
+    Widget action(String key, String tip, IconData icon, VoidCallback? onPressed) => Tooltip(
+          message: tip,
+          waitDuration: const Duration(milliseconds: 400),
+          child: IconButton(
+            key: ValueKey(key),
+            visualDensity: VisualDensity.compact,
+            icon: Icon(icon, size: 19),
+            onPressed: editable ? onPressed : null,
+          ),
+        );
+    final signatureActions = [
+      action('ct-sig-edit', 'Edit signature\nChange the value of the selected key or time signature.', Icons.edit_outlined,
+          sigSelected && !deletedSelected ? () => editSelectedSignature(context, s) : null),
+      action(
+          'ct-sig-delete',
+          deletedSelected
+              ? 'Restore signature\nBring back the deleted signature.'
+              : 'Delete signature\nDelete the selected key or time signature (stays deleted after reprocessing).',
+          deletedSelected ? Icons.restore_from_trash_outlined : Icons.delete_sweep_outlined,
+          sigSelected ? () => deleteSelectedSignature(context, s) : null),
+      action('ct-sig-verify', 'Verify signature\nConfirm the selected signature as correct.', Icons.verified_outlined,
+          sigSelected && !deletedSelected ? () => s.verifySignature(s.selectedSignature!) : null),
+      action('ct-sig-association', 'Correct association\nStaff, effective measure, courtesy or repeated role.',
+          Icons.account_tree_outlined,
+          sigSelected && !deletedSelected ? () => editSelectedSignature(context, s, association: true) : null),
     ];
     final c = s.corrections;
     final optionsRow = Container(
@@ -87,6 +117,13 @@ class CorrectionToolbar extends StatelessWidget {
                     ),
                   ),
                 const SizedBox(width: 4),
+              ],
+              if (s.selectedSignature != null ||
+                  s.correctionTool == CorrectionTool.addKeySignature ||
+                  s.correctionTool == CorrectionTool.addTimeSignature) ...[
+                Text('Signature:', style: theme.textTheme.labelMedium),
+                ...signatureActions,
+                const SizedBox(width: 8),
               ],
               if (s.correctionTool == CorrectionTool.addBeam) ...[
                 FilledButton.tonal(

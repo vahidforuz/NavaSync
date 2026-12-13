@@ -9,6 +9,7 @@ import '../models/recognition.dart';
 import '../models/signatures.dart';
 import '../state/app_state.dart';
 import 'right_sidebar.dart';
+import 'signature_dialog.dart';
 import 'theme.dart';
 
 String _provenance(String p) => switch (p) {
@@ -106,6 +107,7 @@ class SignatureDetails extends StatelessWidget {
     } else {
       return const SizedBox.shrink();
     }
+    final editable = s.canCorrect;
     return Column(
       key: ValueKey('signature-details-$id'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -136,6 +138,44 @@ class SignatureDetails extends StatelessWidget {
         ),
         PropertyTable(rows),
         PropertyTable(title: 'Warnings', warnings.isEmpty ? [('—', 'none')] : [for (final w in warnings) ('⚠', w)]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: editable
+              ? Wrap(spacing: 4, runSpacing: 4, children: [
+                  if (d == null) ...[
+                    OutlinedButton.icon(
+                      key: const ValueKey('insp-sig-edit'),
+                      onPressed: () => editSelectedSignature(context, s),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text('Edit'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('insp-sig-verify'),
+                      onPressed: () => s.verifySignature(id),
+                      icon: const Icon(Icons.verified_outlined, size: 16),
+                      label: const Text('Verify'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('insp-sig-association'),
+                      onPressed: () => editSelectedSignature(context, s, association: true),
+                      icon: const Icon(Icons.account_tree_outlined, size: 16),
+                      label: const Text('Association'),
+                    ),
+                  ],
+                  OutlinedButton.icon(
+                    key: const ValueKey('insp-sig-delete'),
+                    onPressed: () => deleteSelectedSignature(context, s),
+                    icon: Icon(d == null ? Icons.delete_outline : Icons.restore_from_trash_outlined, size: 16),
+                    label: Text(d == null ? 'Delete' : 'Restore'),
+                  ),
+                ])
+              : Text(
+                  s.correcting
+                      ? (s.cannotCorrectReason ?? '')
+                      : 'Switch to correction mode to edit, verify or delete signatures.',
+                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+        ),
       ],
     );
   }

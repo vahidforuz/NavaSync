@@ -28,6 +28,7 @@ add_library(navasync_core
   src/recognition/time/time_signature.cpp
   src/recognition/context/musical_context.cpp
   src/recognition/context/musical_context_export.cpp
+  src/recognition/context/signature_corrections.cpp
   src/recognition/measure/measure_reconstruction.cpp
   src/recognition/measure/measure_export.cpp
   src/recognition/symbol_recognition.cpp

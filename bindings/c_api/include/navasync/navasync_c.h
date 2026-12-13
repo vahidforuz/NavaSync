@@ -278,6 +278,21 @@ NS_API ns_status ns_session_discard_corrections(ns_session* session, int32_t pag
    removed, which unpins it). Measures follow from the
    barlines (NS_JSON_MEASURES), so splitting or merging a measure is adding
    or deleting a barline.
+   Key and time signatures (step 13.4.3): {"action":"key_signature"|
+   "time_signature","bounds":{x,y,width,height},"space":..., "staff_index":
+   optional} runs localized recognition in a drawn region ->
+   navasync.proposal/1 whose symbol (method detector|ambiguous|none; value
+   "unknown" when nothing is read, never a default) is added with
+   ns_session_edit. A signature correction is a symbol of type
+   "key_signature" (attributes "fifths" -7..7, "cancelled", "unknown") or
+   "time_signature" (subtype numeric|common|cut, attributes "numerator",
+   "denominator", "unknown"); both take "courtesy", "repeated",
+   "effective_x" (deskewed x where it takes effect), "verification" (1: the
+   automatic value confirmed) and "verified". It replaces every automatic
+   occurrence it overlaps on its staff; setting "deleted" to 1 makes it a
+   tombstone that suppresses them (also after reprocessing). Effective
+   occurrences, musical context and exports follow immediately; undo/redo
+   and correction sets work as for every symbol.
    Returns JSON (caller frees) or NULL (see ns_last_error). */
 NS_API char* ns_session_assist(ns_session* session, int32_t page, const char* request_json);
 

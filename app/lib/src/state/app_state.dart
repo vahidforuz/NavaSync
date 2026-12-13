@@ -22,6 +22,7 @@ import 'correction.dart';
 import 'log.dart';
 
 part 'correction_ops.dart';
+part 'signature_ops.dart';
 part 'signature_view.dart';
 
 const String kAppVersion = '0.1.0';

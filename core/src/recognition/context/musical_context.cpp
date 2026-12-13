@@ -203,14 +203,18 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
                               "", c, nullptr, nullptr});
           }
           for (const auto& k : recognition.key_signatures.signatures) {
-            if (k.staff_index != staff_index || k.x_left < left - 1 || k.x_left >= right) continue;
-            const double x = isHeader(k.x_left, staff, first) ? left : k.x_right;
+            // A corrected effective position replaces the graphical one.
+            const double kx = k.effective_x.value_or(k.x_left);
+            if (k.staff_index != staff_index || kx < left - 1 || kx >= right) continue;
+            const double x = k.effective_x ? *k.effective_x : isHeader(k.x_left, staff, first) ? left : k.x_right;
             events.push_back({Event::kKey, x, k.x_left, qualified(measures.page_index, k.id),
                               std::string(toString(k.role)), nullptr, &k, nullptr});
           }
           for (const auto& t : times.signatures) {
-            if (t.staff_index != staff_index || t.bounds.x < left - 1 || t.bounds.x >= right) continue;
-            const double x = isHeader(t.bounds.x, staff, first) ? left : t.bounds.x + t.bounds.width;
+            const double tx = t.effective_x.value_or(static_cast<double>(t.bounds.x));
+            if (t.staff_index != staff_index || tx < left - 1 || tx >= right) continue;
+            const double x = t.effective_x ? *t.effective_x
+                             : isHeader(t.bounds.x, staff, first) ? left : t.bounds.x + t.bounds.width;
             events.push_back({Event::kTime, x, static_cast<double>(t.bounds.x), qualified(measures.page_index, t.id),
                               std::string(toString(t.role)), nullptr, nullptr, &t});
           }
@@ -303,7 +307,7 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
                 }
               } else {
                 Evidence<int> next{k.status == KeySignatureStatus::kRecognized ? k.fifths : std::nullopt,
-                                   e.id, k.user_confirmed ? "verified" : "automatic",
+                                   e.id, k.provenance != "automatic" ? k.provenance : k.user_confirmed ? "verified" : "automatic",
                                    k.status == KeySignatureStatus::kAmbiguous, false};
                 if (e.role == "courtesy") state.pending_key = next;
                 else if (state.key.value != next.value || state.key.uncertain != next.uncertain ||
@@ -316,7 +320,7 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
             } else {
               const auto& t = *e.time;
               Evidence<Meter> next{t.status == TimeSignatureStatus::kRecognized ? t.meter : std::nullopt,
-                                   e.id, "automatic", t.status == TimeSignatureStatus::kAmbiguous, false};
+                                   e.id, t.provenance, t.status == TimeSignatureStatus::kAmbiguous, false};
               if (!t.measure_id.empty() && t.measure_id != measure.id)
                 change.warnings.push_back("time-signature measure association differs from position");
               if (e.role == "courtesy") { state.pending_time = next; state.pending_display = t.display; }

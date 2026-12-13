@@ -10,6 +10,7 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "navasync/recognition/context/signature_corrections.hpp"
 #include "navasync/common/logging.hpp"
 #include "navasync/correction/correction_json.hpp"
 #include "navasync/correction/manual_symbols.hpp"
@@ -129,6 +130,9 @@ SymbolRecognitionResult effectiveRecognition(const PageData& d) {
   if (rs == 0) return {};
   SymbolRecognitionResult r = d.recognition[static_cast<std::size_t>(rs)];
   if (d.editor) r.graph = d.editor->graph();
+  // Key/time signature corrections are symbols of the corrected graph: the
+  // effective occurrences (and so context and exports) follow them.
+  applySignatureCorrections(r, d.staves);
   return r;
 }
 
@@ -1128,6 +1132,38 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     auto p = pointOf(req["point"]);
     if (!p) return p.error();
     auto r = proposeAccidental(input, config, graph, *p);
+    if (!r) return r.error();
+    return proposalToJson(*r);
+  }
+  if (action == "key_signature" || action == "time_signature") {
+    // Localized recognition in a region drawn by the user (step 13.4.3).
+    const JsonValue& b = req["bounds"];
+    if (!b.isObject()) return makeError(ErrorCode::kInvalidArgument, "bounds {x, y, width, height} are required");
+    CoordinateSpace sp = CoordinateSpace::kProcessed;
+    if (req.has("space") && !parseCoordinateSpace(req["space"].asString(), sp))
+      return makeError(ErrorCode::kInvalidArgument, "space must be \"original\" or \"processed\"");
+    BoundingBox box(b["x"].asInt(), b["y"].asInt(), b["width"].asInt(), b["height"].asInt());
+    if (sp == CoordinateSpace::kOriginal) {
+      MusicalSymbol tmp;
+      placeSymbol(tmp, box, sp, input.transform);
+      box = tmp.bounds;
+    }
+    int staff = req["staff_index"].asInt(-1);
+    if (staff < 0) {
+      // The staff whose band contains the region's centre (nearest otherwise).
+      const Point c(box.x + box.width / 2.0, box.y + box.height / 2.0);
+      double best = 1e18;
+      for (std::size_t i = 0; i < input.staves.staves.size(); ++i) {
+        const auto& sb = input.staves.staves[i].bounds;
+        const double dy = c.y < sb.y ? sb.y - c.y : c.y > sb.y + sb.height ? c.y - sb.y - sb.height : 0.0;
+        if (dy < best) {
+          best = dy;
+          staff = static_cast<int>(i);
+        }
+      }
+    }
+    auto r = action == "time_signature" ? proposeTimeSignature(input, graph, staff, box)
+                                        : proposeKeySignature(graph, input.staves, staff, box);
     if (!r) return r.error();
     return proposalToJson(*r);
   }

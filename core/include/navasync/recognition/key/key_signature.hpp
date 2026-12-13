@@ -74,6 +74,21 @@ struct KeySignature {
   /// A member was verified or edited by the user.
   bool user_confirmed = false;
   std::vector<std::string> warnings;
+
+  // --- manual correction (step 13.4.3, see signature_corrections.hpp) ---
+  /// "automatic", "manual" (added or changed by a user) or "verified"
+  /// (the automatic reading confirmed by a user).
+  std::string provenance = "automatic";
+  /// Correction symbol that produced this occurrence ("K100001"); empty for
+  /// an automatic reading.
+  std::string correction_id;
+  /// Automatic occurrences the correction replaced.
+  std::vector<std::string> replaces;
+  /// Region drawn by the user (deskewed), when it has no members.
+  std::optional<BoundingBox> region;
+  /// Position (deskewed x) at which the signature takes effect, when the
+  /// user corrected it (otherwise derived from its graphical position).
+  std::optional<double> effective_x;
 };
 
 /// The key in effect on a staff from x onwards.
@@ -82,6 +97,15 @@ struct KeySegment {
   double x_from = 0.0;
   std::optional<int> fifths;
   std::string signature_id;
+};
+
+/// A signature (key or time) deleted by a user: the correction symbol that
+/// suppresses the automatic occurrences found at its place.
+struct DeletedSignature {
+  std::string correction_id;
+  int staff_index = -1;
+  BoundingBox bounds;
+  std::vector<std::string> replaces;
 };
 
 struct KeySignatureConfig {
@@ -114,6 +138,11 @@ struct KeySignatureResult {
   [[nodiscard]] const KeySignature* find(std::string_view id) const;
   /// Key in effect at x on a staff (nullopt: unknown).
   [[nodiscard]] std::optional<int> keyAt(int staff_index, double x) const;
+  /// Deleted by the user (step 13.4.3).
+  std::vector<DeletedSignature> deleted;
+  /// Automatic occurrences replaced or suppressed by corrections (kept so
+  /// that corrections can be applied again, e.g. after an undo).
+  std::vector<KeySignature> overridden;
 };
 
 /// Recognises the key signatures of a page from its symbol graph.

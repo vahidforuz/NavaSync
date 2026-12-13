@@ -41,7 +41,11 @@ enum CorrectionTool {
       'Click two symbols to connect them (notehead–stem, beam–stem, flag–stem, accidental–notehead).'),
   unlink('Unlink symbols', null, 'Click two connected symbols to remove their relationship.'),
   recognizeRegion('Re-recognize region', null,
-      'Drag a rectangle: recognition runs only there and proposes the symbols it finds.');
+      'Drag a rectangle: recognition runs only there and proposes the symbols it finds.'),
+  addKeySignature('Add key signature', 'K',
+      'Drag a box around a key signature: it is read there (or entered by you) and replaces what was recognised.'),
+  addTimeSignature('Add time signature', 'T',
+      'Drag a box around a time signature: it is read there (or entered by you) and replaces what was recognised.');
 
   const CorrectionTool(this.label, this.key, this.hint);
   final String label;
@@ -66,6 +70,8 @@ enum CorrectionTool {
         link => Icons.link,
         unlink => Icons.link_off,
         recognizeRegion => Icons.document_scanner_outlined,
+        addKeySignature => Icons.tag_outlined,
+        addTimeSignature => Icons.more_time,
       };
 
   /// Single-key shortcut (letter), if any.
@@ -84,7 +90,7 @@ enum CorrectionTool {
         resize => SystemMouseCursors.resizeUpLeftDownRight,
         delete => SystemMouseCursors.click,
         link || unlink => SystemMouseCursors.alias,
-        recognizeRegion => SystemMouseCursors.cell,
+        recognizeRegion || addKeySignature || addTimeSignature => SystemMouseCursors.cell,
       };
 
   /// Tools that draw on the page (panning is disabled while they are active).
@@ -101,6 +107,8 @@ enum CorrectionTool {
         'R' => LogicalKeyboardKey.keyR,
         'A' => LogicalKeyboardKey.keyA,
         'L' => LogicalKeyboardKey.keyL,
+        'K' => LogicalKeyboardKey.keyK,
+        'T' => LogicalKeyboardKey.keyT,
         _ => null,
       };
 }
@@ -154,6 +162,8 @@ const Set<CorrectionTool> availableCorrectionTools = {
   CorrectionTool.link,
   CorrectionTool.unlink,
   CorrectionTool.recognizeRegion,
+  CorrectionTool.addKeySignature,
+  CorrectionTool.addTimeSignature,
 };
 
 /// A validation issue of the corrected symbol graph (engine).

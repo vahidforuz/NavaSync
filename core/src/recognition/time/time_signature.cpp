@@ -727,7 +727,7 @@ Result<TimeSignatureResult> recognizeTimeSignatures(const RecognitionInput& inpu
   // uncertain (ambiguous or unknown) reading that no other staff of its
   // system supports is a misread of other symbols (rests, notes).
   for (const auto& [sys, list] : systems) {
-    if (list.size() < 2) continue;
+    if (list.size() < 2 || !cfg.require_system_support) continue;
     for (int si : list) {
       auto& mine = found[static_cast<std::size_t>(si)];
       const double d = staves[static_cast<std::size_t>(si)].geometry.interline;

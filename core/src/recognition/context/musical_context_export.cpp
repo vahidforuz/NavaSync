@@ -68,6 +68,7 @@ BoundingBox originalBox(const MusicalContextPage& page, const BoundingBox& box) 
 }
 
 BoundingBox keyBox(const MusicalContextPage& page, const KeySignature& k) {
+  if (k.region) return *k.region;
   BoundingBox box(static_cast<int>(k.x_left), 0, std::max(1, static_cast<int>(std::ceil(k.x_right - k.x_left))), 1);
   if (page.staves && k.staff_index >= 0 && static_cast<std::size_t>(k.staff_index) < page.staves->staves.size()) {
     const auto& staff = page.staves->staves[static_cast<std::size_t>(k.staff_index)];
@@ -105,6 +106,27 @@ void keyValue(JsonWriter& w, std::optional<int> fifths) {
   w.endObject().endObject();
 }
 
+void correction(JsonWriter& w, const std::string& id, const std::vector<std::string>& replaces,
+                std::optional<double> effective_x) {
+  optString(w, "correction_id", id);
+  strings(w, "replaces", replaces);
+  w.key("effective_x");
+  if (effective_x) w.value(*effective_x, 1);
+  else w.null();
+}
+
+void deletedList(JsonWriter& w, const MusicalContextPage& page, const std::vector<DeletedSignature>& deleted) {
+  w.key("deleted").beginArray();
+  for (const auto& d : deleted) {
+    w.beginObject().field("correction_id", d.correction_id).field("staff_id", staffId(d.staff_index));
+    rect(w, "bounds", d.bounds);
+    rect(w, "original_bounds", originalBox(page, d.bounds));
+    strings(w, "replaces", d.replaces);
+    w.endObject();
+  }
+  w.endArray();
+}
+
 const Measure* measureAt(const MusicalContextPage& page, int staff, double x) {
   if (!page.measures) return nullptr;
   for (const auto& m : page.measures->measures) {
@@ -136,7 +158,9 @@ std::string recognizedKeySignaturesToJson(const MusicalContextPage& page, int in
     w.field("implicit", k.implicit).field("confirmed_zero", !k.implicit && k.status == KeySignatureStatus::kRecognized && k.fifths == 0);
     w.field("cancelled", k.cancelled).field("clef", k.clef).field("anchor", k.anchor);
     w.field("score", k.score, 3).field("user_confirmed", k.user_confirmed);
-    w.field("provenance", k.user_confirmed ? "verified" : "automatic").field("verified", k.user_confirmed);
+    w.field("provenance", k.provenance != "automatic" ? k.provenance : k.user_confirmed ? "verified" : "automatic");
+    w.field("verified", k.user_confirmed);
+    correction(w, k.correction_id, k.replaces, k.effective_x);
     w.key("members").beginArray();
     for (const auto& id : k.members) w.value(id.str());
     w.endArray().key("cancellations").beginArray();
@@ -147,7 +171,9 @@ std::string recognizedKeySignaturesToJson(const MusicalContextPage& page, int in
     strings(w, "warnings", k.warnings);
     w.endObject();
   }
-  w.endArray().endObject();
+  w.endArray();
+  if (page.recognition) deletedList(w, page, page.recognition->key_signatures.deleted);
+  w.endObject();
   return w.str();
 }
 
@@ -169,7 +195,11 @@ std::string recognizedTimeSignaturesToJson(const MusicalContextPage& page, int i
       w.field("status", toString(t.status)).field("role", toString(t.role));
       optMeter(w, t.meter, t.display);
       w.field("score", t.score, 3);
-      w.field("provenance", "automatic").field("verified", false);
+      w.field("provenance", t.provenance).field("verified", t.user_confirmed);
+      correction(w, t.correction_id, t.replaces, t.effective_x);
+      w.key("entered_value");
+      if (t.unsupported) w.beginObject().field("numerator", t.unsupported->numerator).field("denominator", t.unsupported->denominator).endObject();
+      else w.null();
       w.key("digits").beginArray();
       for (const auto& d : t.digits) {
         w.beginObject().field("upper", d.upper).field("x", d.bounds.x).field("score", d.score, 3);
@@ -188,7 +218,9 @@ std::string recognizedTimeSignaturesToJson(const MusicalContextPage& page, int i
       w.endObject();
     }
   }
-  w.endArray().endObject();
+  w.endArray();
+  if (page.recognition) deletedList(w, page, page.recognition->time_signatures.deleted);
+  w.endObject();
   return w.str();
 }
 
@@ -245,6 +277,19 @@ std::string signatureRecognitionReportToJson(const MusicalContextPage& page,
   for (const auto& [name, count] : counts) w.field(name, count);
   w.endObject();
   if (page.recognition) {
+    int manual = 0, verified = 0;
+    for (const auto& k : page.recognition->key_signatures.signatures) {
+      manual += k.provenance == "manual";
+      verified += k.provenance == "verified";
+    }
+    for (const auto& t : page.recognition->time_signatures.signatures) {
+      manual += t.provenance == "manual";
+      verified += t.provenance == "verified";
+    }
+    w.key("corrections").beginObject().field("manual", manual).field("verified", verified);
+    w.field("deleted", static_cast<std::uint64_t>(page.recognition->key_signatures.deleted.size() +
+                                                  page.recognition->time_signatures.deleted.size()));
+    w.endObject();
     strings(w, "key_warnings", page.recognition->key_signatures.warnings);
     strings(w, "time_warnings", page.recognition->time_signatures.warnings);
     w.key("rejected_time_candidates").beginArray();

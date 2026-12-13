@@ -337,8 +337,10 @@ std::string canon(const navasync::JsonValue& v) {
 }
 }  // namespace
 
-TEST_F(CApi, MultiPageSignatureExportUsesDocumentContext) {
-  if (!ns_pdf_supported()) GTEST_SKIP();
+namespace {
+// Two one-staff pages: page 1 with clef, two sharps and 4/4; page 2 restates
+// clef and key without a time signature (its meter is inherited).
+std::vector<unsigned char> twoPageSignatureScore() {
   SyntheticScoreOptions options;
   options.width = 900;
   options.height = 650;
@@ -352,8 +354,14 @@ TEST_F(CApi, MultiPageSignatureExportUsesDocumentContext) {
   navasync::test::PdfBuilder pdf;
   for (const auto* score : {&first, &second})
     pdf.addPage({score->image.cols * 72.0 / 200, score->image.rows * 72.0 / 200, 0, "", score->image});
+  return pdf.build();
+}
+}  // namespace
+
+TEST_F(CApi, MultiPageSignatureExportUsesDocumentContext) {
+  if (!ns_pdf_supported()) GTEST_SKIP();
   const auto file = dir_ / "signature_pages.pdf";
-  writeBytes(file, pdf.build());
+  writeBytes(file, twoPageSignatureScore());
   ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
   ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
   ASSERT_EQ(ns_session_run(s_, 1, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
@@ -430,6 +438,162 @@ std::string readText(const fs::path& p) {
   ss << in.rdbuf();
   return ss.str();
 }
+
+// Step 13.4.3: key/time signature corrections are correction symbols. They
+// drive context reconstruction (also across pages), are undone/redone
+// atomically, persist in correction sets, survive reprocessing and appear in
+// every export.
+TEST_F(CApi, SignatureCorrectionsDriveContextAndPersist) {
+  if (!ns_pdf_supported()) GTEST_SKIP();
+  const auto file = dir_ / "signature_corrections.pdf";
+  writeBytes(file, twoPageSignatureScore());
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  for (int p : {0, 1}) ASSERT_EQ(ns_session_run(s_, p, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  auto json = [&](int page, int kind) {
+    auto v = navasync::parseJson(takeString(ns_session_json(s_, page, kind)));
+    EXPECT_TRUE(v);
+    return v ? *v : navasync::JsonValue();
+  };
+  auto firstContext = [&](int page) { return json(page, NS_JSON_MUSICAL_CONTEXT)["contexts"].items().front(); };
+  auto lastContext = [&](int page) { return json(page, NS_JSON_MUSICAL_CONTEXT)["contexts"].items().back(); };
+
+  const auto times = json(0, NS_JSON_TIME_SIGNATURES)["signatures"].items();
+  ASSERT_EQ(times.size(), 1u);
+  const auto& t1 = times[0];
+  ASSERT_EQ(t1["time_signature"]["numerator"].asInt(), 4);
+  const auto keys = json(0, NS_JSON_KEY_SIGNATURES)["signatures"].items();
+  ASSERT_FALSE(keys.empty());
+  const auto& k1 = keys[0];
+  EXPECT_EQ(firstContext(1)["time_signature"]["numerator"].asInt(), 4);
+  auto box = [](const navasync::JsonValue& b) {
+    return "{\"x\":" + std::to_string(b["x"].asInt()) + ",\"y\":" + std::to_string(b["y"].asInt()) + ",\"width\":" +
+           std::to_string(b["width"].asInt()) + ",\"height\":" + std::to_string(b["height"].asInt()) + "}";
+  };
+  const std::string staff = "\"staff_index\":0";
+
+  // Localized recognition in a drawn region proposes the value to add.
+  const std::string askTime = R"({"action":"time_signature","bounds":)" + box(t1["bounds"]) + "}";
+  auto proposal = navasync::parseJson(takeString(ns_session_assist(s_, 0, askTime.c_str())));
+  ASSERT_TRUE(proposal) << lastError();
+  EXPECT_EQ((*proposal)["symbol"]["type"].asString(), "time_signature");
+  EXPECT_NE((*proposal)["method"].asString(), "none") << (*proposal)["message"].asString();
+  EXPECT_EQ((*proposal)["symbol"]["attributes"]["numerator"].asInt(), 4);
+  const std::string askBlank = R"({"action":"time_signature","bounds":{"x":5,"y":5,"width":30,"height":30}})";
+  auto blank = navasync::parseJson(takeString(ns_session_assist(s_, 0, askBlank.c_str())));
+  ASSERT_TRUE(blank) << lastError();
+  EXPECT_EQ((*blank)["method"].asString(), "none");
+  EXPECT_EQ((*blank)["symbol"]["attributes"]["unknown"].asInt(), 1);  // never a default meter
+  const std::string askKey = R"({"action":"key_signature","bounds":)" + box(k1["bounds"]) + "}";
+  auto keyProposal = navasync::parseJson(takeString(ns_session_assist(s_, 0, askKey.c_str())));
+  ASSERT_TRUE(keyProposal) << lastError();
+  EXPECT_EQ((*keyProposal)["symbol"]["attributes"]["fifths"].asInt(), k1["fifths"].asInt());
+
+  // Correct 4/4 -> 3/4: page 2 inherits 3/4 from the correction.
+  const std::string fix = R"({"label":"Correct time signature","operations":[{"op":"add","type":"time_signature","subtype":"numeric","bounds":)" +
+                          box(t1["bounds"]) + "," + staff + R"(,"attributes":{"numerator":3,"denominator":4}}]})";
+  char* result = nullptr;
+  ASSERT_EQ(ns_session_edit(s_, 0, fix.c_str(), &result), NS_OK) << lastError();
+  const std::string added = takeString(result);
+  EXPECT_NE(added.find("T100001"), std::string::npos) << added;
+  auto corrected = json(0, NS_JSON_TIME_SIGNATURES)["signatures"].items();
+  ASSERT_EQ(corrected.size(), 1u);
+  EXPECT_EQ(corrected[0]["id"].asString(), "T100001");
+  EXPECT_EQ(corrected[0]["provenance"].asString(), "manual");
+  EXPECT_EQ(corrected[0]["replaces"].items().size(), 1u);
+  EXPECT_EQ(corrected[0]["time_signature"]["numerator"].asInt(), 3);
+  EXPECT_EQ(lastContext(0)["time_signature"]["numerator"].asInt(), 3);
+  EXPECT_EQ(firstContext(1)["time_signature"]["numerator"].asInt(), 3);
+  EXPECT_EQ(firstContext(1)["time_source"].asString(), "P1:T100001");
+  EXPECT_EQ(firstContext(1)["time_provenance"].asString(), "manual");
+
+  // Undo / redo restore recognition state and context together.
+  ASSERT_EQ(ns_session_undo(s_, 0, nullptr), NS_OK);
+  EXPECT_EQ(firstContext(1)["time_signature"]["numerator"].asInt(), 4);
+  EXPECT_EQ(json(0, NS_JSON_TIME_SIGNATURES)["signatures"].items()[0]["provenance"].asString(), "automatic");
+  ASSERT_EQ(ns_session_redo(s_, 0, nullptr), NS_OK);
+  EXPECT_EQ(firstContext(1)["time_signature"]["numerator"].asInt(), 3);
+
+  // Invalid values are refused and change nothing (atomic).
+  const std::string before = takeString(ns_session_json(s_, 0, NS_JSON_TIME_SIGNATURES));
+  const std::string bad = R"({"operations":[{"op":"update","id":"T100001","attributes":{"numerator":0}}]})";
+  EXPECT_EQ(ns_session_edit(s_, 0, bad.c_str(), nullptr), NS_ERR_INVALID_ARGUMENT);
+  const std::string badKey = R"({"operations":[{"op":"add","type":"key_signature","bounds":)" + box(k1["bounds"]) +
+                             "," + staff + R"(,"attributes":{"fifths":9}}]})";
+  EXPECT_EQ(ns_session_edit(s_, 0, badKey.c_str(), nullptr), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(takeString(ns_session_json(s_, 0, NS_JSON_TIME_SIGNATURES)), before);
+
+  // An unsupported meter is kept as entered, without a meter.
+  const std::string odd = R"({"operations":[{"op":"update","id":"T100001","attributes":{"numerator":5,"denominator":3}}]})";
+  ASSERT_EQ(ns_session_edit(s_, 0, odd.c_str(), nullptr), NS_OK) << lastError();
+  auto unsupported = json(0, NS_JSON_TIME_SIGNATURES)["signatures"].items()[0];
+  EXPECT_TRUE(unsupported["time_signature"]["numerator"].isNull());
+  EXPECT_EQ(unsupported["entered_value"]["denominator"].asInt(), 3);
+  EXPECT_EQ(unsupported["status"].asString(), "unknown");
+  ASSERT_EQ(ns_session_undo(s_, 0, nullptr), NS_OK);
+
+  // Key: correct two sharps -> three, verified. Context of page 1 follows.
+  const std::string key = R"({"label":"Correct key","operations":[{"op":"add","type":"key_signature","subtype":"key","bounds":)" +
+                          box(k1["bounds"]) + "," + staff + R"(,"verified":true,"attributes":{"fifths":3}}]})";
+  ASSERT_EQ(ns_session_edit(s_, 0, key.c_str(), nullptr), NS_OK) << lastError();
+  EXPECT_EQ(lastContext(0)["key_signature"]["fifths"].asInt(), 3);
+  auto kc = json(0, NS_JSON_KEY_SIGNATURES)["signatures"].items()[0];
+  EXPECT_EQ(kc["fifths"].asInt(), 3);
+  EXPECT_TRUE(kc["verified"].asBool());
+  EXPECT_EQ(kc["members"].items().size(), 2u);  // the two drawn sharps
+  EXPECT_FALSE(kc["warnings"].items().empty());  // 2 accidentals vs 3 fifths
+
+  // Delete the corrected time signature's place: tombstone. The automatic
+  // 4/4 stays suppressed and page 2 has no meter source any more.
+  const std::string del = R"({"label":"Delete time signature","operations":[{"op":"update","id":"T100001","attributes":{"deleted":1}}]})";
+  ASSERT_EQ(ns_session_edit(s_, 0, del.c_str(), nullptr), NS_OK) << lastError();
+  auto afterDelete = json(0, NS_JSON_TIME_SIGNATURES);
+  EXPECT_TRUE(afterDelete["signatures"].items().empty());
+  ASSERT_EQ(afterDelete["deleted"].items().size(), 1u);
+  EXPECT_TRUE(firstContext(1)["time_signature"]["numerator"].isNull());
+  ASSERT_EQ(ns_session_undo(s_, 0, nullptr), NS_OK);
+  EXPECT_EQ(firstContext(1)["time_signature"]["numerator"].asInt(), 3);
+
+  // Persistence: the correction set carries the signature corrections.
+  const std::string set = takeString(ns_session_json(s_, 0, NS_JSON_CORRECTION_SET));
+  EXPECT_NE(set.find("time_signature"), std::string::npos);
+  EXPECT_NE(set.find("key_signature"), std::string::npos);
+  ASSERT_EQ(ns_session_discard_corrections(s_, 0), NS_OK);
+  EXPECT_EQ(firstContext(1)["time_signature"]["numerator"].asInt(), 4);
+  ASSERT_EQ(ns_session_import_corrections(s_, 0, set.c_str()), NS_OK) << lastError();
+  EXPECT_EQ(firstContext(1)["time_signature"]["numerator"].asInt(), 3);
+  EXPECT_EQ(lastContext(0)["key_signature"]["fifths"].asInt(), 3);
+
+  // Reprocessing keeps the corrections; the replaced detection stays
+  // replaced (no duplicate).
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_NOTEHEADS, NS_RUN_RERUN), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  auto rerun = json(0, NS_JSON_TIME_SIGNATURES)["signatures"].items();
+  ASSERT_EQ(rerun.size(), 1u);
+  EXPECT_EQ(rerun[0]["time_signature"]["numerator"].asInt(), 3);
+  EXPECT_EQ(rerun[0]["provenance"].asString(), "manual");
+  EXPECT_EQ(json(0, NS_JSON_KEY_SIGNATURES)["signatures"].items()[0]["fifths"].asInt(), 3);
+  EXPECT_EQ(firstContext(1)["time_signature"]["numerator"].asInt(), 3);
+
+  // Document export reflects the corrected state on every level.
+  const auto out = dir_ / "signature_corrections_export";
+  fs::remove_all(out);
+  ASSERT_EQ(ns_session_export_document(s_, out.string().c_str(), 0, 0), NS_OK) << lastError();
+  auto read = [](const fs::path& p) { return navasync::parseJson(readText(p)); };
+  auto pageTimes = read(out / "page-001" / "recognition" / "recognized_time_signatures.json");
+  ASSERT_TRUE(pageTimes);
+  EXPECT_EQ((*pageTimes)["signatures"].items()[0]["provenance"].asString(), "manual");
+  auto ctx2 = read(out / "page-002" / "recognition" / "musical_context.json");
+  ASSERT_TRUE(ctx2);
+  EXPECT_EQ((*ctx2)["contexts"].items()[0]["time_signature"]["numerator"].asInt(), 3);
+  auto doc = read(out / "musical_context.json");
+  ASSERT_TRUE(doc);
+  auto docKeys = read(out / "recognized_key_signatures.json");
+  ASSERT_TRUE(docKeys);
+  EXPECT_EQ((*docKeys)["pages"].items()[0]["signatures"].items()[0]["fifths"].asInt(), 3);
+  EXPECT_EQ((*docKeys)["pages"].items()[0]["signatures"].items()[0]["provenance"].asString(), "manual");
+  EXPECT_TRUE(read(out / "signature_recognition_report.json"));
+}
+
 
 }  // namespace
 

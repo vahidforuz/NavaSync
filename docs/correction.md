@@ -365,6 +365,62 @@ measure editor that could disagree with the barlines.
     * the number of symbols, and the empty and possible-pickup flags;
     * warnings.
 
+## Key and time signatures (step 13)
+
+Key and time signatures are corrected like every other symbol: a
+correction is a symbol of type `key_signature` or `time_signature` in the
+corrected symbol graph, edited with `ns_session_edit`. Undo/redo,
+correction sets, project persistence and reprocessing protection therefore
+behave as described in the other sections. The engine turns the automatic
+occurrences plus these symbols into the effective occurrences
+(`applySignatureCorrections`, `core/src/recognition/context/signature_corrections.cpp`)
+and resolves the musical context from them in the same call, so a
+correction and its context change are one transaction.
+
+* **Where it applies.** A correction stands at its bounds on its staff and
+  replaces every automatic occurrence it overlaps there (matched by
+  geometry, with half an interline of tolerance, so it still matches after
+  reprocessing changes ids or shifts a detection slightly). The exports
+  list the replaced ids (`replaces`) and the correction id
+  (`correction_id`).
+* **Values.** Key: `fifths` (-7..7), `cancelled` (naturals), or `unknown`.
+  Time: subtype `numeric`, `common` or `cut`, `numerator`/`denominator`
+  (1..99), or `unknown`. A value outside the usual meters (numerator over
+  32, or a denominator that is not a power of two) is kept as entered
+  (`entered_value`), with status `unknown`, no meter and a warning. Invalid
+  values are refused and nothing changes. A missing value is never
+  defaulted (no implicit 4/4, no mode inferred from the key signature).
+* **Roles and association.** `courtesy` and `repeated` set the role;
+  `effective_x` (deskewed x) moves the point where the signature takes
+  effect, e.g. to the start of the next measure; `staff_index` moves it to
+  another staff.
+* **Provenance.** `manual` for values entered by the user; `verified`
+  when the automatic value is confirmed unchanged (attribute
+  `verification` = 1). The context records the provenance of its source.
+* **Deletion.** `deleted` = 1 makes the correction a tombstone: the
+  automatic occurrences at its place are suppressed and listed under
+  `deleted` in the exports, including after reprocessing. Deleting a
+  signature the user added removes its correction symbol.
+* **Localized recognition.** `ns_session_assist` with
+  `{"action":"key_signature"|"time_signature","bounds":{...}}` reads the
+  signature inside a drawn region (time: the time-signature recogniser on
+  the region's ink only; key: the sharps/flats of the staff in the region
+  against the clef's standard pattern) and returns a proposal (`detector`,
+  `ambiguous` or `none`). A region where nothing is read gives an
+  `unknown` proposal, never a default value.
+* **Validation.** The graph validation reports invalid values (errors),
+  unsupported meters and two corrections of one place with different
+  values (warnings).
+
+In the GUI (correction mode): **Add key signature (K)** and **Add time
+signature (T)** take a dragged box, run the localized recognition and open
+the signature dialog (15 keys plus unknown, with both relative keys named;
+numerator/denominator, common, cut, unknown; courtesy/repeated; staff;
+effective measure; verified). With a signature selected, the options row
+and the inspector offer **Edit**, **Delete** (with confirmation; a deleted
+signature can be restored), **Verify** and **Correct association**.
+Ctrl+Z / Ctrl+Shift+Z undo and redo.
+
 ## Modifying, deleting and verifying symbols
 
 Selection works as in inspection mode: click, Ctrl+click (toggle),
