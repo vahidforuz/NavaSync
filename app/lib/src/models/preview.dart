@@ -201,6 +201,7 @@ class RenderConfig {
     this.spacingSystem,
     this.adjustPageHeight = false,
     this.font = 'Leipzig',
+    this.omissionMarks = false,
   });
 
   final String policy; // draft | strict
@@ -213,6 +214,25 @@ class RenderConfig {
   final int? spacingSystem;
   final bool adjustPageHeight;
   final String font;
+
+  /// Draft: write "N omitted" above staff-measures that lost events. Off in
+  /// the application (the diagnostics list the omissions); the CLI and C ABI
+  /// default to on.
+  final bool omissionMarks;
+
+  RenderConfig copyWith({String? policy, bool? omissionMarks}) => RenderConfig(
+        policy: policy ?? this.policy,
+        title: title,
+        pageWidth: pageWidth,
+        pageHeight: pageHeight,
+        scale: scale,
+        margin: margin,
+        spacingStaff: spacingStaff,
+        spacingSystem: spacingSystem,
+        adjustPageHeight: adjustPageHeight,
+        font: font,
+        omissionMarks: omissionMarks ?? this.omissionMarks,
+      );
 
   /// Null when valid, otherwise the reason (same bounds as the engine).
   String? validate() {
@@ -241,6 +261,7 @@ class RenderConfig {
     'spacing_system': ?spacingSystem,
     'adjust_page_height': adjustPageHeight,
     'font': font,
+    'omission_marks': omissionMarks,
   };
 }
 

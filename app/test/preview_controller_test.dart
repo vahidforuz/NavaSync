@@ -104,7 +104,7 @@ void main() {
               })) as Map<String, dynamic>,
               <String>[]
             ));
-    expect(c.status, PreviewStatus.readyWithWarnings, reason: '${c.error}');
+    expect(c.status, PreviewStatus.noRenderableEvents, reason: '${c.error}');
     expect(c.result!.diagnostics.emptyReason, contains('strict'));
   });
 
@@ -174,13 +174,108 @@ void main() {
     expect(c.selectAt(1, 1), isNull, reason: 'empty paper selects nothing');
   });
 
+  test('draft is requested by default, the same request for export and render', () async {
+    final c = PreviewController();
+    final requests = <Map<String, dynamic>>[];
+    await gen(c, exportFn: (s, q) async {
+      requests.add(q);
+      return exportJson();
+    }, renderFn: (s, q) async {
+      requests.add(q);
+      return (renderJson, [svg]);
+    });
+    expect(requests, hasLength(2));
+    for (final q in requests) {
+      expect(q['policy'], 'draft');
+      expect(q['omission_marks'], isFalse, reason: 'omissions go to the diagnostics, not over the score');
+    }
+    expect(c.result!.diagnostics.policy, 'draft', reason: 'read back from the export report');
+    expect(c.result!.diagnostics.lines.first, 'Export policy: draft');
+    c.setConfig(c.config.copyWith(policy: 'strict', omissionMarks: true));
+    requests.clear();
+    await gen(c, exportFn: (s, q) async {
+      requests.add(q);
+      return exportJson();
+    });
+    expect(requests.single['policy'], 'strict');
+    expect(requests.single['omission_marks'], isTrue);
+    expect(c.config.scale, 40, reason: 'copyWith keeps the other settings');
+  });
+
+  // Regression (preview fix): a page whose noteheads were all omitted (no
+  // clef, so no pitch) rendered one rest and empty staves, and was reported
+  // as "Ready with warnings".
+  test('recognised notes of which none rendered is not a successful preview', () async {
+    final c = PreviewController();
+    final omitted = [
+      for (var i = 1; i <= 5; i++)
+        {'id': 'note_N$i', 'kind': 'note', 'page_index': 0, 'staff_index': 0, 'measure_id': 'ML1', 'reason': 'pitch unknown (unknown)'},
+      {'id': 'note_N9', 'kind': 'note', 'page_index': 0, 'staff_index': 1, 'measure_id': 'ML2', 'reason': 'duration unknown'},
+      {'id': 'note_N10', 'kind': 'note', 'page_index': 0, 'staff_index': -1, 'measure_id': '', 'reason': 'no staff or measure association'},
+    ];
+    final restOnly = jsonDecode(jsonEncode(renderJson)) as Map<String, dynamic>;
+    final events = (restOnly['map'] as Map<String, dynamic>)['events'] as List;
+    events.retainWhere((e) => (e as Map)['kind'] == 'rest');
+    (restOnly['report'] as Map<String, dynamic>)['mapped_notes'] = 0;
+    await c.generate(
+      documentKey: '1',
+      revision: 'r1',
+      scope: -1,
+      counts: const RecognitionCounts(notes: 328, rests: 1, unresolvedPitches: 328, pagesWithDurations: 1),
+      exportMusicXml: (s, q) async => exportJson(omitted: omitted),
+      render: (s, q) async => (restOnly, [svg]),
+    );
+    expect(c.status, PreviewStatus.noRenderableEvents);
+    final d = c.result!.diagnostics;
+    expect(d.noNotesRendered, isTrue);
+    expect(d.emptyReason, startsWith('No musical notes could be rendered. Check pitch interpretation, duration '
+        'calculation and export diagnostics.'));
+    expect(d.emptyReason, contains('5 × unknown pitch'));
+    expect(d.omissions[OmissionCategory.pitch]!.map(omissionSourceSymbol), ['N1', 'N2', 'N3', 'N4', 'N5']);
+    expect(d.omissions[OmissionCategory.duration]!.single.id, 'note_N9');
+    expect(d.omissions[OmissionCategory.association]!.single.id, 'note_N10');
+    expect(c.result!.scene(1), isNotNull, reason: 'the rendered page stays viewable');
+  });
+
+  test('a rest-only score is not reported as lost notes', () async {
+    final c = PreviewController();
+    final restOnly = jsonDecode(jsonEncode(renderJson)) as Map<String, dynamic>;
+    ((restOnly['map'] as Map<String, dynamic>)['events'] as List).retainWhere((e) => (e as Map)['kind'] == 'rest');
+    (restOnly['report'] as Map<String, dynamic>)['mapped_notes'] = 0;
+    await c.generate(
+      documentKey: '1',
+      revision: 'r1',
+      scope: -1,
+      counts: const RecognitionCounts(notes: 0, rests: 2, pagesWithDurations: 1),
+      exportMusicXml: (s, q) async => exportJson(),
+      render: (s, q) async => (restOnly, [svg]),
+    );
+    expect(c.status, isNot(PreviewStatus.noRenderableEvents));
+    expect(c.result!.diagnostics.emptyReason, isNull);
+    expect(c.result!.diagnostics.restOnly, isTrue);
+  });
+
+  test('omission reasons are grouped', () {
+    expect(OmissionCategory.of('pitch unknown (unknown)'), OmissionCategory.pitch);
+    expect(OmissionCategory.of('duration unknown'), OmissionCategory.duration);
+    expect(OmissionCategory.of('duration unresolved'), OmissionCategory.duration);
+    expect(OmissionCategory.of('rest duration unknown'), OmissionCategory.duration);
+    expect(OmissionCategory.of('no staff or measure association'), OmissionCategory.association);
+    expect(OmissionCategory.of('uncertain pitch or duration (strict)'), OmissionCategory.strict);
+    expect(OmissionCategory.of('measure not exported (strict)'), OmissionCategory.strict);
+    expect(OmissionCategory.of('duration 7/12 not representable'), OmissionCategory.unsupported);
+    expect(OmissionCategory.of('duration differs from the other notes of its stem'), OmissionCategory.unsupported);
+    expect(omissionSourceSymbol(const PreviewOmission('rest_R3', 'rest', 0, 0, 'M1', '')), 'R3');
+    expect(omissionSourceSymbol(const PreviewOmission('ML4', 'measure', 0, 0, 'ML4', '')), '');
+  });
+
   test('settings persist; derived artifacts do not', () async {
     final c = PreviewController()
       ..setMode(ScoreMode.sideBySide)
       ..setFit(PreviewFit.page)
       ..setAutoRegenerate(true)
       ..setAllPages(false)
-      ..setConfig(const RenderConfig(policy: 'strict', scale: 55));
+      ..setConfig(const RenderConfig(policy: 'strict', scale: 55, omissionMarks: true));
     await gen(c);
     final j = jsonDecode(jsonEncode(c.toJson())) as Map<String, dynamic>;
     expect(j.containsKey('svg'), isFalse);
@@ -192,6 +287,7 @@ void main() {
     expect(d.allPages, isFalse);
     expect(d.config.policy, 'strict');
     expect(d.config.scale, 55);
+    expect(d.config.omissionMarks, isTrue);
     expect(d.result, isNull);
     // Unknown or invalid values keep the defaults.
     final e = PreviewController()..applyJson({'mode': 'bogus', 'render': {'scale': -4}});

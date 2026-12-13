@@ -27,6 +27,7 @@ extension PreviewOps on AppState {
 
   RecognitionCounts _recognitionCounts() {
     var notes = 0, rests = 0, unresolvedPitch = 0, unresolvedDuration = 0, withDurations = 0;
+    var resolvedPitch = 0, ambiguousPitch = 0, resolvedDuration = 0, exportable = 0;
     for (final i in _previewPages()) {
       final pr = _pages[i];
       if (pr == null) continue;
@@ -34,9 +35,18 @@ extension PreviewOps on AppState {
       for (final n in pr.pitch?.notes ?? const <InterpretedNote>[]) {
         notes++;
         if (n.status == PitchStatus.unresolved) unresolvedPitch++;
+        if (n.status == PitchStatus.resolved) resolvedPitch++;
+        if (n.status == PitchStatus.ambiguous) ambiguousPitch++;
         final d = n.duration;
         if (d != null && (d.status == DurationStatus.unresolved || d.status == DurationStatus.unsupported)) {
           unresolvedDuration++;
+        }
+        if (d?.status == DurationStatus.resolved) resolvedDuration++;
+        // The exporter's draft rule: a pitch, and a duration that is resolved
+        // or ambiguous (unresolved and unsupported ones are omitted).
+        if (n.status != PitchStatus.unresolved &&
+            (d?.status == DurationStatus.resolved || d?.status == DurationStatus.ambiguous)) {
+          exportable++;
         }
       }
       for (final r in pr.duration?.rests ?? const <InterpretedRest>[]) {
@@ -53,6 +63,10 @@ extension PreviewOps on AppState {
       unresolvedPitches: unresolvedPitch,
       unresolvedDurations: unresolvedDuration,
       pagesWithDurations: withDurations,
+      resolvedPitches: resolvedPitch,
+      ambiguousPitches: ambiguousPitch,
+      resolvedDurations: resolvedDuration,
+      exportableNotes: exportable,
     );
   }
 
@@ -103,16 +117,22 @@ extension PreviewOps on AppState {
       clearSelection();
       return;
     }
-    if (entry.sourceSymbolId.isEmpty) return;
-    if (entry.sourcePageIndex != currentPage) goToPage(entry.sourcePageIndex);
-    final sym = _pages[currentPage]?.symbol(entry.sourceSymbolId);
+    _selectSourceSymbol(entry.sourcePageIndex, entry.sourceSymbolId);
+  }
+
+  /// Shows an omitted note or rest on its scanned page, for correction.
+  void selectOmittedEvent(PreviewOmission o) => _selectSourceSymbol(o.pageIndex, omissionSourceSymbol(o));
+
+  void _selectSourceSymbol(int page, String symbolId) {
+    if (symbolId.isEmpty) return;
+    if (page != currentPage) goToPage(page);
+    final sym = _pages[currentPage]?.symbol(symbolId);
     if (sym == null) {
-      correctionMessage = 'The recognised symbol ${entry.sourceSymbolId} of this rendered event no longer exists; '
-          'regenerate the digital score.';
+      correctionMessage = 'The recognised symbol $symbolId no longer exists; regenerate the digital score.';
       notifyListeners();
       return;
     }
-    select(entry.sourceSymbolId);
+    select(symbolId);
     inspectorRequests++;
     if (preview.mode == ScoreMode.sideBySide || preview.mode == ScoreMode.recognition) {
       centerOn(sym.boundsIn(primaryView.space));

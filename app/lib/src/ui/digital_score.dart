@@ -40,7 +40,9 @@ class GenerateScoreButton extends StatelessWidget {
             : null,
         icon: pv.busy
             ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-            : Icon(regenerate ? Icons.refresh : Icons.library_music, size: 18),
+            : regenerate
+                ? const Icon(Icons.refresh, size: 18)
+                : const Icon(Icons.music_note, size: 18),
         label: Text(label),
       ),
     );
@@ -148,7 +150,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     final statusColor = switch (pv.status) {
       PreviewStatus.ready => const Color(0xFF2E7D32),
       PreviewStatus.readyWithWarnings || PreviewStatus.outdated => const Color(0xFFE65100),
-      PreviewStatus.failed => theme.colorScheme.error,
+      PreviewStatus.failed || PreviewStatus.noRenderableEvents => theme.colorScheme.error,
       _ => theme.colorScheme.outline,
     };
     final toolbar = Container(
@@ -187,7 +189,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
           PopupMenuButton<String>(
             key: const ValueKey('preview-export'),
             tooltip: 'Export',
-            icon: const Icon(Icons.ios_share, size: 18),
+            icon: const Icon(Icons.download, size: 18),
             enabled: s.canGeneratePreview,
             onSelected: (v) => _export(s, withSvg: v == 'svg'),
             itemBuilder: (_) => const [
@@ -198,21 +200,13 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
           PopupMenuButton<String>(
             key: const ValueKey('preview-settings'),
             tooltip: 'Preview settings',
-            icon: const Icon(Icons.tune, size: 18),
+            icon: const Icon(Icons.settings, size: 18),
             onSelected: (v) {
-              final c = pv.config;
               switch (v) {
                 case 'draft' || 'strict':
-                  pv.setConfig(RenderConfig(
-                      policy: v,
-                      pageWidth: c.pageWidth,
-                      pageHeight: c.pageHeight,
-                      scale: c.scale,
-                      margin: c.margin,
-                      spacingStaff: c.spacingStaff,
-                      spacingSystem: c.spacingSystem,
-                      adjustPageHeight: c.adjustPageHeight,
-                      font: c.font));
+                  pv.setConfig(pv.config.copyWith(policy: v));
+                case 'marks':
+                  pv.setConfig(pv.config.copyWith(omissionMarks: !pv.config.omissionMarks));
                 case 'all':
                   pv.setAllPages(!pv.allPages);
                 case 'auto':
@@ -224,13 +218,15 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
                   child: const Text('Draft: every event with pitch and duration')),
               CheckedPopupMenuItem(value: 'strict', checked: pv.config.policy == 'strict',
                   child: const Text('Strict: complete, resolved measures only')),
+              CheckedPopupMenuItem(value: 'marks', checked: pv.config.omissionMarks,
+                  child: const Text('Show “N omitted” marks in the score')),
               const PopupMenuDivider(),
               CheckedPopupMenuItem(value: 'all', checked: pv.allPages, child: const Text('All pages (off: current page)')),
               CheckedPopupMenuItem(value: 'auto', checked: pv.autoRegenerate,
                   child: const Text('Regenerate automatically after corrections')),
             ],
           ),
-          iconBtn(_showDiagnostics ? Icons.expand_less : Icons.analytics_outlined, 'Preview diagnostics',
+          iconBtn(Icons.info_outline, _showDiagnostics ? 'Hide preview diagnostics' : 'Show preview diagnostics',
               r == null && pv.error == null ? null : () => setState(() => _showDiagnostics = !_showDiagnostics),
               key: const ValueKey('preview-diagnostics')),
         ]),
@@ -249,7 +245,10 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       if (d != null && d.draftIncomplete)
         const _Banner(
             key: ValueKey('preview-draft-banner'), color: Color(0xFFFFF8E1), text: PreviewDiagnostics.draftBanner),
-      if (_showDiagnostics && (d != null || pv.error != null)) _Diagnostics(diagnostics: d, error: pv.error),
+      if (d != null && d.emptyReason != null && scene != null)
+        _Banner(key: const ValueKey('preview-no-notes'), color: const Color(0xFFFFEBEE), text: d.emptyReason!),
+      if (_showDiagnostics && (d != null || pv.error != null))
+        _Diagnostics(diagnostics: d, error: pv.error, onOmission: s.selectOmittedEvent),
     ];
 
     Widget body;
@@ -266,7 +265,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
                 ? 'Click “Generate Digital Score” to render the recognised notes and rests as notation.'
                 : 'Run the recognition through Step 16 (Duration), then generate the digital score.',
       );
-    } else if (d?.emptyReason != null) {
+    } else if (d?.emptyReason != null && scene == null) {
       body = _Centered(icon: Icons.music_off_outlined, title: 'Nothing to render', detail: d!.emptyReason);
     } else if (scene == null) {
       body = _Centered(
@@ -359,9 +358,10 @@ class _Banner extends StatelessWidget {
 }
 
 class _Diagnostics extends StatelessWidget {
-  const _Diagnostics({required this.diagnostics, required this.error});
+  const _Diagnostics({required this.diagnostics, required this.error, required this.onOmission});
   final PreviewDiagnostics? diagnostics;
   final String? error;
+  final void Function(PreviewOmission) onOmission;
 
   @override
   Widget build(BuildContext context) {
@@ -370,7 +370,7 @@ class _Diagnostics extends StatelessWidget {
     final warnings = d?.warnings ?? const <String>[];
     return ConstrainedBox(
       key: const ValueKey('preview-diagnostics-panel'),
-      constraints: const BoxConstraints(maxHeight: 220),
+      constraints: const BoxConstraints(maxHeight: 320),
       child: Container(
         width: double.infinity,
         color: theme.colorScheme.surfaceContainerLow,
@@ -380,6 +380,31 @@ class _Diagnostics extends StatelessWidget {
           children: [
             if (error != null) Text('Error: $error', style: TextStyle(color: theme.colorScheme.error)),
             for (final l in d?.lines ?? const <String>[]) Text(l, style: theme.textTheme.bodySmall),
+            // Omission reasons, grouped; each entry selects its source symbol.
+            for (final g in (d?.omissions ?? const <OmissionCategory, List<PreviewOmission>>{}).entries)
+              ExpansionTile(
+                key: ValueKey('preview-omissions-${g.key.name}'),
+                dense: true,
+                tilePadding: EdgeInsets.zero,
+                title: Text('${g.key.label}: ${g.value.length} omitted', style: theme.textTheme.labelMedium),
+                children: [
+                  for (final o in g.value.take(200))
+                    InkWell(
+                      onTap: () => onOmission(o),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 1),
+                        child: Text(
+                          '${omissionSourceSymbol(o).isEmpty ? o.id : omissionSourceSymbol(o)} · page ${o.pageIndex + 1}'
+                          ' · staff ${o.staffIndex + 1} · ${o.measureId.isEmpty ? 'no measure' : o.measureId}'
+                          ' — ${o.reason}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ),
+                  if (g.value.length > 200)
+                    Text('… ${g.value.length - 200} more', style: theme.textTheme.bodySmall),
+                ],
+              ),
             if (warnings.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text('${warnings.length} warning(s)', style: theme.textTheme.labelMedium),

@@ -46,6 +46,9 @@ class NavaSyncApp extends StatelessWidget {
         builder: (context, _) => MaterialApp(
           title: 'NavaSync',
           debugShowCheckedModeBanner: false,
+          // The interface is English only, whatever the system language.
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('en')],
           theme: buildTheme(Brightness.light),
           darkTheme: buildTheme(Brightness.dark),
           themeMode: state.themeMode,

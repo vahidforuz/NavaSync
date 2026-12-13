@@ -32,6 +32,7 @@ enum PreviewStatus {
   rendering('Rendering…'),
   ready('Ready'),
   readyWithWarnings('Ready with warnings'),
+  noRenderableEvents('No renderable musical events'),
   outdated('Outdated'),
   failed('Failed');
 
@@ -52,8 +53,51 @@ class RecognitionCounts {
     this.unresolvedPitches = 0,
     this.unresolvedDurations = 0,
     this.pagesWithDurations = 0,
+    this.resolvedPitches = 0,
+    this.ambiguousPitches = 0,
+    this.resolvedDurations = 0,
+    this.exportableNotes = 0,
   });
+
+  /// Interpreted notes (one per recognised notehead) and rests.
   final int notes, rests, unresolvedPitches, unresolvedDurations, pagesWithDurations;
+
+  /// Notes whose pitch is resolved / has alternatives; notes whose duration
+  /// is resolved; notes with both a pitch and a usable duration (what the
+  /// draft export can write).
+  final int resolvedPitches, ambiguousPitches, resolvedDurations, exportableNotes;
+}
+
+/// Groups of omission reasons shown in the diagnostics.
+enum OmissionCategory {
+  pitch('Unknown pitch'),
+  duration('Unknown duration'),
+  association('Missing staff or measure association'),
+  strict('Excluded by the strict policy'),
+  unsupported('Unsupported musical event'),
+  other('Other');
+
+  const OmissionCategory(this.label);
+  final String label;
+
+  static OmissionCategory of(String reason) {
+    if (reason.startsWith('pitch unknown')) return pitch;
+    if (reason.contains('(strict)') || reason.contains('strict mode')) return strict;
+    if (reason.contains('association') || reason.contains('exported layout')) return association;
+    if (reason.contains('not representable') || reason.contains('multi-measure') || reason.contains('differs from')) {
+      return unsupported;
+    }
+    if (reason.contains('duration')) return duration;
+    return other;
+  }
+}
+
+/// The recognised symbol an omitted event comes from ("note_N12" → "N12").
+String omissionSourceSymbol(PreviewOmission o) {
+  for (final p in const ['note_', 'rest_']) {
+    if (o.id.startsWith(p)) return o.id.substring(p.length);
+  }
+  return '';
 }
 
 /// Statistics shown in the preview diagnostics.
@@ -74,6 +118,10 @@ class PreviewDiagnostics {
     required this.warnings,
     required this.draftIncomplete,
     required this.emptyReason,
+    this.policy = 'draft',
+    this.counts = const RecognitionCounts(),
+    this.omissions = const {},
+    this.rendererRejections = 0,
   });
 
   factory PreviewDiagnostics.of(ScorePreview? export, RenderedScore? render, RecognitionCounts counts,
@@ -92,19 +140,39 @@ class PreviewDiagnostics {
     final omittedNotes = omitted.where((o) => o.kind == 'note').length;
     final omittedRests = omitted.where((o) => o.kind == 'rest').length;
     final rendered = render?.hasNotation ?? false;
-    final String? empty = rendered
-        ? null
-        : counts.pagesWithDurations == 0
+    final policy = export?.policy ?? render?.policy ?? 'draft';
+    final groups = <OmissionCategory, List<PreviewOmission>>{};
+    for (final o in omitted) {
+      if (o.kind == 'measure') continue;
+      (groups[OmissionCategory.of(o.reason)] ??= []).add(o);
+    }
+    String topReasons() {
+      final g = groups.entries.toList()..sort((a, b) => b.value.length.compareTo(a.value.length));
+      return g.take(2).map((e) => '${e.value.length} × ${e.key.label.toLowerCase()}').join(', ');
+    }
+    final renderedNotes = render?.mappedNotes ?? 0;
+    final String? empty = !rendered
+        ? counts.pagesWithDurations == 0
             ? 'No page has musical data yet: run the pipeline through Step 16 (Duration) first.'
             : (export?.events.isEmpty ?? true)
                 ? 'No renderable musical events: no note or rest has both a pitch and a duration'
-                    '${export?.policy == 'strict' ? ' in a complete measure (strict policy; try draft)' : ''}.'
-                : 'The renderer produced no notation (see the warnings).';
+                    '${policy == 'strict' ? ' in a complete measure (strict policy; try draft)' : ''}.'
+                : 'The renderer produced no notation (see the warnings).'
+        // Rests (or empty measures) alone are not a successful preview of a
+        // score whose noteheads were all omitted.
+        : counts.notes > 0 && renderedNotes == 0
+            ? 'No musical notes could be rendered. Check pitch interpretation, duration calculation and '
+                'export diagnostics.${groups.isEmpty ? '' : ' Omitted: ${topReasons()}.'}'
+            : null;
     return PreviewDiagnostics(
+      policy: policy,
+      counts: counts,
+      omissions: groups,
+      rendererRejections: (render?.errors.length ?? 0) + (render?.unsupported.length ?? 0),
       recognizedNotes: counts.notes,
       exportedNotes: export?.counts['notes'] ?? 0,
       exportedRests: export?.counts['rests'] ?? 0,
-      renderedNotes: render?.mappedNotes ?? 0,
+      renderedNotes: renderedNotes,
       renderedRests: render?.mappedRests ?? 0,
       omittedNotes: omittedNotes,
       omittedRests: omittedRests,
@@ -114,7 +182,7 @@ class PreviewDiagnostics {
       unmapped: render?.unmappedIds.length ?? 0,
       renderedPages: render?.pages.length ?? 0,
       warnings: warnings,
-      draftIncomplete: (export?.policy ?? render?.policy ?? 'draft') == 'draft' &&
+      draftIncomplete: policy == 'draft' &&
           (export?.status != 'complete' ||
               omitted.isNotEmpty ||
               provisional > 0 ||
@@ -135,6 +203,22 @@ class PreviewDiagnostics {
   /// Explanation when nothing could be rendered (null otherwise).
   final String? emptyReason;
 
+  /// Export policy actually used ("draft" or "strict", from the report).
+  final String policy;
+  final RecognitionCounts counts;
+
+  /// Omitted notes and rests by reason group (measures are not listed).
+  final Map<OmissionCategory, List<PreviewOmission>> omissions;
+
+  /// Renderer errors and unsupported elements.
+  final int rendererRejections;
+
+  /// A score with recognised notes of which none was rendered.
+  bool get noNotesRendered => counts.notes > 0 && renderedNotes == 0;
+
+  /// Only rests were recognised (no noteheads at all).
+  bool get restOnly => counts.notes == 0 && renderedRests > 0;
+
   static const draftBanner =
       'Draft score — recognition is incomplete. Some musical events may be missing or incorrect.';
 
@@ -142,13 +226,20 @@ class PreviewDiagnostics {
       warnings.isNotEmpty || draftIncomplete || omittedNotes + omittedRests > 0 || unmapped > 0 || emptyReason != null;
 
   List<String> get lines => [
-        'Recognised notes: $recognizedNotes',
+        'Export policy: $policy',
+        'Recognised noteheads (interpreted notes): $recognizedNotes',
+        'Pitches: ${counts.resolvedPitches} resolved, ${counts.ambiguousPitches} with alternatives, '
+            '$unresolvedPitches unknown',
+        'Durations: ${counts.resolvedDurations} of $recognizedNotes notes resolved',
+        'Exportable notes (pitch and duration known): ${counts.exportableNotes}',
         'Exported: $exportedNotes notes, $exportedRests rests',
         'Rendered: $renderedNotes notes, $renderedRests rests on $renderedPages page(s)',
         'Omitted: $omittedNotes notes, $omittedRests rests',
         'Unresolved: $unresolvedPitches pitches, $unresolvedDurations durations',
         'Provisional staff-measures: $provisionalMeasures',
-        if (unmapped > 0) 'Rendered without a selectable box: $unmapped',
+        if (unmapped > 0) 'Unmapped rendered elements (not selectable): $unmapped',
+        if (rendererRejections > 0) 'Renderer rejections: $rendererRejections',
+        if (restOnly) 'Only rests were recognised on the pages in scope (no noteheads).',
       ];
 }
 
@@ -271,7 +362,9 @@ class PreviewController extends ChangeNotifier {
     notifyListeners();
     try {
       final request = config.toRequest();
-      final export = ScorePreview.fromJson(await exportMusicXml(scope, {'policy': config.policy, 'title': ?config.title}));
+      // The same request (policy, omission marks, title) for the exported
+      // MusicXML and the render; the policy used is read back from the report.
+      final export = ScorePreview.fromJson(await exportMusicXml(scope, request));
       if (!current()) return false;
       status = PreviewStatus.rendering;
       notifyListeners();
@@ -293,7 +386,11 @@ class PreviewController extends ChangeNotifier {
       if (selectedMusicXmlId != null && entry(selectedMusicXmlId!) == null) selectedMusicXmlId = null;
       result!.scene(page); // validate the first page now
       final d = result!.diagnostics;
-      status = d.hasWarnings ? PreviewStatus.readyWithWarnings : PreviewStatus.ready;
+      status = d.emptyReason != null
+          ? PreviewStatus.noRenderableEvents
+          : d.hasWarnings
+              ? PreviewStatus.readyWithWarnings
+              : PreviewStatus.ready;
       return true;
     } catch (e) {
       if (!current()) return false;
@@ -404,6 +501,7 @@ class PreviewController extends ChangeNotifier {
         spacingSystem: i('spacing_system'),
         adjustPageHeight: r['adjust_page_height'] as bool? ?? config.adjustPageHeight,
         font: r['font'] as String? ?? config.font,
+        omissionMarks: r['omission_marks'] as bool? ?? config.omissionMarks,
       );
       if (c.validate() == null) config = c;
     }
