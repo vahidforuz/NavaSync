@@ -8,6 +8,7 @@ import '../models/recognition.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
 import 'right_sidebar.dart';
+import 'signature_inspector.dart';
 import 'symbol_editor.dart';
 import 'theme.dart';
 
@@ -92,8 +93,12 @@ class InspectorPanel extends StatelessWidget {
           ),
         ),
         const Divider(),
-        if (s.currentMeasure case final Measure m)
-          MeasureDetails(measure: m, page: pr, state: s)
+        if (s.selectedSignature != null)
+          SignatureDetails(state: s)
+        else if (s.currentMeasure case final Measure m) ...[
+          MeasureDetails(measure: m, page: pr, state: s),
+          MeasureContextDetails(measure: m, page: pr, state: s),
+        ]
         else if (selected.isEmpty && s.correcting)
           ValidationList(state: s)
         else if (selected.isEmpty)
@@ -121,7 +126,9 @@ class _Filters extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = state;
     final theme = Theme.of(context);
-    final kinds = {for (final x in page.symbols) x.kind}.toList()..sort((a, b) => a.index.compareTo(b.index));
+    // Key/time signature corrections are shown by the signature layers.
+    final symbols = [for (final x in page.symbols) if (!x.isSignatureCorrection) x];
+    final kinds = {for (final x in symbols) x.kind}.toList()..sort((a, b) => a.index.compareTo(b.index));
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
       child: Column(
@@ -136,7 +143,7 @@ class _Filters extends StatelessWidget {
               for (final k in kinds)
                 FilterChip(
                   key: ValueKey('filter-${k.engineName}'),
-                  label: Text('${k.label} ${page.symbols.where((x) => x.kind == k).length}'),
+                  label: Text('${k.label} ${symbols.where((x) => x.kind == k).length}'),
                   avatar: CircleAvatar(backgroundColor: symbolColor(k), radius: 5),
                   selected: s.visibleKinds.contains(k),
                   showCheckmark: false,

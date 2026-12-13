@@ -296,6 +296,7 @@ class ScoreOverlay extends StatelessWidget {
             lowConfidenceThreshold: s.lowConfidenceThreshold,
             unresolved: s.unresolvedSymbols,
             selectedMeasure: s.selectedMeasure,
+            selectedSignature: s.selectedSignature,
           ),
         ),
       ),

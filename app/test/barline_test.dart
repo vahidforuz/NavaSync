@@ -268,7 +268,11 @@ void main() {
       Offset? empty;
       for (var dx = 0.15; dx < 0.9 && empty == null; dx += 0.05) {
         final p = Offset(region.left + dx * region.width, region.top + 2);
-        if (s.symbolAt(p, CoordinateSpace.original, tolerance: 4) == null) empty = p;
+        // Away from symbols and from key/time signatures (selected first).
+        if (s.symbolAt(p, CoordinateSpace.original, tolerance: 4) == null &&
+            s.signatureAt(p, CoordinateSpace.original, tolerance: 4) == null) {
+          empty = p;
+        }
       }
       expect(empty, isNotNull);
       s.centerOn(region);

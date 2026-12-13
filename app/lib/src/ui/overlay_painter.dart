@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 
 import '../models/pipeline.dart';
 import '../models/recognition.dart';
+import '../models/signatures.dart';
 import '../state/app_state.dart';
 import '../state/correction.dart';
 import 'theme.dart';
@@ -33,6 +34,7 @@ class OverlayPainter extends CustomPainter {
     this.lowConfidenceThreshold = 0.6,
     this.unresolved = const {},
     this.selectedMeasure,
+    this.selectedSignature,
   });
 
   final PageRecognition page;
@@ -53,6 +55,9 @@ class OverlayPainter extends CustomPainter {
 
   /// Measure selected on the page (stage 12).
   final String? selectedMeasure;
+
+  /// Signature selected on the page (step 13).
+  final String? selectedSignature;
 
   bool _on(OverlayLayer l) => layers[l] ?? false;
 
@@ -194,6 +199,112 @@ class OverlayPainter extends CustomPainter {
       }
     }
 
+    _paintSignatures(canvas, px);
+  }
+
+  /// Key and time signatures, deleted signatures, musical context and
+  /// signature warnings (step 13). Not colour-only: every box carries a text
+  /// label (type and value), uncertain readings are dashed, corrections are
+  /// marked "✎" (manual) or "✓" (verified), deleted ones are crossed out,
+  /// warnings carry a "!" badge.
+  void _paintSignatures(Canvas canvas, double px) {
+    final sig = page.signatures;
+    if (sig == null) return;
+    final keys = _on(OverlayLayer.keySignatures), times = _on(OverlayLayer.timeSignatures);
+    final warnings = _on(OverlayLayer.signatureWarnings);
+    Rect? box(Rect? processed, Rect? original) => space == CoordinateSpace.original ? original : processed;
+    String mark(String provenance) => switch (provenance) { 'manual' => '✎ ', 'verified' => '✓ ', _ => '' };
+    String role(String r) => switch (r) {
+          'courtesy' => ' (courtesy)',
+          'repeated' => ' (repeated)',
+          'restatement' => ' (restated)',
+          'change' => ' (change)',
+          _ => '',
+        };
+    void draw(String id, Rect r, Color color, String text, {required bool uncertain, required bool hasWarnings}) {
+      final sel = id == selectedSignature;
+      canvas.drawRect(r, Paint()..color = color.withValues(alpha: (sel ? 0.28 : 0.10) * opacity));
+      final stroke = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.5, 2 * px)
+        ..color = color.withValues(alpha: opacity);
+      if (uncertain) {
+        _dashedRect(canvas, r, stroke, 4 * px);
+      } else {
+        canvas.drawRect(r, stroke);
+      }
+      if (sel) {
+        canvas.drawRect(
+            r.inflate(3 * px),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = math.max(2.0, 3 * px)
+              ..color = selectionColor);
+      }
+      _label(canvas, text, r.bottomLeft + Offset(0, 2 * px), color, px);
+      if (warnings && hasWarnings) _label(canvas, '!', r.topRight + Offset(1 * px, -12 * px), signatureWarningColor, px);
+    }
+
+    if (keys) {
+      for (final k in sig.keys) {
+        if (k.implicit) continue; // no glyphs: shown by the context layer
+        final r = box(k.bounds, k.originalBounds);
+        if (r == null) continue;
+        draw(k.id, r, keyOccurrenceColor, '${mark(k.provenance)}K ${keyText(k.fifths)}${role(k.role)}',
+            uncertain: k.status != 'recognized', hasWarnings: k.warnings.isNotEmpty);
+      }
+    }
+    if (times) {
+      for (final t in sig.times) {
+        final r = box(t.bounds, t.originalBounds);
+        if (r == null) continue;
+        final value = t.numerator == null && t.enteredNumerator != null
+            ? '${t.enteredNumerator}/${t.enteredDenominator} unsupported'
+            : timeText(t.displayType, t.numerator, t.denominator);
+        draw(t.id, r, timeOccurrenceColor, '${mark(t.provenance)}T $value${role(t.role)}',
+            uncertain: t.status != 'recognized', hasWarnings: t.warnings.isNotEmpty || t.conflicts.isNotEmpty);
+      }
+    }
+    for (final d in sig.deleted) {
+      if (!(d.isKey ? keys : times)) continue;
+      final r = box(d.bounds, d.originalBounds);
+      if (r == null) continue;
+      final p = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.0, 1.5 * px)
+        ..color = deletedSignatureColor.withValues(alpha: opacity);
+      _dashedRect(canvas, r, p, 3 * px);
+      canvas.drawLine(r.topLeft, r.bottomRight, p);
+      canvas.drawLine(r.topRight, r.bottomLeft, p);
+      if (d.correctionId == selectedSignature) {
+        canvas.drawRect(
+            r.inflate(3 * px),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = math.max(2.0, 3 * px)
+              ..color = selectionColor);
+      }
+      _label(canvas, '✕ ${d.isKey ? 'K' : 'T'} deleted', r.bottomLeft + Offset(0, 2 * px), deletedSignatureColor, px);
+    }
+
+    // Musical context: the effective clef, key and meter at the start of
+    // each measure (and where they change inside it), per staff.
+    final g = page.geometry;
+    if (g == null || !(_on(OverlayLayer.musicalContext) || warnings)) return;
+    for (final c in sig.contexts) {
+      final staff = staffIndexOf(c.staffId);
+      if (staff < 0 || staff >= g.staves.length) continue;
+      final top = g.staves[staff].bounds.top;
+      final at = g.toSpace(Offset(c.x, top), space) + Offset(2 * px, -13 * px);
+      final problem = c.unresolved || c.conflicts.isNotEmpty;
+      if (_on(OverlayLayer.musicalContext)) {
+        final text = '${c.clef ?? '?'} · ${keyText(c.fifths)} · ${timeText(c.displayType ?? 'numeric', c.numerator, c.denominator)}'
+            '${problem ? ' (${c.status.replaceAll('_', ' ')})' : ''}';
+        _label(canvas, text, at, problem ? signatureWarningColor : contextColor, px);
+      } else if (problem) {
+        _label(canvas, '! ${c.status.replaceAll('_', ' ')}', at, signatureWarningColor, px);
+      }
+    }
   }
 
   /// The lines of a barline (thin/heavy) as filled bars, and for a barline
@@ -371,6 +482,7 @@ class OverlayPainter extends CustomPainter {
       old.colorMode != colorMode ||
       old.lowConfidenceThreshold != lowConfidenceThreshold ||
       old.selectedMeasure != selectedMeasure ||
+      old.selectedSignature != selectedSignature ||
       old.unresolved.length != unresolved.length ||
       !old.unresolved.containsAll(unresolved) ||
       old.selection.length != selection.length ||

@@ -15,12 +15,14 @@ import 'package:path/path.dart' as p;
 import '../models/parameters.dart';
 import '../models/pipeline.dart';
 import '../models/recognition.dart';
+import '../models/signatures.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
 import 'correction.dart';
 import 'log.dart';
 
 part 'correction_ops.dart';
+part 'signature_view.dart';
 
 const String kAppVersion = '0.1.0';
 
@@ -39,6 +41,10 @@ enum OverlayLayer {
   measures('Measures'),
   measureNumbers('Measure numbers'),
   uncertainBoundaries('Inferred or uncertain boundaries'),
+  keySignatures('Key signatures'),
+  timeSignatures('Time signatures'),
+  musicalContext('Musical context'),
+  signatureWarnings('Signature warnings'),
   relationships('Relationships'),
   labels('Symbol identifiers'),
   confidence('Confidence scores');
@@ -162,7 +168,9 @@ class AppState extends ChangeNotifier {
   ScoreView primaryView = ScoreView.original;
   ScoreView secondaryView = ScoreView.deskewed;
   bool sideBySide = false;
-  final Map<OverlayLayer, bool> overlays = {for (final l in OverlayLayer.values) l: l != OverlayLayer.confidence};
+  final Map<OverlayLayer, bool> overlays = {
+    for (final l in OverlayLayer.values) l: l != OverlayLayer.confidence && l != OverlayLayer.musicalContext
+  };
   double overlayOpacity = 0.85;
   ViewerTool tool = ViewerTool.pan;
   final TransformationController transform = TransformationController();
@@ -177,6 +185,10 @@ class AppState extends ChangeNotifier {
 
   /// Measure selected on the page (stage 12); exclusive with [selection].
   String? selectedMeasure;
+
+  /// Key/time signature occurrence (or deleted signature) selected on the
+  /// page (step 13); exclusive with [selection] and [selectedMeasure].
+  String? selectedSignature;
   String? hovered;
   final Set<SymbolKind> visibleKinds = {...SymbolKind.values};
 
@@ -343,6 +355,7 @@ class AppState extends ChangeNotifier {
     if (i == currentPage) return;
     currentPage = i;
     selection.clear();
+    selectedSignature = null;
     hovered = null;
     notifyListeners();
     unawaited(ensurePageImported(i));
@@ -385,7 +398,25 @@ class AppState extends ChangeNotifier {
       relationships: e.tryJson(index, JsonKind.relationships),
       report: e.tryJson(index, JsonKind.report),
       measures: e.stageState(index, Stage.barlines) == StageState.completed ? e.tryJson(index, JsonKind.measures) : null,
+      signatures: e.stageState(index, Stage.barlines) == StageState.completed ? _readSignatures(index) : null,
     );
+  }
+
+  /// Step 13 results of a page (computed by the engine with stage 12).
+  Map<String, dynamic>? _readSignatures(int index) {
+    final e = _engine!;
+    final kinds = {
+      'key_signatures': JsonKind.keySignatures,
+      'time_signatures': JsonKind.timeSignatures,
+      'musical_context': JsonKind.musicalContext,
+      'signature_report': JsonKind.signatureReport,
+    };
+    final out = <String, dynamic>{};
+    for (final k in kinds.entries) {
+      final j = e.tryJson(index, k.value);
+      if (j != null) out[k.key] = j;
+    }
+    return out.isEmpty ? null : out;
   }
 
   /// Re-reads a page from the engine. Restored project data is kept until a
@@ -411,6 +442,7 @@ class AppState extends ChangeNotifier {
         symbolsJson: old.symbolsJson,
         relationshipsJson: old.relationshipsJson,
         measuresJson: old.measuresJson,
+        signaturesJson: old.signaturesJson,
         restored: true,
       );
     } else {
@@ -427,6 +459,7 @@ class AppState extends ChangeNotifier {
       selectedMeasure = null;
     }
     if (hovered != null && _pages[index]?.symbol(hovered!) == null) hovered = null;
+    if (index == currentPage) _dropStaleSignatureSelection();
     // Measure numbers continue across pages: later pages are renumbered.
     for (var j = index + 1; j < pageCount; j++) {
       _reloadMeasures(j);
@@ -454,6 +487,8 @@ class AppState extends ChangeNotifier {
       symbolsJson: pr.symbolsJson,
       relationshipsJson: pr.relationshipsJson,
       measuresJson: m,
+      // Context continues across pages: re-read it with the measures.
+      signaturesJson: _readSignatures(index) ?? pr.signaturesJson,
     );
   }
 
@@ -739,6 +774,7 @@ class AppState extends ChangeNotifier {
         symbolsJson: pr.symbolsJson,
         relationshipsJson: pr.relationshipsJson,
         measuresJson: pr.measuresJson,
+        signaturesJson: pr.signaturesJson,
         restored: true,
       );
     }
@@ -916,6 +952,7 @@ class AppState extends ChangeNotifier {
   // ===========================================================================
 
   bool symbolVisible(RecognizedSymbol s) {
+    if (s.isSignatureCorrection) return false;  // drawn by the signature layers
     if (!visibleKinds.contains(s.kind)) return false;
     // Manual symbols have no confidence: the threshold does not apply.
     if (s.hasConfidence && s.confidence < minConfidence) return false;
@@ -934,6 +971,7 @@ class AppState extends ChangeNotifier {
 
   void select(String id, {bool additive = false, bool toggle = false}) {
     selectedMeasure = null;
+    selectedSignature = null;
     if (!additive && !toggle) selection.clear();
     if (toggle && selection.contains(id)) {
       selection.remove(id);
@@ -945,6 +983,7 @@ class AppState extends ChangeNotifier {
 
   void selectMany(Iterable<String> ids, {bool additive = false}) {
     selectedMeasure = null;
+    selectedSignature = null;
     if (!additive) selection.clear();
     selection.addAll(ids);
     notifyListeners();
@@ -953,15 +992,17 @@ class AppState extends ChangeNotifier {
   void selectAll() => selectMany(visibleSymbols.map((s) => s.id));
 
   void clearSelection() {
-    if (selection.isEmpty && selectedMeasure == null) return;
+    if (selection.isEmpty && selectedMeasure == null && selectedSignature == null) return;
     selection.clear();
     selectedMeasure = null;
+    selectedSignature = null;
     notifyListeners();
   }
 
   /// Selects measure [id] of the current page (null clears it).
   void selectMeasure(String? id) {
     selection.clear();
+    selectedSignature = null;
     selectedMeasure = id;
     if (id != null) inspectorRequests++;
     notifyListeners();
@@ -1158,6 +1199,7 @@ class AppState extends ChangeNotifier {
           relationships: pp.relationships,
           report: pp.report,
           measures: pp.measures,
+          signatures: pp.signatures,
           corrections: corrections,
         ));
       } else {
@@ -1169,6 +1211,7 @@ class AppState extends ChangeNotifier {
           relationships: e.tryJson(i, JsonKind.relationships),
           report: e.tryJson(i, JsonKind.report),
           measures: _pages[i]?.measuresJson,
+          signatures: e.stageState(i, Stage.barlines) == StageState.completed ? _readSignatures(i) : null,
           corrections: corrections,
         ));
       }
@@ -1255,6 +1298,7 @@ class AppState extends ChangeNotifier {
             relationships: pg.relationships,
             report: pg.report,
             measures: pg.measures,
+            signatures: pg.signatures,
             restored: true,
           );
           if (pr.stages.values.any((s) => s.state == StageState.restored)) {
@@ -1274,6 +1318,7 @@ class AppState extends ChangeNotifier {
               symbolsJson: pr.symbolsJson,
               relationshipsJson: pr.relationshipsJson,
               measuresJson: pr.measuresJson,
+              signaturesJson: pr.signaturesJson,
               restored: true,
             );
             restored++;
@@ -1390,6 +1435,7 @@ PageRecognition pageFromEngineJson({
   Map<String, dynamic>? relationships,
   Map<String, dynamic>? report,
   Map<String, dynamic>? measures,
+  Map<String, dynamic>? signatures,
   bool restored = false,
 }) {
   final stages = <Stage, StageStatus>{};
@@ -1423,6 +1469,7 @@ PageRecognition pageFromEngineJson({
     symbolsJson: symbols,
     relationshipsJson: relationships,
     measuresJson: measures,
+    signaturesJson: signatures,
     restored: restored,
   );
 }
@@ -1454,5 +1501,6 @@ ProjectPage projectPageFromRecognition(PageRecognition pr) {
     relationships: pr.relationshipsJson,
     report: pr.report,
     measures: pr.measuresJson,
+    signatures: pr.signaturesJson,
   );
 }

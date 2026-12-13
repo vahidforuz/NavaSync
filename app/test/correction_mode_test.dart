@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:navasync_app/src/models/pipeline.dart';
 import 'package:navasync_app/src/models/recognition.dart';
 import 'package:navasync_app/src/state/correction.dart';
+import 'package:navasync_app/src/ui/overlay_controls.dart';
 
 import 'support/fixtures.dart';
 import 'support/harness.dart';
@@ -112,6 +113,10 @@ void main() {
     await h.run(() => s.runCurrentPage(Stage.rests, RunMode.upTo));
     await h.idle();
     await h.tap(find.text('Overlays'));
+    await h.settle();
+    // The overlay panel scrolls (Step 13 added layers and a legend).
+    await tester.scrollUntilVisible(find.text('By correction status'), 120,
+        scrollable: find.descendant(of: find.byType(OverlayControls), matching: find.byType(Scrollable)).first);
     await h.settle();
     await h.tap(find.text('By correction status'));
     await h.settle();

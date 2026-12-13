@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/pipeline.dart';
 import '../models/recognition.dart';
+import '../models/signatures.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
 import 'left_sidebar.dart';
@@ -92,6 +93,7 @@ class PipelinePanel extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
               for (final stage in Stage.values) _StageTile(stage: stage, state: s, page: pr, selected: stage == sel),
+              _SignatureStepTile(state: s, page: pr),
             ],
           ),
         ),
@@ -223,6 +225,85 @@ class _StageTile extends StatelessWidget {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Step 13: key/time signatures and musical context. Computed by the engine
+/// together with stage 12, so it is run with that stage; its state is
+/// summarised from the engine's results.
+class _SignatureStepTile extends StatefulWidget {
+  const _SignatureStepTile({required this.state, required this.page});
+  final AppState state;
+  final PageRecognition? page;
+
+  @override
+  State<_SignatureStepTile> createState() => _SignatureStepTileState();
+}
+
+class _SignatureStepTileState extends State<_SignatureStepTile> {
+  bool expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.state, pr = widget.page;
+    final theme = Theme.of(context);
+    final barlines = pr?.stages[Stage.barlines];
+    final status = signatureStepStatus(
+      barlines: (barlines?.state ?? StageState.notStarted).name,
+      running: s.running && s.runPage == s.currentPage && s.runStage == Stage.barlines,
+      result: pr?.signatures,
+      error: barlines?.error ?? '',
+    );
+    final (icon, color) = switch (status.state) {
+      SignatureStepState.notExecuted => (Icons.radio_button_unchecked, theme.colorScheme.outline),
+      SignatureStepState.processing => (Icons.hourglass_top, theme.colorScheme.primary),
+      SignatureStepState.completed => (Icons.check_circle, const Color(0xFF2E7D32)),
+      SignatureStepState.completedWithWarnings => (Icons.warning_amber, const Color(0xFFE65100)),
+      SignatureStepState.failed => (Icons.error, theme.colorScheme.error),
+    };
+    return InkWell(
+      key: const ValueKey('stage-signatures'),
+      onTap: () => setState(() => expanded = !expanded),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              status.state == SignatureStepState.processing
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Tooltip(message: status.state.label, child: Icon(icon, size: 16, color: color)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('13. Key & time signatures, context', style: theme.textTheme.bodyMedium),
+                  Text(
+                    [status.state.label, if (pr?.restored ?? false) 'restored'].join(' · '),
+                    key: const ValueKey('signature-step-state'),
+                    style: theme.textTheme.labelSmall?.copyWith(color: color),
+                  ),
+                ]),
+              ),
+              IconButton(
+                key: const ValueKey('signature-step-run'),
+                tooltip: 'Run up to Step 13 (runs stage 12, barlines)',
+                icon: const Icon(Icons.play_arrow, size: 18),
+                onPressed: s.hasDocument && !s.running ? () => s.runCurrentPage(Stage.barlines, RunMode.upTo) : null,
+              ),
+            ]),
+            if (expanded)
+              Padding(
+                padding: const EdgeInsets.only(left: 24, top: 4),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  for (final d in status.details) Text(d, style: theme.textTheme.bodySmall),
+                  Text('Computed by the engine together with stage 12 (barlines).',
+                      style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
+                ]),
+              ),
+          ],
         ),
       ),
     );

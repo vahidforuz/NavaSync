@@ -75,6 +75,7 @@ class ProjectPage {
       this.relationships,
       this.report,
       this.measures,
+      this.signatures,
       this.corrections});
 
   factory ProjectPage.fromJson(Map<String, dynamic> j) => ProjectPage(
@@ -85,6 +86,7 @@ class ProjectPage {
         relationships: j['relationships'] as Map<String, dynamic>?,
         report: j['report'] as Map<String, dynamic>?,
         measures: j['measures'] as Map<String, dynamic>?,
+        signatures: j['signatures'] as Map<String, dynamic>?,
         corrections: j['corrections'] as Map<String, dynamic>?,
       );
 
@@ -95,6 +97,10 @@ class ProjectPage {
   final Map<String, dynamic>? relationships; // navasync.relationships/1
   final Map<String, dynamic>? report; // navasync.recognition_report/1
   final Map<String, dynamic>? measures; // navasync.measures/1 (stage 12)
+  /// Step 13 results (key/time signatures, musical context, report), as
+  /// shown when the project was saved; optional (older projects lack it).
+  /// Signature corrections themselves are part of [corrections].
+  final Map<String, dynamic>? signatures;
   /// Manual corrections relative to the automatic result (version 2;
   /// navasync.correction_set/1). [symbols] and [relationships] already
   /// include them.
@@ -108,6 +114,7 @@ class ProjectPage {
         if (relationships != null) 'relationships': relationships,
         if (report != null) 'report': report,
         if (measures != null) 'measures': measures,
+        if (signatures != null) 'signatures': signatures,
         if (corrections != null) 'corrections': corrections,
       };
 }

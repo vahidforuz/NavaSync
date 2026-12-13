@@ -40,6 +40,16 @@ class KeySignature {
       provenance = j['provenance'] as String? ?? 'automatic',
       members = _strings(j['members']),
       cancellations = _strings(j['cancellations']),
+      alternatives = [
+        for (final a in _list(j['alternatives']))
+          if ((_map(a)['fifths'] as num?) != null)
+            (fifths: (_map(a)['fifths'] as num).toInt(), score: (_map(a)['score'] as num?)?.toDouble() ?? 0),
+      ],
+      score = (j['score'] as num?)?.toDouble() ?? 0,
+      anchor = j['anchor'] as String? ?? '',
+      correctionId = j['correction_id'] as String?,
+      replaces = _strings(j['replaces']),
+      effectiveX = (j['effective_x'] as num?)?.toDouble(),
       warnings = _strings(j['warnings']);
 
   final String id, pageId, staffId, systemId;
@@ -52,7 +62,21 @@ class KeySignature {
   final String provenance;
   final int cancelled;
   final List<String> members, cancellations, warnings;
+  final List<({int fifths, double score})> alternatives;
+  final double score;
+  final String anchor;
+
+  /// Correction symbol that produced this occurrence (null: automatic).
+  final String? correctionId;
+
+  /// Automatic occurrences the correction replaced.
+  final List<String> replaces;
+
+  /// Corrected effective position (processed x), if any.
+  final double? effectiveX;
   bool get courtesy => role == 'courtesy';
+  bool get repeated => role == 'repeated';
+  bool get corrected => correctionId != null;
 }
 
 class TimeSignature {
@@ -73,6 +97,21 @@ class TimeSignature {
       provenance = j['provenance'] as String? ?? 'automatic',
       verified = j['verified'] as bool? ?? false,
       conflicts = _strings(j['conflicts']),
+      score = (j['score'] as num?)?.toDouble() ?? 0,
+      measureIndex = (j['measure_index'] as num?)?.toInt() ?? 0,
+      alternatives = [
+        for (final a in _list(j['alternatives']))
+          (
+            numerator: (_map(a)['numerator'] as num?)?.toInt() ?? 0,
+            denominator: (_map(a)['denominator'] as num?)?.toInt() ?? 0,
+            score: (_map(a)['score'] as num?)?.toDouble() ?? 0,
+          ),
+      ],
+      correctionId = j['correction_id'] as String?,
+      replaces = _strings(j['replaces']),
+      effectiveX = (j['effective_x'] as num?)?.toDouble(),
+      enteredNumerator = (_map(j['entered_value'])['numerator'] as num?)?.toInt(),
+      enteredDenominator = (_map(j['entered_value'])['denominator'] as num?)?.toInt(),
       warnings = _strings(j['warnings']);
 
   final String id, pageId, staffId, systemId;
@@ -83,7 +122,32 @@ class TimeSignature {
   final String provenance;
   final bool verified;
   final List<String> conflicts, warnings;
+  final double score;
+  final int measureIndex;
+  final List<({int numerator, int denominator, double score})> alternatives;
+  final String? correctionId;
+  final List<String> replaces;
+  final double? effectiveX;
+
+  /// A value entered by the user that is not a supported meter.
+  final int? enteredNumerator, enteredDenominator;
   bool get courtesy => role == 'courtesy';
+  bool get repeated => role == 'repeated';
+  bool get corrected => correctionId != null;
+}
+
+/// A signature deleted by the user (tombstone correction).
+class DeletedSignature {
+  DeletedSignature.fromJson(Map<String, dynamic> j, {required this.isKey})
+    : correctionId = j['correction_id'] as String? ?? '',
+      staffId = j['staff_id'] as String? ?? '',
+      bounds = _rect(j['bounds']),
+      originalBounds = _rect(j['original_bounds']),
+      replaces = _strings(j['replaces']);
+  final bool isKey;
+  final String correctionId, staffId;
+  final Rect? bounds, originalBounds;
+  final List<String> replaces;
 }
 
 class MusicalContext {
@@ -151,13 +215,22 @@ class SignatureRecognitionResult {
     this.times,
     this.contexts,
     this.changes,
-    this.warnings,
-  );
+    this.warnings, {
+    this.deleted = const [],
+  });
   final List<KeySignature> keys;
   final List<TimeSignature> times;
   final List<MusicalContext> contexts;
   final List<MusicalContextChange> changes;
   final List<String> warnings;
+  final List<DeletedSignature> deleted;
+
+  KeySignature? key(String id) => keys.where((k) => k.id == id).firstOrNull;
+  TimeSignature? time(String id) => times.where((t) => t.id == id).firstOrNull;
+
+  /// Contexts of [measureId], by staff.
+  List<MusicalContext> contextsOf(String measureId) =>
+      [for (final c in contexts) if (c.measureId == measureId) c];
 
   static SignatureRecognitionResult fromNative(
     Map<String, dynamic> keys,
@@ -184,5 +257,95 @@ class SignatureRecognitionResult {
       ..._strings(report['key_warnings']),
       ..._strings(report['time_warnings']),
     ],
+    deleted: [
+      for (final e in _list(keys['deleted'])) DeletedSignature.fromJson(_map(e), isKey: true),
+      for (final e in _list(times['deleted'])) DeletedSignature.fromJson(_map(e), isKey: false),
+    ],
+  );
+}
+
+/// 0-based staff index of an engine staff id ("staff_003" -> 2; -1 if none).
+int staffIndexOf(String staffId) => (int.tryParse(staffId.replaceFirst('staff_', '')) ?? 0) - 1;
+
+/// Names of the 15 key signatures. Both relative keys are given: the mode
+/// is never inferred from the key signature alone.
+String keyName(int fifths) {
+  const major = ['C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯'];
+  const minor = ['A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯', 'G♯', 'D♯', 'A♯'];
+  final i = fifths + 7;
+  final count = fifths == 0 ? 'no sharps or flats' : fifths > 0 ? '$fifths ♯' : '${-fifths} ♭';
+  return '$count — ${major[i]} major or ${minor[i]} minor';
+}
+
+/// Short description of a key signature occurrence's value.
+String keyValueText(KeySignature k) =>
+    k.fifths == null ? 'unknown' : '${keyText(k.fifths)} (${keyName(k.fifths!).split(' — ').last})';
+
+/// Text of a key signature for display, e.g. "2♯", "3♭", "0", "?".
+String keyText(int? fifths) => fifths == null ? '?' : fifths == 0 ? '0' : fifths > 0 ? '$fifths♯' : '${-fifths}♭';
+
+/// Text of a time signature for display, e.g. "3/4", "C", "¢", "?".
+String timeText(String display, int? numerator, int? denominator) {
+  if (numerator == null || denominator == null) return display == 'common' ? 'C?' : display == 'cut' ? '¢?' : '?';
+  if (display == 'common') return 'C';
+  if (display == 'cut') return '¢';
+  return '$numerator/$denominator';
+}
+
+/// Display state of Step 13 (key/time signatures and musical context) in
+/// the pipeline. The engine computes Step 13 with stage 12 (barlines); this
+/// only summarises what it reports.
+enum SignatureStepState {
+  notExecuted('Not executed'),
+  processing('Processing'),
+  completed('Completed'),
+  completedWithWarnings('Completed with warnings'),
+  failed('Failed');
+
+  const SignatureStepState(this.label);
+  final String label;
+}
+
+class SignatureStepStatus {
+  const SignatureStepStatus(this.state, this.details);
+  final SignatureStepState state;
+  final List<String> details;
+}
+
+/// Step 13 status from the barline stage's [barlines] state and code
+/// ("completed", "restored", "running", "failed", ...), whether that stage
+/// is running now, and the engine's Step 13 results (null if unavailable).
+SignatureStepStatus signatureStepStatus({
+  required String barlines,
+  required bool running,
+  required SignatureRecognitionResult? result,
+  String error = '',
+}) {
+  if (running) return const SignatureStepStatus(SignatureStepState.processing, []);
+  if (barlines == 'failed') {
+    return SignatureStepStatus(SignatureStepState.failed, [if (error.isNotEmpty) error]);
+  }
+  if (barlines != 'completed' && barlines != 'restored') {
+    return const SignatureStepStatus(SignatureStepState.notExecuted, ['Runs with stage 12 (barlines).']);
+  }
+  if (result == null) {
+    return const SignatureStepStatus(SignatureStepState.failed, ['The engine reported no signature results.']);
+  }
+  final unresolved = result.contexts.where((c) => c.unresolved).length;
+  final details = <String>[
+    '${result.keys.where((k) => !k.implicit).length} key and ${result.times.length} time signature(s)',
+    '${result.contexts.length} context(s), $unresolved unresolved',
+    if (result.keys.any((k) => k.corrected) || result.times.any((t) => t.corrected) || result.deleted.isNotEmpty)
+      '${result.keys.where((k) => k.corrected).length + result.times.where((t) => t.corrected).length} corrected, '
+          '${result.deleted.length} deleted',
+  ];
+  final warnings = [
+    ...result.warnings,
+    for (final k in result.keys) ...k.warnings.map((w) => '${k.id}: $w'),
+    for (final t in result.times) ...t.warnings.map((w) => '${t.id}: $w'),
+  ];
+  return SignatureStepStatus(
+    warnings.isEmpty && unresolved == 0 ? SignatureStepState.completed : SignatureStepState.completedWithWarnings,
+    [...details, ...warnings],
   );
 }

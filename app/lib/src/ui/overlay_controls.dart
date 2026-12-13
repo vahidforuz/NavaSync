@@ -24,6 +24,10 @@ class OverlayControls extends StatelessWidget {
         OverlayLayer.measures || OverlayLayer.measureNumbers => measureColor,
         OverlayLayer.uncertainBoundaries => inferredBoundaryColor,
         OverlayLayer.relationships => const Color(0xFF6D4C41),
+        OverlayLayer.keySignatures => keyOccurrenceColor,
+        OverlayLayer.timeSignatures => timeOccurrenceColor,
+        OverlayLayer.musicalContext => contextColor,
+        OverlayLayer.signatureWarnings => signatureWarningColor,
         _ => null,
       };
 
@@ -38,6 +42,7 @@ class OverlayControls extends StatelessWidget {
           CheckboxListTile(
             key: ValueKey('overlay-toggle-${l.name}'),
             dense: true,
+            visualDensity: VisualDensity.compact,
             value: s.overlays[l] ?? false,
             onChanged: (v) => s.setOverlay(l, v ?? false),
             title: Text(l.label),
@@ -91,6 +96,8 @@ class OverlayControls extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
           ),
         ),
+        const Divider(),
+        const SignatureLegend(),
       ],
     );
   }
@@ -127,6 +134,59 @@ class CorrectionLegend extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Legend of the key/time signature and musical context overlays. Each
+/// entry is shown with the label text drawn on the page, so it does not
+/// rely on colour.
+class SignatureLegend extends StatelessWidget {
+  const SignatureLegend({super.key});
+
+  static const entries = <(String, String, Color, bool)>[
+    ('K 2♯', 'Key signature and its value (♯ sharps, ♭ flats, 0 none, ? unknown)', keyOccurrenceColor, false),
+    ('T 3/4', 'Time signature (C common, ¢ cut, ? unknown)', timeOccurrenceColor, false),
+    ('K 1♭', 'Dashed frame: ambiguous or unresolved reading', keyOccurrenceColor, true),
+    ('✎ K 3♯', 'Corrected or added by the user', keyOccurrenceColor, false),
+    ('✓ T 6/8', 'Verified by the user', timeOccurrenceColor, false),
+    ('✕ T deleted', 'Deleted by the user (stays deleted after reprocessing)', deletedSignatureColor, true),
+    ('treble · 2♯ · 3/4', 'Musical context in effect: clef · key · meter', contextColor, false),
+    ('!', 'Warning, conflict or unresolved context', signatureWarningColor, false),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      key: const ValueKey('signature-legend'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Key / time signatures and context', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          for (final (sample, meaning, color, dashed) in entries)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.85),
+                      border: dashed ? Border.all(color: theme.colorScheme.onSurface, width: 0.5) : null,
+                    ),
+                    child: Text(sample, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(meaning, style: theme.textTheme.bodySmall)),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

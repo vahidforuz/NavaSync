@@ -6,6 +6,7 @@
 import 'dart:ui';
 
 import 'pipeline.dart';
+import 'signatures.dart';
 
 Rect _rect(Map<String, dynamic>? m) => m == null
     ? Rect.zero
@@ -78,6 +79,10 @@ class RecognizedSymbol {
     this.verified = false,
     this.hasConfidence = true,
   });
+
+  /// A key/time signature correction (shown by the signature layers, not
+  /// as an ordinary symbol).
+  bool get isSignatureCorrection => typeName == 'key_signature' || typeName == 'time_signature';
 
   factory RecognizedSymbol.fromJson(Map<String, dynamic> j) => RecognizedSymbol(
         id: j['id'] as String,
@@ -582,6 +587,15 @@ class StageStatus {
 }
 
 /// Everything the GUI knows about one page's recognition.
+/// Keys of a Step 13 bundle (one engine JSON document each).
+const signatureBundleKeys = ['key_signatures', 'time_signatures', 'musical_context', 'signature_report'];
+
+SignatureRecognitionResult signaturesFromBundle(Map<String, dynamic> b) {
+  Map<String, dynamic> m(String k) => b[k] is Map<String, dynamic> ? b[k] as Map<String, dynamic> : const {};
+  return SignatureRecognitionResult.fromNative(
+      m('key_signatures'), m('time_signatures'), m('musical_context'), m('signature_report'));
+}
+
 class PageRecognition {
   PageRecognition({
     required this.pageIndex,
@@ -595,8 +609,10 @@ class PageRecognition {
     this.symbolsJson,
     this.relationshipsJson,
     this.measuresJson,
+    this.signaturesJson,
     this.restored = false,
-  }) : measures = measuresJson == null ? null : MeasureSet.fromJson(measuresJson) {
+  })  : measures = measuresJson == null ? null : MeasureSet.fromJson(measuresJson),
+        signatures = signaturesJson == null ? null : signaturesFromBundle(signaturesJson) {
     for (final s in symbols) {
       _byId[s.id] = s;
     }
@@ -616,6 +632,11 @@ class PageRecognition {
   /// navasync.measures/1 (stage 12) and its parsed form.
   final Map<String, dynamic>? measuresJson;
   final MeasureSet? measures;
+
+  /// Step 13 results as read from the engine (see [signatureBundle]): key
+  /// and time signatures, musical context and the signature report.
+  final Map<String, dynamic>? signaturesJson;
+  final SignatureRecognitionResult? signatures;
 
   /// True when this data comes from a project file rather than the engine.
   final bool restored;

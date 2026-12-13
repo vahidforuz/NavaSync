@@ -296,6 +296,14 @@ class _SymbolInteractionLayerState extends State<SymbolInteractionLayer> {
             return;
           }
           if (movedOnScreen < 5) {
+            // Signatures (shown layers) first: their boxes contain the
+            // accidentals of a key signature, which stay selectable with a
+            // rectangle or with Ctrl/Shift+click.
+            final sig = _ctrl || _shift ? null : s.signatureAt(up, space, tolerance: 3 / s.zoom);
+            if (sig != null) {
+              s.selectSignature(sig);
+              return;
+            }
             final id = s.symbolAt(up, space, tolerance: 3 / s.zoom);
             if (id == null) {
               final measure = _ctrl || _shift ? null : s.measureAt(up, space);

@@ -166,5 +166,7 @@ void main() {
       isTrue,
     );
     expect(File('${dir.path}/musical_context.json').existsSync(), isTrue);
-  });
+    // Two full recognitions and a document export: ~13 s alone, over the
+    // default 30 s when the suite runs test files in parallel.
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }

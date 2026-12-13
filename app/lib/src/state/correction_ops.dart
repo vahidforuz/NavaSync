@@ -101,6 +101,11 @@ extension CorrectionOps on AppState {
     _loadCorrectionInfo(page);
     selection.removeWhere((id) => _pages[page]?.symbol(id) == null);
     if (hovered != null && _pages[page]?.symbol(hovered!) == null) hovered = null;
+    // Musical context continues across pages (and measure numbers too).
+    for (var j = page + 1; j < pageCount; j++) {
+      _reloadMeasures(j);
+    }
+    _dropStaleSignatureSelection();
   }
 
   void _feedback(String message, {bool error = false}) {

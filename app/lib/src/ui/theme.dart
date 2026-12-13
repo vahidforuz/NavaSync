@@ -52,6 +52,13 @@ const Color unassociatedAccidentalColor = Color(0xFFE65100); // dark orange: nee
 /// resolved measures blue-grey, uncertain ones red, inferred boundaries
 /// orange and dashed).
 const Color measureColor = Color(0xFF546E7A);
+
+// Step 13 overlays (always with a text label; never colour alone).
+const Color keyOccurrenceColor = Color(0xFF283593); // dark indigo: key signature
+const Color timeOccurrenceColor = Color(0xFF00695C); // dark teal: time signature
+const Color contextColor = Color(0xFF455A64); // blue grey: effective context
+const Color signatureWarningColor = Color(0xFFC62828); // red: unresolved / warning
+const Color deletedSignatureColor = Color(0xFF757575); // grey: deleted by the user
 const Color uncertainMeasureColor = Color(0xFFC62828);
 const Color inferredBoundaryColor = Color(0xFFEF6C00);
 
