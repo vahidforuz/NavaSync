@@ -7,6 +7,7 @@ import '../models/pipeline.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
 import 'correction_panel.dart';
+import 'digital_score.dart';
 import 'interaction.dart';
 import 'overlay_painter.dart';
 
@@ -37,10 +38,35 @@ class CentralWorkspace extends StatelessWidget {
         isError: s.lastError != null,
       );
     }
+    // Step 16.5.3 viewing modes. Recognition is the existing workspace (with
+    // its own synchronised comparison); the digital score pane has its own
+    // zoom and panning.
+    final mode = s.preview.mode;
     final panes = <Widget>[
-      Expanded(child: ScorePane(view: s.primaryView, primary: true, onChanged: s.setPrimaryView)),
-      if (s.sideBySide) const VerticalDivider(width: 1),
-      if (s.sideBySide) Expanded(child: ScorePane(view: s.secondaryView, primary: false, onChanged: s.setSecondaryView)),
+      if (mode == ScoreMode.original)
+        Expanded(
+          child: ScorePane(
+            view: ScoreView.original,
+            primary: true,
+            overlays: false,
+            onChanged: (v) {
+              s.setPrimaryView(v);
+              s.preview.setMode(ScoreMode.recognition);
+            },
+          ),
+        )
+      else if (mode == ScoreMode.digital)
+        const Expanded(child: DigitalScorePane())
+      else ...[
+        Expanded(child: ScorePane(view: s.primaryView, primary: true, onChanged: s.setPrimaryView)),
+        if (mode == ScoreMode.sideBySide) ...[
+          const VerticalDivider(width: 1),
+          const Expanded(child: DigitalScorePane()),
+        ] else if (s.sideBySide) ...[
+          const VerticalDivider(width: 1),
+          Expanded(child: ScorePane(view: s.secondaryView, primary: false, onChanged: s.setSecondaryView)),
+        ],
+      ],
     ];
     // The panel of a proposal goes on the side of the view away from the
     // symbol or region it is about, so that it does not hide it.
@@ -76,9 +102,12 @@ class CentralWorkspace extends StatelessWidget {
 
 /// One pane: a view selector and the zoomable page.
 class ScorePane extends StatelessWidget {
-  const ScorePane({super.key, required this.view, required this.primary, required this.onChanged});
+  const ScorePane({super.key, required this.view, required this.primary, required this.onChanged, this.overlays = true});
   final ScoreView view;
   final bool primary;
+
+  /// False: the page alone (Original mode), without recognition overlays.
+  final bool overlays;
   final ValueChanged<ScoreView> onChanged;
 
   @override
@@ -144,7 +173,8 @@ class ScorePane extends StatelessWidget {
         ),
         Expanded(
           child: ClipRect(
-            child: _PaneBody(view: view, primary: primary, available: pageState == StageState.completed),
+            child: _PaneBody(
+                view: view, primary: primary, overlays: overlays, available: pageState == StageState.completed),
           ),
         ),
       ],
@@ -153,9 +183,10 @@ class ScorePane extends StatelessWidget {
 }
 
 class _PaneBody extends StatelessWidget {
-  const _PaneBody({required this.view, required this.primary, required this.available});
+  const _PaneBody({required this.view, required this.primary, required this.available, this.overlays = true});
   final ScoreView view;
   final bool primary;
+  final bool overlays;
   final bool available;
 
   @override
@@ -215,8 +246,8 @@ class _PaneBody extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               RawImage(image: image, filterQuality: FilterQuality.medium, fit: BoxFit.fill),
-              ScoreOverlay(view: view),
-              SymbolInteractionLayer(view: view),
+              if (overlays) ScoreOverlay(view: view),
+              if (overlays) SymbolInteractionLayer(view: view),
             ],
           ),
         ),

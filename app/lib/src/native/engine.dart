@@ -92,6 +92,54 @@ void _openWorker(int address, String path) {
   }
 }
 
+/// Step 16.5.3: native render (Verovio) of [page] (-1: all pages) and the
+/// SVG of every rendered page, on a worker isolate.
+(String, List<String>) _renderWorker(int address, int page, String request) {
+  final b = loadNavaSync();
+  final q = request.toNativeUtf8();
+  final out = calloc<Pointer<Utf8>>();
+  try {
+    _check(b, b.sessionRenderPreview(_session(address), page, q, out));
+    final json = b.takeString(out.value) ?? '{}';
+    final pages = <String>[];
+    final n = b.sessionRenderedPageCount(_session(address));
+    for (var i = 1; i <= n; i++) {
+      out.value = nullptr;
+      _check(b, b.sessionRenderedSvg(_session(address), i, out));
+      pages.add(b.takeString(out.value) ?? '');
+    }
+    return (json, pages);
+  } finally {
+    calloc.free(q);
+    calloc.free(out);
+  }
+}
+
+String _previewWorker(int address, int page, String request) {
+  final b = loadNavaSync();
+  final q = request.toNativeUtf8();
+  final out = calloc<Pointer<Utf8>>();
+  try {
+    _check(b, b.sessionPreviewMusicXml(_session(address), page, q, out));
+    return b.takeString(out.value) ?? '{}';
+  } finally {
+    calloc.free(q);
+    calloc.free(out);
+  }
+}
+
+void _exportRenderedWorker(int address, int page, String request, String dir) {
+  final b = loadNavaSync();
+  final q = request.toNativeUtf8();
+  final d = dir.toNativeUtf8();
+  try {
+    _check(b, b.sessionExportRenderedPreview(_session(address), page, q, d));
+  } finally {
+    calloc.free(q);
+    calloc.free(d);
+  }
+}
+
 void _runWorker(int address, int page, int stage, int mode) {
   final b = loadNavaSync();
   _check(b, b.sessionRun(_session(address), page, stage, mode));
@@ -482,6 +530,30 @@ class NativeEngine {
       calloc.free(q);
       calloc.free(out);
     }
+  }
+
+  /// [renderPreview] plus every SVG page, on a worker isolate (does not
+  /// block the interface). Returns navasync.preview_render/1 and the pages.
+  Future<(Map<String, dynamic>, List<String>)> renderPreviewAsync(int page, Map<String, dynamic> request) async {
+    final a = _address;
+    final q = jsonEncode(request);
+    final (json, pages) = await _worker(() => _renderWorker(a, page, q));
+    return (jsonDecode(json) as Map<String, dynamic>, pages);
+  }
+
+  /// [previewMusicXml] on a worker isolate.
+  Future<Map<String, dynamic>> previewMusicXmlAsync(int page, Map<String, dynamic> request) async {
+    final a = _address;
+    final q = jsonEncode(request);
+    return jsonDecode(await _worker(() => _previewWorker(a, page, q))) as Map<String, dynamic>;
+  }
+
+  /// [exportRenderedPreview] on a worker isolate: MusicXML, SVG pages and the
+  /// render artifacts written into [directory].
+  Future<void> exportRenderedPreviewAsync(int page, String directory, Map<String, dynamic> request) {
+    final a = _address;
+    final q = jsonEncode(request);
+    return _worker(() => _exportRenderedWorker(a, page, q, directory));
   }
 
   /// Pages of the last render, -1 when nothing was rendered.

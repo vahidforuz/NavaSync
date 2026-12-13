@@ -14,16 +14,21 @@ import 'package:path/path.dart' as p;
 
 import '../models/parameters.dart';
 import '../models/pipeline.dart';
+import '../models/preview.dart';
 import '../models/recognition.dart';
 import '../models/signatures.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
 import 'correction.dart';
 import 'log.dart';
+import 'preview_controller.dart';
+
+export 'preview_controller.dart';
 
 part 'correction_ops.dart';
 part 'signature_ops.dart';
 part 'signature_view.dart';
+part 'preview_ops.dart';
 
 const String kAppVersion = '0.1.0';
 
@@ -114,8 +119,14 @@ Future<ui.Image> decodeRgba(RgbaImage img) {
 
 class AppState extends ChangeNotifier {
   AppState({EngineFactory? engineFactory}) : _engineFactory = engineFactory ?? NativeEngine.create {
+    preview.addListener(notifyListeners);
     _initEngine();
   }
+
+  /// Step 16.5: the digital score preview (derived from the recognition).
+  final PreviewController preview = PreviewController();
+  Timer? _previewDebounce;
+  int _documentSerial = 0;
 
   final EngineFactory _engineFactory;
   NativeEngine? _engine;
@@ -260,7 +271,9 @@ class AppState extends ChangeNotifier {
 
   @override
   void notifyListeners() {
-    if (!_disposed) super.notifyListeners();
+    if (_disposed) return;
+    super.notifyListeners();
+    _previewCheck();
   }
 
   void addLog(LogLevel level, String source, String message) {
@@ -330,6 +343,9 @@ class AppState extends ChangeNotifier {
   }
 
   void _resetDocumentState() {
+    _documentSerial++;
+    _previewDebounce?.cancel();
+    preview.reset('$_documentSerial');
     _pages.clear();
     _pageRevision.clear();
     thumbnails.clear();
@@ -1045,6 +1061,8 @@ class AppState extends ChangeNotifier {
     } else {
       selection.add(id);
     }
+    // Show the rendered counterpart in the digital score (16.5.4).
+    if (preview.result != null && !additive && !toggle) preview.selectSource(currentPage, id);
     notifyListeners();
   }
 
@@ -1186,6 +1204,7 @@ class AppState extends ChangeNotifier {
         'min_confidence': minConfidence,
         'low_confidence_threshold': lowConfidenceThreshold,
         'selected_stage': selectedStage.engineName,
+        'preview': preview.toJson(),
       };
 
   void applyWorkspace(Map<String, dynamic> w) {
@@ -1207,6 +1226,7 @@ class AppState extends ChangeNotifier {
     primaryView = view(pick<String>('primary_view')) ?? primaryView;
     secondaryView = view(pick<String>('secondary_view')) ?? secondaryView;
     sideBySide = pick<bool>('side_by_side') ?? sideBySide;
+    preview.applyJson(pick<Map<String, dynamic>>('preview'));
     final ov = pick<Map<String, dynamic>>('overlays');
     if (ov != null) {
       for (final l in OverlayLayer.values) {
@@ -1491,6 +1511,9 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _poll?.cancel();
+    _previewDebounce?.cancel();
+    preview.removeListener(notifyListeners);
+    preview.dispose();
     transform.dispose();
     final e = _engine;
     _engine = null;

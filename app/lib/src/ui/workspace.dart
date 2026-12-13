@@ -14,6 +14,7 @@ import 'actions.dart';
 import 'app_scope.dart';
 import 'bottom_panel.dart';
 import 'correction_toolbar.dart';
+import 'digital_score.dart';
 import 'left_sidebar.dart';
 import 'parameters_dialog.dart';
 import 'right_sidebar.dart';
@@ -547,6 +548,11 @@ class MainToolbar extends StatelessWidget {
                 s.sideBySide ? 'Single view' : 'Side-by-side comparison', doc ? () => s.setSideBySide(!s.sideBySide) : null,
                 key: const ValueKey('tb-compare')),
             ...toolbarViewExtras(context),
+            sep,
+            // Step 16.5.3: viewing modes and the digital score.
+            const ScoreModeSelector(),
+            gap,
+            const GenerateScoreButton(),
             gap,
           ],
         ),
