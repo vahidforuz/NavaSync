@@ -246,3 +246,21 @@
 * Multi-measure rests can only be set by hand.
 * The duration GUI (overlays, inspector, corrections, pipeline tile) has
   not been verified at application level.
+
+## Digital score preview (step 16.5)
+
+* The MusicXML has one part per staff position. Instruments and grand
+  staves are not recognised, notes are in graphical order in one voice, and
+  polyphonic measures are provisional (draft) or omitted (strict).
+* Rendered pages (Verovio) are a new layout. They do not correspond to the
+  scanned pages.
+* Draft scores show the recognition gaps as they are: incomplete or
+  overfilled measures, coloured provisional notes.
+* Not exported or rendered from recognition: ties, slurs, stem directions,
+  articulations, dynamics. Only level-1 beam groups are exported.
+* The note geometry in the render map is the notehead box.
+* Verovio is LGPL-3.0 and dynamically linked. iOS distribution needs a
+  dynamic framework. Android and iOS builds have not been tried.
+* The Flutter score view (16.5.3) and interactive selection (16.5.4) do not
+  exist yet.
+

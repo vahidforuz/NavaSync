@@ -216,6 +216,11 @@ Status Session::open(const std::string& path) {
   path_ = path;
   pages_.clear();
   pages_.resize(document_->pageCount());
+  {
+    std::lock_guard renderLock(render_mutex_);
+    rendering_.reset();
+    rendered_export_.reset();
+  }
   NAVASYNC_LOG(kInfo, "session", "opened " << path << " (" << pages_.size() << " page(s))");
   return okStatus();
 }
@@ -231,6 +236,9 @@ void Session::close() {
   }
   path_.clear();
   pages_.clear();
+  std::lock_guard renderLock(render_mutex_);
+  rendering_.reset();
+  rendered_export_.reset();
 }
 
 int Session::pageCount() const {
@@ -2007,6 +2015,139 @@ Status Session::exportPreview(int page, const std::string& request, const std::s
     std::ofstream file(root / name, std::ios::binary);
     file << *text;
     if (!file) return makeError(ErrorCode::kIoError, std::string("cannot write ") + name);
+  }
+  return okStatus();
+}
+
+}  // namespace navasync::capi
+
+// --- Step 16.5.2: SVG rendering of the preview -------------------------------------------
+
+namespace navasync::capi {
+
+namespace {
+
+Result<RenderOptions> renderOptionsOf(const std::string& request) {
+  RenderOptions o;
+  if (request.empty()) return o;
+  auto parsed = parseJson(request);
+  if (!parsed) return makeError(ErrorCode::kInvalidArgument, "render: " + parsed.error().message);
+  const JsonValue& r = *parsed;
+  auto integer = [&](const char* key, int& out) -> Status {
+    if (!r.has(key)) return okStatus();
+    const JsonValue& v = r[key];
+    if (!v.isNumber() || v.asNumber() != std::floor(v.asNumber())) {
+      return makeError(ErrorCode::kInvalidArgument, std::string("render: ") + key + " must be an integer");
+    }
+    out = v.asInt();
+    return okStatus();
+  };
+  for (auto [key, field] : {std::pair{"page_width", &o.page_width}, std::pair{"page_height", &o.page_height},
+                            std::pair{"scale", &o.scale}, std::pair{"margin_top", &o.margin_top},
+                            std::pair{"margin_bottom", &o.margin_bottom}, std::pair{"margin_left", &o.margin_left},
+                            std::pair{"margin_right", &o.margin_right}}) {
+    if (auto st = integer(key, *field); !st) return st.error();
+  }
+  for (auto [key, field] : {std::pair{"spacing_staff", &o.spacing_staff}, std::pair{"spacing_system", &o.spacing_system}}) {
+    if (r.has(key) && !r[key].isNull()) {
+      int v = 0;
+      if (auto st = integer(key, v); !st) return st.error();
+      *field = v;
+    }
+  }
+  if (r.has("adjust_page_height")) o.adjust_page_height = r["adjust_page_height"].asBool();
+  if (r.has("font")) o.font = r["font"].asString();
+  if (auto st = o.validate(); !st) return st.error();
+  return o;
+}
+
+}  // namespace
+
+Result<std::string> Session::renderPreview(int page, const std::string& request) {
+  auto options = renderOptionsOf(request);
+  if (!options) return options.error();
+  std::string resources;
+  if (!request.empty()) {
+    if (auto parsed = parseJson(request)) resources = (*parsed)["resource_path"].asString();
+  }
+  MusicXmlExport preview;
+  {
+    std::lock_guard lock(mutex_);
+    auto req = previewRequest(page, request);
+    if (!req) return req.error();
+    auto out = previewLocked(req->first, req->second);
+    if (!out) return out.error();
+    preview = std::move(out).value();
+  }
+  std::lock_guard renderLock(render_mutex_);
+  if (!renderer_ || !resources.empty()) {
+    auto r = makeScoreRenderer(resources);
+    if (!r) return r.error();
+    renderer_ = std::move(r).value();
+  }
+  auto rendered = navasync::renderPreview(preview, *renderer_, *options);
+  if (!rendered) return rendered.error();
+  rendering_ = std::move(rendered).value();
+  rendered_export_ = std::move(preview);
+  const PreviewRendering& r = *rendering_;
+  return std::string("{\"format\":\"navasync.preview_render/1\",\"status\":") + jsonText(r.status) +
+         ",\"revision\":" + jsonText(r.revision) + ",\"page_count\":" + std::to_string(r.output.pages.size()) +
+         ",\"manifest\":" + r.manifest_json + ",\"map\":" + r.map_json + ",\"report\":" + r.report_json + "}";
+}
+
+int Session::renderedPageCount() const {
+  std::lock_guard renderLock(render_mutex_);
+  return rendering_ ? static_cast<int>(rendering_->output.pages.size()) : -1;
+}
+
+Result<std::string> Session::renderedSvg(int page_number) const {
+  std::lock_guard renderLock(render_mutex_);
+  if (!rendering_) return stateError("no rendered preview: call ns_session_render_preview first");
+  const auto& pages = rendering_->output.pages;
+  if (page_number < 1 || page_number > static_cast<int>(pages.size())) {
+    return makeError(ErrorCode::kOutOfRange, "rendered page " + std::to_string(page_number) + " out of range (1.." +
+                                                 std::to_string(pages.size()) + ")");
+  }
+  return pages[static_cast<std::size_t>(page_number - 1)].svg;
+}
+
+Result<std::string> Session::renderedJson(int kind) const {
+  std::lock_guard renderLock(render_mutex_);
+  if (!rendering_) return stateError("no rendered preview: call ns_session_render_preview first");
+  switch (kind) {
+    case 0: return rendering_->manifest_json;
+    case 1: return rendering_->map_json;
+    case 2: return rendering_->report_json;
+    default: return makeError(ErrorCode::kInvalidArgument, "unknown rendered JSON kind");
+  }
+}
+
+Status Session::exportRenderedPreview(int page, const std::string& request, const std::string& directory) {
+  if (auto r = renderPreview(page, request); !r) return r.error();
+  std::vector<std::pair<std::string, std::string>> files;
+  {
+    std::lock_guard renderLock(render_mutex_);
+    if (!rendering_ || !rendered_export_) return stateError("rendering was discarded");
+    files = {{"preview_score.musicxml", rendered_export_->musicxml},
+             {"preview_source_map.json", rendered_export_->source_map_json},
+             {"preview_export_report.json", rendered_export_->report_json},
+             {"preview_render_manifest.json", rendering_->manifest_json},
+             {"preview_render_map.json", rendering_->map_json},
+             {"preview_render_report.json", rendering_->report_json}};
+    for (const auto& p : rendering_->output.pages) {
+      char name[32];
+      std::snprintf(name, sizeof name, "preview_page_%03d.svg", p.number);
+      files.emplace_back(name, p.svg);
+    }
+  }
+  const auto root = fromUtf8(directory);
+  std::error_code ec;
+  std::filesystem::create_directories(root, ec);
+  if (ec) return makeError(ErrorCode::kIoError, "cannot create preview export directory: " + ec.message());
+  for (const auto& [name, text] : files) {
+    std::ofstream file(root / name, std::ios::binary);
+    file << text;
+    if (!file) return makeError(ErrorCode::kIoError, "cannot write " + name);
   }
   return okStatus();
 }

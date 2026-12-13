@@ -526,7 +526,77 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         x.close();
         x.close();
       }
-      for (const Event& e : pm.events) {
+      // Beams: consecutive notes (eighth or shorter) sharing a recognised beam
+      // symbol; the renderer derives the number of beam lines from the types.
+      const std::size_t ne = pm.events.size();
+      std::vector<std::string> beamState(ne), tupletState(ne);
+      auto beamable = [&](std::size_t ei) {
+        const Event& ev = pm.events[ei];
+        return !ev.rest && ev.d && ev.d->type && *ev.d->type >= NoteType::kEighth && !ev.d->beams.empty();
+      };
+      auto sharesBeam = [&](std::size_t a, std::size_t b) {
+        if (!beamable(a) || !beamable(b)) return false;
+        for (const auto& id : pm.events[a].d->beams) {
+          if (std::find(pm.events[b].d->beams.begin(), pm.events[b].d->beams.end(), id) != pm.events[b].d->beams.end()) {
+            return true;
+          }
+        }
+        return false;
+      };
+      for (std::size_t ek = 0; ek < ne; ++ek) {
+        const bool prev = ek > 0 && sharesBeam(ek - 1, ek);
+        const bool next = ek + 1 < ne && sharesBeam(ek, ek + 1);
+        beamState[ek] = prev && next ? "continue" : next ? "begin" : prev ? "end" : "";
+      }
+      // Tuplet brackets: runs of events with the same ratio whose effective
+      // durations add up exactly to normal-notes × the first event's type.
+      for (std::size_t ek = 0; ek < ne;) {
+        const NoteDuration* first = pm.events[ek].d;
+        if (!first || !first->tuplet || !first->type) {
+          ++ek;
+          continue;
+        }
+        const auto target = baseDuration(*first->type).times(Rational::integer(first->tuplet->normal));
+        Rational sum = Rational::integer(0);
+        std::size_t j = ek;
+        bool closed = false;
+        while (j < ne && pm.events[j].d && pm.events[j].d->tuplet == first->tuplet) {
+          const auto next = sum.plus(pm.events[j].duration);
+          ++j;
+          if (!next || !target) break;
+          sum = *next;
+          if (sum == *target) {
+            closed = true;
+            break;
+          }
+          if (*target < sum) break;
+        }
+        if (closed && j - ek >= 2) {
+          tupletState[ek] = "start";
+          tupletState[j - 1] = "stop";
+        } else {
+          out.warnings.push_back(pid + " measure " + std::to_string(number) +
+                                 ": tuplet group without an exact total; time-modification only, no bracket");
+        }
+        ek = j;
+      }
+      auto beamAndTuplet = [&](std::size_t ek) {
+        if (!beamState[ek].empty()) x.leaf("beam", beamState[ek], {{"number", "1"}});
+        if (!tupletState[ek].empty()) {
+          x.open("notations");
+          x.empty("tuplet", {{"type", tupletState[ek]}, {"bracket", "yes"}});
+          x.close();
+        }
+      };
+      auto timeModification = [&](const NoteDuration& td) {
+        if (!td.tuplet) return;
+        x.open("time-modification");
+        x.leaf("actual-notes", std::to_string(td.tuplet->actual));
+        x.leaf("normal-notes", std::to_string(td.tuplet->normal));
+        x.close();
+      };
+      for (std::size_t ek = 0; ek < ne; ++ek) {
+        const Event& e = pm.events[ek];
         while (nextContext < pm.contexts.size() && pm.contexts[nextContext]->x <= e.x) {
           applyContext(pm.contexts[nextContext++], false);
         }
@@ -561,6 +631,10 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
           const bool full = e.d->full_measure || e.d->multi_measure_count.has_value();
           x.empty("rest", full ? Attrs{{"measure", "yes"}} : Attrs{});
           common(full);
+          if (!full) {
+            timeModification(*e.d);
+            beamAndTuplet(ek);
+          }
           x.close();
           ++out.rests;
           source(xid, "rest", e.rest->id, e.rest->rest.str(), false, "Rest — " + e.d->label());
@@ -589,12 +663,8 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
               x.leaf("accidental", acc, n.courtesy_accidental ? Attrs{{"cautionary", "yes"}} : Attrs{});
             }
           }
-          if (d.tuplet) {
-            x.open("time-modification");
-            x.leaf("actual-notes", std::to_string(d.tuplet->actual));
-            x.leaf("normal-notes", std::to_string(d.tuplet->normal));
-            x.close();
-          }
+          timeModification(d);
+          if (ni == 0) beamAndTuplet(ek);
           x.close();
           ++out.notes;
           source(xid, "note", n.id, n.notehead.str(), ni > 0, pitchText(n) + " — " + d.label());

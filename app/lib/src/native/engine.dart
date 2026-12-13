@@ -466,6 +466,66 @@ class NativeEngine {
     }
   }
 
+  /// Step 16.5.2: renders the preview of [page] (-1: every page with
+  /// durations) to SVG natively (Verovio). [request] holds the policy, title
+  /// and render options (see RenderConfig.toRequest). Returns
+  /// navasync.preview_render/1; the SVG pages are fetched with [renderedSvg].
+  /// Synchronous: call from a worker isolate for large documents.
+  Map<String, dynamic> renderPreview(int page, Map<String, dynamic> request) {
+    final q = jsonEncode(request).toNativeUtf8();
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionRenderPreview(_s, page, q, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+      calloc.free(out);
+    }
+  }
+
+  /// Pages of the last render, -1 when nothing was rendered.
+  int renderedPageCount() => _b.sessionRenderedPageCount(_s);
+
+  /// SVG of rendered page [pageNumber] (1-based) of the last render.
+  String renderedSvg(int pageNumber) {
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionRenderedSvg(_s, pageNumber, out));
+      return _b.takeString(out.value) ?? '';
+    } finally {
+      calloc.free(out);
+    }
+  }
+
+  /// Manifest (0), map (1) or report (2) of the last render.
+  Map<String, dynamic> renderedJson(int kind) {
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionRenderedJson(_s, kind, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
+    } finally {
+      calloc.free(out);
+    }
+  }
+
+  /// Renders and writes the MusicXML, SVG pages and render artifacts into [directory].
+  void exportRenderedPreview(
+    int page,
+    String directory,
+    Map<String, dynamic> request,
+  ) {
+    final q = jsonEncode(request).toNativeUtf8();
+    final d = directory.toNativeUtf8();
+    try {
+      _check(_b, _b.sessionExportRenderedPreview(_s, page, q, d));
+    } finally {
+      calloc.free(q);
+      calloc.free(d);
+    }
+  }
+
   /// Step 16 recalculation: {notes: {status: n}, rests: {...}, manual,
   /// measures: {status: n}}.
   Map<String, dynamic> recalculateDurations(int page) {

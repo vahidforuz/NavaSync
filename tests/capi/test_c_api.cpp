@@ -1418,6 +1418,70 @@ TEST_F(CApi, MusicXmlPreviewFollowsCorrections) {
   }
 }
 
+TEST_F(CApi, RenderedPreviewSvgPagesMapAndExport) {
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 20;
+  LabeledScoreBuilder b(navasync::test::pageOptions(d, 1));
+  b.clef(0, 110, "treble");
+  b.timeSignature(0, 110 + 3 * d, 4, 4);
+  b.note(0, 110 + 8 * d, 5, "filled", 1);
+  b.augmentationDot(0, 110 + 8 * d, 5);
+  b.note(0, 110 + 13 * d, 6, "filled", 1, 1);
+  b.note(0, 110 + 17 * d, 5, "half", 1);
+  b.barline(0, 110 + 22 * d);
+  b.rest(0, 110 + 26 * d, "quarter");
+  const auto page = b.finish();
+  const fs::path file = dir_ / "render.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_rendered_page_count(s_), -1);
+  EXPECT_EQ(ns_session_rendered_page_count(nullptr), -1);
+  char* out = nullptr;
+  EXPECT_EQ(ns_session_rendered_svg(s_, 1, &out), NS_ERR_STATE);
+  EXPECT_EQ(ns_session_render_preview(s_, 0, R"({"scale":0})", &out), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_render_preview(s_, 0, R"({"page_width":"wide"})", &out), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_render_preview(s_, 0, nullptr, nullptr), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_render_preview(s_, 0, R"({"resource_path":"/nonexistent"})", &out), NS_ERR_IO);
+  EXPECT_EQ(out, nullptr);
+
+  ASSERT_EQ(ns_session_render_preview(s_, -1, R"({"policy":"draft","page_height":1500})", &out), NS_OK) << lastError();
+  auto result = navasync::parseJson(takeString(out));
+  ASSERT_TRUE(static_cast<bool>(result));
+  EXPECT_EQ((*result)["format"].asString(), "navasync.preview_render/1");
+  EXPECT_EQ((*result)["status"].asString(), "rendered");
+  const int pages = (*result)["page_count"].asInt();
+  ASSERT_GE(pages, 1);
+  EXPECT_EQ(ns_session_rendered_page_count(s_), pages);
+  EXPECT_EQ((*result)["report"]["unmapped"].asInt(), 0);
+  const auto& events = (*result)["map"]["events"].items();
+  ASSERT_FALSE(events.empty());
+  ASSERT_EQ(ns_session_rendered_svg(s_, 1, &out), NS_OK) << lastError();
+  const std::string svg = takeString(out);
+  EXPECT_EQ(svg.rfind("<svg", 0), 0u);
+  for (const auto& e : events) {
+    EXPECT_NE(svg.find("id=\"" + e["svg_id"].asString() + "\""), std::string::npos);
+    EXPECT_GT(e["bbox"]["width"].asNumber(), 0.0);
+  }
+  EXPECT_EQ(ns_session_rendered_svg(s_, 0, &out), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_rendered_svg(s_, pages + 1, &out), NS_ERR_INVALID_ARGUMENT);
+  for (int kind : {NS_RENDER_MANIFEST, NS_RENDER_MAP, NS_RENDER_REPORT}) {
+    ASSERT_EQ(ns_session_rendered_json(s_, kind, &out), NS_OK);
+    EXPECT_TRUE(static_cast<bool>(navasync::parseJson(takeString(out))));
+  }
+  EXPECT_EQ(ns_session_rendered_json(s_, 7, &out), NS_ERR_INVALID_ARGUMENT);
+
+  const fs::path outDir = dir_ / "render-out";
+  ASSERT_EQ(ns_session_export_rendered_preview(s_, 0, nullptr, outDir.string().c_str()), NS_OK) << lastError();
+  for (const char* f : {"preview_score.musicxml", "preview_source_map.json", "preview_export_report.json",
+                        "preview_page_001.svg", "preview_render_manifest.json", "preview_render_map.json",
+                        "preview_render_report.json"}) {
+    EXPECT_TRUE(fs::exists(outDir / f)) << f;
+  }
+  ns_session_close(s_);
+  EXPECT_EQ(ns_session_rendered_page_count(s_), -1);
+}
+
 TEST_F(CApi, PitchStageNotesCorrectionsAndRecalculation) {
   using navasync::test::LabeledScoreBuilder;
   constexpr int d = 20;

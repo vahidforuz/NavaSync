@@ -9,12 +9,14 @@ import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
 const int kExpectedAbiVersion =
-    8; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
+    9; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
 // 6: pitch interpretation (stage 14, view 21, JSON 26-29, note pitch,
 //    pitch correction, recalculation)
 // 7: augmentation dots and durations (stage 15, views 22-23, JSON 30-35,
 //    event duration, duration correction, recalculation)
 // 8: MusicXML preview (step 16.5: preview_musicxml, export_preview)
+// 9: SVG rendering (step 16.5.2: render_preview, rendered_page_count,
+//    rendered_svg, rendered_json, export_rendered_preview)
 
 /// ns_status values.
 abstract final class NsStatus {
@@ -133,6 +135,12 @@ typedef _ExportPreview = int Function(
   Pointer<Utf8>,
   Pointer<Utf8>,
 );
+typedef _RenderedC = Int32 Function(
+  Pointer<NsSession>,
+  Int32,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _Rendered = int Function(Pointer<NsSession>, int, Pointer<Pointer<Utf8>>);
 typedef _UndoC = Int32 Function(
   Pointer<NsSession>,
   Int32,
@@ -317,6 +325,23 @@ class NavaSyncBindings {
           .lookupFunction<_ExportPreviewC, _ExportPreview>(
             'ns_session_export_preview',
           ),
+      sessionRenderPreview = library.lookupFunction<_EditC, _Edit>(
+        'ns_session_render_preview',
+      ),
+      sessionRenderedPageCount = library
+          .lookupFunction<_SessStatusC, _SessStatus>(
+            'ns_session_rendered_page_count',
+          ),
+      sessionRenderedSvg = library.lookupFunction<_RenderedC, _Rendered>(
+        'ns_session_rendered_svg',
+      ),
+      sessionRenderedJson = library.lookupFunction<_RenderedC, _Rendered>(
+        'ns_session_rendered_json',
+      ),
+      sessionExportRenderedPreview = library
+          .lookupFunction<_ExportPreviewC, _ExportPreview>(
+            'ns_session_export_rendered_preview',
+          ),
       sessionExportDocument = library
           .lookupFunction<_ExportDocumentC, _ExportDocument>(
             'ns_session_export_document',
@@ -370,6 +395,11 @@ class NavaSyncBindings {
   final _Undo sessionRecalculateDurations;
   final _Edit sessionPreviewMusicXml;
   final _ExportPreview sessionExportPreview;
+  final _Edit sessionRenderPreview;
+  final _SessStatus sessionRenderedPageCount;
+  final _Rendered sessionRenderedSvg;
+  final _Rendered sessionRenderedJson;
+  final _ExportPreview sessionExportRenderedPreview;
   final _ExportDocument sessionExportDocument;
   final _Edit sessionEdit;
   final _Undo sessionUndo;

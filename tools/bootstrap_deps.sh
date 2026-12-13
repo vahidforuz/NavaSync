@@ -26,6 +26,9 @@ OPENCV_VERSION="4.10.0"
 OPENCV_SHA256="b2171af5be6b26f7a06b1229948bbb2bdaa74fcf5cd097e0af6378fce50a6eb9"
 GTEST_VERSION="1.15.2"
 GTEST_SHA256="7b42b4d6ed48810c5362c265a17faebe90dc2373c885e5216439d37927f02926"
+# Verovio (notation rendering, step 16.5.2; LGPL-3.0, built as a shared library).
+VEROVIO_VERSION="6.4.1"
+VEROVIO_SHA256="401e555ab19825d6843f662c8d4e40a310f0f63f349461d24b685d6e32209fbc"
 PDFIUM_BUILD="8206"
 # SHA-256 of the per-platform PDFium archives (add a line when enabling a new host).
 declare -A PDFIUM_SHA256=(
@@ -120,6 +123,23 @@ if [[ ! -f "${PREFIX}/googletest/.navasync-${GTEST_VERSION}" ]]; then
   touch "${PREFIX}/googletest/.navasync-${GTEST_VERSION}"
 else
   log "GoogleTest ${GTEST_VERSION} already installed"
+fi
+
+if [[ "${NAVASYNC_SKIP_VEROVIO:-0}" != 1 && ! -f "${PREFIX}/verovio/.navasync-${VEROVIO_VERSION}" ]]; then
+  fetch "https://github.com/rism-digital/verovio/archive/refs/tags/version-${VEROVIO_VERSION}.tar.gz" \
+        "${DL}/verovio-${VEROVIO_VERSION}.tar.gz" "$VEROVIO_SHA256"
+  rm -rf "${SRC}/verovio-version-${VEROVIO_VERSION}" "${BUILD}/verovio"
+  tar xzf "${DL}/verovio-${VEROVIO_VERSION}.tar.gz" -C "$SRC"
+  log "building Verovio ${VEROVIO_VERSION} (MusicXML input only; several minutes)"
+  "$CMAKE" -S "${SRC}/verovio-version-${VEROVIO_VERSION}/cmake" -B "${BUILD}/verovio" "${GEN[@]}" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${PREFIX}/verovio" -DBUILD_AS_LIBRARY=ON \
+    -DNO_HUMDRUM_SUPPORT=ON -DNO_PAE_SUPPORT=ON -DNO_ABC_SUPPORT=ON -DNO_GABC_SUPPORT=ON \
+    -DNO_DARMS_SUPPORT=ON >/dev/null
+  "$CMAKE" --build "${BUILD}/verovio" --parallel "$JOBS"
+  "$CMAKE" --install "${BUILD}/verovio" >/dev/null
+  touch "${PREFIX}/verovio/.navasync-${VEROVIO_VERSION}"
+else
+  log "Verovio ${VEROVIO_VERSION} already installed or skipped"
 fi
 
 # ---------------------------------------------------------------- PDFium

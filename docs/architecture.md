@@ -361,3 +361,25 @@ an export report, without a JSON round trip. Callers:
 
 Progress and limitations: `docs/STEP_16_5_PROGRESS.md`.
 
+## Notation rendering (step 16.5.2)
+
+The MusicXML preview is rendered to SVG in process by Verovio 6.4.1
+(`core/src/notation/verovio_renderer.cpp`, behind the `ScoreRenderer`
+interface in `score_renderer.hpp`; CMake option `NAVASYNC_WITH_VEROVIO`):
+
+```
+corrected native data → exportMusicXml → MusicXML (+ source map)
+                     → Verovio → SVG pages (+ bounding boxes) → render map
+```
+
+Rendering reads only the MusicXML. The SVG ids are the MusicXML ids, and
+the render map links them to the native note, rest and notehead ids with
+the rendered page and box. Callers:
+
+* the CLI, with `--render-preview`;
+* the C ABI, with `ns_session_render_preview` and related functions
+  (ABI 9);
+* Dart, with `Engine.renderPreview` and the `RenderedScore` model.
+
+Dependency and license: `docs/dependencies.md`.
+

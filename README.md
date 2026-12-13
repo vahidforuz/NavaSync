@@ -31,8 +31,12 @@ application through a C ABI and Dart FFI.
 > verified at application level).
 > Step 16.5.1 exports a basic MusicXML 4.0 preview (`--musicxml[=draft|strict]`,
 > `ns_session_preview_musicxml`) with a source map back to the recognised
-> notes and an export report; rendering and the Flutter score view
-> (16.5.2–16.5.4) are not done yet (see `docs/STEP_16_5_PROGRESS.md`). Voices,
+> notes and an export report. Step 16.5.2 renders it offline to SVG with
+> Verovio 6.4.1 (LGPL-3.0, dynamically linked), with a map from SVG ids and
+> boxes back to the recognised notes:
+> `navasync-cli score.pdf -o out --render-preview` writes
+> `out/preview_page_001.svg`. The Flutter score view and interactive
+> selection (16.5.3–16.5.4) are not done yet (see `docs/STEP_16_5_PROGRESS.md`). Voices,
 > ties, tuplet recognition, editing and audio synchronisation are out of scope so far.
 
 ## Status

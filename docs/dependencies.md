@@ -8,6 +8,7 @@ The script installs into `third_party/` (git-ignored) without root access.
 | OpenCV | 4.10.0 (core, imgproc, imgcodecs; static; bundled libpng/libjpeg-turbo/libtiff/zlib) | image I/O and processing | Apache-2.0 |
 | PDFium | chromium/8206 prebuilt by [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) | PDF rasterisation | BSD-3-Clause / Apache-2.0 |
 | GoogleTest | 1.15.2 | tests only | BSD-3-Clause |
+| Verovio | 6.4.1 (shared library, MusicXML input only; fonts in `share/verovio`) | notation rendering of the MusicXML preview (step 16.5.2) | LGPL-3.0-or-later |
 | CMake / Ninja | 3.31.6 / 1.11.1.4 (pip, only if no CMake ≥ 3.24) | build | BSD-3-Clause / Apache-2.0 |
 
 ## Why PDFium
@@ -42,3 +43,44 @@ sudo apt-get install cmake ninja-build libopencv-dev libgtest-dev
 ```
 
 PDFium is not packaged by most distributions; use the prebuilt archive.
+
+## Verovio (notation rendering)
+
+* **What it does:** renders the step 16.5 MusicXML preview to SVG in
+  process; there is no server or network access.
+* **Integration:**
+  * built from the pinned release tarball
+    (`version-6.4.1`, SHA-256 checked) by `tools/bootstrap_deps.sh` with
+    `BUILD_AS_LIBRARY=ON` (shared `libverovio.so`);
+  * Humdrum, PAE, ABC, GABC and DARMS input are disabled, which saves build
+    time and size; MusicXML stays on;
+  * build time is about 4 min on 8 cores;
+  * on Linux x86-64, `libverovio.so` is 12.5 MB (unstripped) and
+    `share/verovio` (SMuFL fonts: Leipzig, Bravura, Leland, ...) 12 MB.
+* **CMake:** the option `NAVASYNC_WITH_VEROVIO` (default ON) finds it under
+  `third_party/install/verovio` (`NAVASYNC_VEROVIO_PREFIX`). With the
+  option OFF the engine builds without rendering, and the render calls
+  return "unsupported". Skip it in the bootstrap with
+  `NAVASYNC_SKIP_VEROVIO=1`.
+* **Runtime resources:** the data directory (fonts) is required. It is
+  looked up in this order: the `resource_path` request field, the
+  `NAVASYNC_VEROVIO_DATA` environment variable, then the build-time path. A
+  distributed app must ship `share/verovio` (at least the chosen font and
+  `Bravura` files) and pass its location.
+* **License:** LGPL-3.0. NavaSync links it dynamically, so it can be
+  replaced. A distribution must:
+  * ship its license and notices;
+  * offer its source (the unmodified release tarball);
+  * allow relinking.
+
+  This is straightforward on Linux, Windows, macOS and Android (separate
+  `.so`). On iOS, dynamic frameworks are needed: static linking into an
+  App Store binary does not meet LGPL relinking without extra steps.
+  Review this before a mobile release.
+* **Mobile:** Verovio supports Android (`BUILD_AS_ANDROID_LIBRARY`) and iOS
+  (Xcode project, Swift package) builds. These have not been built or
+  tested for NavaSync.
+* **Thread safety:** Verovio keeps logging state globally. NavaSync
+  serialises all Verovio calls behind one process-wide mutex
+  (`core/src/notation/verovio_renderer.cpp`).
+

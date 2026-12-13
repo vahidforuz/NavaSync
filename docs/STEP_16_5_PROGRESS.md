@@ -3,7 +3,7 @@
 | Substep | Status |
 |---|---|
 | 16.5.1 Basic MusicXML generation | **Done** (implemented and unit-tested) |
-| 16.5.2 Offline notation rendering | Not started; its specification (§15 on) was not received |
+| 16.5.2 Offline notation rendering | **Done** (implemented and unit-tested; real Verovio output) |
 | 16.5.3 Flutter digital score workspace | Not started |
 | 16.5.4 Interactive preview and correction sync | Not started (the source map and Dart model it needs exist) |
 
@@ -159,5 +159,161 @@ The writer is a small internal escaper; no new dependency was added.
 * Draft mode can produce measures whose content does not match the time
   signature. They are flagged as provisional, never corrected.
 
-**Remaining tasks:** 16.5.2–16.5.4. They need the rest of the specification
-(from §15).
+**Remaining tasks:** none for 16.5.1. For the change made in 16.5.2, see
+below.
+
+## 16.5.2 — Offline notation rendering
+
+**Renderer:** Verovio 6.4.1 (`6.4.1-949a808`), LGPL-3.0, built from the
+pinned release tarball as a shared library, MusicXML input only. It runs in
+process: no server, Python, Node.js or network. Installation, build, license
+and resources are described in `docs/dependencies.md` (Verovio section).
+
+**Implementation**
+
+* `notation/score_renderer.hpp/.cpp`:
+  * the `ScoreRenderer` interface;
+  * `RenderOptions` (page size, scale, margins, staff and system spacing,
+    adjust page height, font, input-size and page limits; validated);
+  * `makeScoreRenderer`;
+  * `renderPreview`: from a `MusicXmlExport` to SVG pages plus manifest,
+    map and report;
+  * `contentHash` (the revision).
+* `notation/verovio_renderer.hpp/.cpp`:
+  * the Verovio implementation, with one process-wide mutex;
+  * checks that the input is well-formed with a `score-partwise` or
+    `score-timewise` root (Verovio itself accepts non-XML input);
+  * deterministic ids (`xmlIdSeed`);
+  * reflowed layout (`breaks: auto`);
+  * bounding boxes are read and then stripped from the delivered SVG.
+* **MusicXML compatibility correction (exporter, narrowly scoped):**
+  * 16.5.1 wrote no `<beam>` and no `<tuplet>`, so Verovio drew flags and no
+    tuplet brackets;
+  * the exporter now writes `<beam number="1">` for consecutive notes
+    (eighth or shorter) sharing a recognised beam symbol;
+  * it writes `<tuplet type="start|stop" bracket="yes">` only for runs whose
+    effective durations add up exactly to normal-notes × the first type
+    (otherwise only `time-modification`, with a warning);
+  * rests in manual tuplets now get their `time-modification` (this was
+    missing).
+* **Verified compatibility:** the piano and fixture MusicXML **validate
+  against the official MusicXML 4.0 XSD** (`w3c/musicxml` v4.0 with lxml,
+  in a development-only virtualenv). Verovio imported them with no log
+  warnings.
+* **Mapping:**
+  * Verovio keeps the MusicXML `id` of notes, rests and measures (read from
+    its importer source, `iomusxml.cpp`, and confirmed on output), so the
+    SVG id is the MusicXML id;
+  * the render map links SVG id → native interpreted note/rest id, notehead
+    or rest symbol id, scanned page, staff, measure and rendered page, so
+    identical pitches stay distinct;
+  * elements that are not found are listed as `unmapped`, never guessed.
+* **Geometry:**
+  * each element's bounding box comes from Verovio's `svgBoundingBoxes`
+    output;
+  * it is converted to the page's root viewBox units: origin top-left,
+    y down, `translate` transforms resolved;
+  * a note's box is its self box (notehead), without the stem.
+* **Provisional state:**
+  * Verovio keeps the `color` of provisional notes in the SVG; the manifest
+    records `provisional_colouring_in_svg` from the actual SVG;
+  * the map carries a `provisional` flag per event, and the manifest lists
+    the provisional measures.
+* **Artifacts:**
+  * `preview_page_NNN.svg`;
+  * `preview_render_manifest.json`: renderer and version, pages (id, file,
+    size, viewBox), options, policy, export status, revision, status,
+    warnings, provisional measures;
+  * `preview_render_map.json`;
+  * `preview_render_report.json`: pages, mapped notes and rests, unmapped
+    ids, unsupported or omitted content, missing context, import and render
+    warnings, errors.
+* **Empty strict export:** status `empty`, no pages, and a warning. It is
+  never reported as a rendered score.
+* **CLI:**
+  * `--render-preview [--musicxml=strict] [--render-scale N]
+    [--render-page WxH]`;
+  * it prints the export and render summaries.
+* **C ABI 9 (additive):**
+  * `ns_session_render_preview(session, page | -1, request, &json)` returns
+    navasync.preview_render/1, and the session keeps the result;
+  * `ns_session_rendered_page_count`, `ns_session_rendered_svg(n)` and
+    `ns_session_rendered_json(NS_RENDER_MANIFEST | MAP | REPORT)` read it;
+  * `ns_session_export_rendered_preview(..., directory)` writes all the
+    files;
+  * render options come from the request JSON;
+  * the renderer is created per session, rendering runs outside the session
+    lock, and the cache is cleared by open and close;
+  * no exceptions cross the ABI; errors map to `NS_ERR_UNSUPPORTED` (no
+    renderer), `NS_ERR_IO` (resources), `NS_ERR_INVALID_ARGUMENT`
+    (options, page index) and `NS_ERR_STATE` (nothing rendered).
+* **Dart:**
+  * ABI 9 bindings;
+  * `Engine.renderPreview`, `renderedPageCount`, `renderedSvg`,
+    `renderedJson` and `exportRenderedPreview` (synchronous; use a worker
+    isolate for large scores);
+  * `models/preview.dart`: `RenderConfig` (request and validation),
+    `RenderedScore` (pages, map, report, `hit()` in SVG units,
+    `bySvgId`, `bySourceSymbol`), `RenderedPage`, `RenderMapEntry` and
+    `RenderBox`.
+
+**Results (actual output)**
+
+* Fixture score:
+  * single voice, treble, G major, 3/4, four measures;
+  * dotted quarter, eighth, quarters, half, sixteenths, rests, ♯/♭
+    accidentals, identical repeated G4s, a beamed triplet and a chord;
+  * 1 page; 13 notes and 2 rests mapped with geometry, 0 unmapped.
+  * Rasterised and inspected: correct clef, key, meter, dots, flags, beams,
+    triplet bracket "3", chord and barlines.
+* `test-scores/single_page_piano.png` (draft), from
+  `navasync-cli test-scores/single_page_piano.png -o build/preview-piano
+  --render-preview`:
+  * 2 parts, 18 measures, 260 notes, 10 rests, 0 omitted, 36 provisional
+    staff-measures;
+  * render: 1 page; 260 notes and 10 rests mapped, 0 unmapped; no Verovio
+    warnings; the whole CLI run takes about 1.4 s;
+  * rasterised and inspected: real two-staff notation in common time with
+    beams, the provisional notes coloured.
+  * The visible content reflects the recognition: some treble measures are
+    incomplete, and in the bass two voices are flattened into one
+    provisional sequence.
+
+**Tests**
+
+* C++: 562/562 pass (556 before).
+  * 5 renderer tests on real Verovio output:
+    * option validation;
+    * initialisation and missing or empty resources;
+    * the first score: classes, SVG ids, geometry, identical notes,
+      manifest;
+    * multiple pages, scale, determinism and invalid options;
+    * invalid, truncated, non-MusicXML and oversized input; empty strict
+      export; draft colouring.
+  * 1 C API test: options, nulls, missing resources, SVG pages and range
+    errors, JSON kinds, export, cache cleared on close.
+  * MusicXML tests extended for beams and tuplet brackets.
+* Dart: 26/26 pure model tests pass (3 new, using a fixture made from the
+  real native render); `flutter analyze` is clean.
+* ASan + UBSan (`asan` preset): the renderer, exporter and preview C API tests are clean (leak detection on). It found a dangling reference in a 16.5.1 test fixture (`ChordOnlyFromAFirmSharedStem`), which is fixed; the engine code was not affected.
+
+**Known limitations**
+
+* Rendered pages are laid out anew: they do not match the scanned pages, and
+  the source references are kept separately in the map.
+* One part per staff, as in 16.5.1: a piano shows as two parts with no
+  grand-staff brace, and the parts' rhythms are not synchronised.
+* Notes are drawn as exported: draft measures can be incomplete or
+  overfilled, and this is visible in the score; nothing is corrected.
+* Beams come only from recognised beam symbols (level 1; the renderer derives
+  the number of beam lines from the types). Ties, slurs, stem directions and
+  articulations are not exported.
+* The geometry is the element's own box (notehead for notes); stems, flags
+  and accidentals are not included.
+* Document export (`ns_session_export_document`) writes the MusicXML but not
+  the SVG; use `ns_session_export_rendered_preview`.
+* Not done: application-level display; Android and iOS builds of Verovio;
+  stripping or size optimisation of `libverovio.so`.
+
+**Remaining tasks:** none for 16.5.2. 16.5.3 (Flutter workspace) can use
+`Engine.renderPreview`, `renderedSvg` and `RenderedScore`.

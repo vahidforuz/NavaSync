@@ -134,6 +134,12 @@ JsonWriter& JsonWriter::value(double v, int precision) {
   return *this;
 }
 
+JsonWriter& JsonWriter::raw(std::string_view json) {
+  beforeValue();
+  out_ += json;
+  return *this;
+}
+
 JsonWriter& JsonWriter::null() {
   beforeValue();
   out_ += "null";

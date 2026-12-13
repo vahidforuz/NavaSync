@@ -41,6 +41,7 @@ add_library(navasync_core
   src/recognition/duration/duration.cpp
   src/recognition/duration/duration_export.cpp
   src/notation/musicxml.cpp
+  src/notation/score_renderer.cpp
   src/recognition/symbol_recognition.cpp
   src/recognition/recognition_json.cpp
   src/recognition/recognition_overlay.cpp
@@ -75,4 +76,11 @@ if(NAVASYNC_WITH_PDFIUM)
   target_compile_definitions(navasync_core PRIVATE NAVASYNC_HAVE_PDFIUM=1)
 else()
   target_compile_definitions(navasync_core PRIVATE NAVASYNC_HAVE_PDFIUM=0)
+endif()
+
+if(NAVASYNC_WITH_VEROVIO)
+  target_sources(navasync_core PRIVATE src/notation/verovio_renderer.cpp)
+  target_link_libraries(navasync_core PRIVATE verovio)
+  target_compile_definitions(navasync_core PRIVATE NAVASYNC_WITH_VEROVIO=1
+                             NAVASYNC_VEROVIO_DATA_DIR="${VEROVIO_DATA_DIR}")
 endif()

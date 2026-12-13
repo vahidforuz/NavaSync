@@ -3,6 +3,8 @@
 // recognised symbols and, with --debug, every intermediate stage.
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +17,7 @@
 
 #include "navasync/common/logging.hpp"
 #include "navasync/notation/musicxml.hpp"
+#include "navasync/notation/score_renderer.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "navasync/recognition/measure/measure.hpp"
 
@@ -69,6 +72,12 @@ Symbol recognition:
       --musicxml[=POLICY]   step 16.5 preview: write preview_score.musicxml,
                             preview_source_map.json and preview_export_report.json
                             (POLICY draft (default) or strict; needs durations)
+      --render-preview      step 16.5.2: also render the preview to SVG with Verovio
+                            (preview_page_NNN.svg, preview_render_manifest.json,
+                            preview_render_map.json, preview_render_report.json);
+                            implies --musicxml (draft unless =strict is given)
+      --render-scale N      rendering scale in percent (default 40)
+      --render-page WxH     rendered page size in tenths of mm (default 2100x2970)
       --stages LIST         stages to run, comma separated: noteheads, stems,
                             beams_flags, clefs, rests, accidentals, barlines,
                             ledger_lines | all
@@ -119,6 +128,8 @@ struct Options {
   bool debug = false;
   bool overlays = false;
   std::optional<MusicXmlPolicy> musicxml;
+  bool render = false;
+  RenderOptions renderOptions;
   PipelineConfig config;
 };
 
@@ -242,6 +253,21 @@ std::optional<int> parseArgs(int argc, char** argv, Options& opt) {
       opt.musicxml = MusicXmlPolicy::kStrict;
     } else if (a.rfind("--musicxml=", 0) == 0) {
       return fail("--musicxml policy must be draft or strict");
+    } else if (a == "--render-preview") {
+      opt.render = true;
+      if (!opt.musicxml) opt.musicxml = MusicXmlPolicy::kDraft;
+    } else if (a == "--render-scale") {
+      if (!number(num) || num != std::floor(num)) return fail("--render-scale needs an integer");
+      opt.renderOptions.scale = static_cast<int>(num);
+    } else if (a == "--render-page") {
+      if (!next(v)) return fail("missing value for --render-page");
+      int w = 0, h = 0;
+      char x = 0, extra = 0;
+      if (std::sscanf(v.c_str(), "%d%c%d%c", &w, &x, &h, &extra) != 3 || (x != 'x' && x != 'X')) {
+        return fail("--render-page needs WIDTHxHEIGHT");
+      }
+      opt.renderOptions.page_width = w;
+      opt.renderOptions.page_height = h;
     } else if (a == "--stages") {
       if (!next(v)) return fail("missing value for --stages");
       if (v == "all") {
@@ -519,6 +545,36 @@ int main(int argc, char** argv) {
           !write("preview_source_map.json", preview->source_map_json) ||
           !write("preview_export_report.json", preview->report_json)) {
         return kExitProcessing;
+      }
+      std::cout << "preview: " << preview->status << ", " << preview->parts << " part(s), " << preview->measures
+                << " measure(s), " << preview->notes << " note(s), " << preview->rests << " rest(s), "
+                << preview->omitted.size() << " omitted, " << preview->provisional_measures.size()
+                << " provisional staff-measure(s)\n";
+      if (opt.render) {
+        auto renderer = makeScoreRenderer();
+        if (!renderer) {
+          std::cerr << "navasync-cli: " << renderer.error().describe() << '\n';
+          return kExitProcessing;
+        }
+        auto rendered = renderPreview(*preview, **renderer, opt.renderOptions);
+        if (!rendered) {
+          std::cerr << "navasync-cli: rendering failed: " << rendered.error().describe() << '\n';
+          return kExitProcessing;
+        }
+        for (const auto& page : rendered->output.pages) {
+          char name[32];
+          std::snprintf(name, sizeof name, "preview_page_%03d.svg", page.number);
+          if (!write(name, page.svg)) return kExitProcessing;
+        }
+        if (!write("preview_render_manifest.json", rendered->manifest_json) ||
+            !write("preview_render_map.json", rendered->map_json) ||
+            !write("preview_render_report.json", rendered->report_json)) {
+          return kExitProcessing;
+        }
+        std::cout << "render: " << rendered->status << " (" << rendered->output.renderer << ' '
+                  << rendered->output.version << "), " << rendered->output.pages.size() << " page(s), "
+                  << rendered->mapped_notes << " note(s) and " << rendered->mapped_rests << " rest(s) mapped, "
+                  << rendered->unmapped << " unmapped\n";
       }
     }
   }

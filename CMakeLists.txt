@@ -19,6 +19,7 @@ option(NAVASYNC_BUILD_TESTS "Build unit and integration tests" ON)
 option(NAVASYNC_BUILD_TOOLS "Build command line tools" ON)
 option(NAVASYNC_BUILD_C_API "Build the C ABI shared library (libnavasync_c) used by the Flutter app" ON)
 option(NAVASYNC_WITH_PDFIUM "Enable PDF import through PDFium" ON)
+option(NAVASYNC_WITH_VEROVIO "Enable notation rendering of the MusicXML preview through Verovio (LGPL-3.0, linked dynamically)" ON)
 option(NAVASYNC_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(NAVASYNC_SANITIZE "Build with AddressSanitizer and UBSan (GCC/Clang)" OFF)
 
@@ -37,6 +38,24 @@ message(STATUS "NavaSync: OpenCV ${OpenCV_VERSION} (${OpenCV_DIR})")
 if(NAVASYNC_WITH_PDFIUM)
   find_package(PDFium REQUIRED)
   message(STATUS "NavaSync: PDFium ${PDFium_VERSION} (${PDFium_LIBRARY})")
+endif()
+
+# Verovio (step 16.5.2): shared library + headers + data (fonts) installed by
+# tools/bootstrap_deps.sh into third_party/install/verovio.
+if(NAVASYNC_WITH_VEROVIO)
+  set(NAVASYNC_VEROVIO_PREFIX "${NAVASYNC_DEPS_PREFIX}/verovio" CACHE PATH "Verovio install prefix")
+  find_path(VEROVIO_INCLUDE_DIR toolkit.h PATHS "${NAVASYNC_VEROVIO_PREFIX}/include/verovio" NO_DEFAULT_PATH)
+  find_library(VEROVIO_LIBRARY verovio PATHS "${NAVASYNC_VEROVIO_PREFIX}/lib" NO_DEFAULT_PATH)
+  find_path(VEROVIO_DATA_DIR Bravura.xml PATHS "${NAVASYNC_VEROVIO_PREFIX}/share/verovio" NO_DEFAULT_PATH)
+  if(NOT VEROVIO_INCLUDE_DIR OR NOT VEROVIO_LIBRARY OR NOT VEROVIO_DATA_DIR)
+    message(FATAL_ERROR "Verovio not found under ${NAVASYNC_VEROVIO_PREFIX}: run tools/bootstrap_deps.sh, "
+                        "set NAVASYNC_VEROVIO_PREFIX, or configure with -DNAVASYNC_WITH_VEROVIO=OFF")
+  endif()
+  add_library(verovio SHARED IMPORTED)
+  set_target_properties(verovio PROPERTIES IMPORTED_LOCATION "${VEROVIO_LIBRARY}")
+  # SYSTEM: Verovio's headers are not subject to the project's warning flags.
+  target_include_directories(verovio SYSTEM INTERFACE "${VEROVIO_INCLUDE_DIR}")
+  message(STATUS "NavaSync: Verovio ${VEROVIO_LIBRARY} (data ${VEROVIO_DATA_DIR})")
 endif()
 
 add_library(navasync_warnings INTERFACE)

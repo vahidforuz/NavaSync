@@ -1,0 +1,441 @@
+{
+ "format": "navasync.preview_render/1",
+ "status": "rendered",
+ "revision": "4cdecd247b5b0814",
+ "page_count": 1,
+ "manifest": {
+  "format": "navasync.preview_render_manifest/1",
+  "renderer": "verovio",
+  "renderer_version": "6.4.1-949a808",
+  "status": "rendered",
+  "policy": "draft",
+  "export_status": "complete",
+  "revision": "4cdecd247b5b0814",
+  "page_count": 1,
+  "pages": [
+   {
+    "id": "page-001",
+    "number": 1,
+    "file": "preview_page_001.svg",
+    "width": 840,
+    "height": 1188,
+    "view_box": "0 0 840 1188"
+   }
+  ],
+  "options": {
+   "page_width": 2100,
+   "page_height": 2970,
+   "scale": 40,
+   "margin_top": 50,
+   "margin_bottom": 50,
+   "margin_left": 50,
+   "margin_right": 50,
+   "spacing_staff": null,
+   "spacing_system": null,
+   "adjust_page_height": false,
+   "font": "Leipzig",
+   "units": "tenths of a millimetre (page, margins); percent (scale)"
+  },
+  "provisional_colouring_in_svg": false,
+  "provisional_measures": [],
+  "warnings": [],
+  "note": "rendered pages are laid out anew; they do not correspond to the scanned pages"
+ },
+ "map": {
+  "format": "navasync.preview_render_map/1",
+  "revision": "4cdecd247b5b0814",
+  "coordinates": "SVG user units of the page's root viewBox; origin top-left, y down",
+  "events": [
+   {
+    "musicxml_id": "p1_note_N1",
+    "svg_id": "p1_note_N1",
+    "kind": "note",
+    "id": "note_N1",
+    "source_symbol_id": "N1",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M1",
+    "measure_musicxml_id": "P1-m1",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 142.32,
+     "y": 92.12,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "F#4 — Dotted quarter"
+   },
+   {
+    "musicxml_id": "p1_note_N2",
+    "svg_id": "p1_note_N2",
+    "kind": "note",
+    "id": "note_N2",
+    "source_symbol_id": "N2",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M1",
+    "measure_musicxml_id": "P1-m1",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 177.52,
+     "y": 88.52,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "G4 — Eighth"
+   },
+   {
+    "musicxml_id": "p1_note_N3",
+    "svg_id": "p1_note_N3",
+    "kind": "note",
+    "id": "note_N3",
+    "source_symbol_id": "N3",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M1",
+    "measure_musicxml_id": "P1-m1",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 197.36,
+     "y": 84.92,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "A4 — Quarter"
+   },
+   {
+    "musicxml_id": "p1_rest_R4",
+    "svg_id": "p1_rest_R4",
+    "kind": "rest",
+    "id": "rest_R4",
+    "source_symbol_id": "R4",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M2",
+    "measure_musicxml_id": "P1-m2",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 232.68,
+     "y": 74.44,
+     "width": 8.76,
+     "height": 21.88
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "Rest — Quarter"
+   },
+   {
+    "musicxml_id": "p1_note_N5",
+    "svg_id": "p1_note_N5",
+    "kind": "note",
+    "id": "note_N5",
+    "source_symbol_id": "N5",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M2",
+    "measure_musicxml_id": "P1-m2",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 260.28,
+     "y": 81.2,
+     "width": 9.04,
+     "height": 7.76
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "Bb4 — Half"
+   },
+   {
+    "musicxml_id": "p1_note_N7",
+    "svg_id": "p1_note_N7",
+    "kind": "note",
+    "id": "note_N7",
+    "source_symbol_id": "N7",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M3",
+    "measure_musicxml_id": "P1-m3",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 310,
+     "y": 88.52,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "G4 — Quarter"
+   },
+   {
+    "musicxml_id": "p1_note_N8",
+    "svg_id": "p1_note_N8",
+    "kind": "note",
+    "id": "note_N8",
+    "source_symbol_id": "N8",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M3",
+    "measure_musicxml_id": "P1-m3",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 337.6,
+     "y": 88.52,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "G4 — Quarter"
+   },
+   {
+    "musicxml_id": "p1_rest_R9",
+    "svg_id": "p1_rest_R9",
+    "kind": "rest",
+    "id": "rest_R9",
+    "source_symbol_id": "R9",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M3",
+    "measure_musicxml_id": "P1-m3",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 365.2,
+     "y": 79.92,
+     "width": 7.92,
+     "height": 12.44
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "Rest — Eighth"
+   },
+   {
+    "musicxml_id": "p1_note_N10",
+    "svg_id": "p1_note_N10",
+    "kind": "note",
+    "id": "note_N10",
+    "source_symbol_id": "N10",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M3",
+    "measure_musicxml_id": "P1-m3",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 384.16,
+     "y": 77.72,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "C#5 — Sixteenth"
+   },
+   {
+    "musicxml_id": "p1_note_N12",
+    "svg_id": "p1_note_N12",
+    "kind": "note",
+    "id": "note_N12",
+    "source_symbol_id": "N12",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M3",
+    "measure_musicxml_id": "P1-m3",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 396.8,
+     "y": 74.12,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "D5 — Sixteenth"
+   },
+   {
+    "musicxml_id": "p1_note_N13",
+    "svg_id": "p1_note_N13",
+    "kind": "note",
+    "id": "note_N13",
+    "source_symbol_id": "N13",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M4",
+    "measure_musicxml_id": "P1-m4",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 417.72,
+     "y": 63.32,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "G5 — Eighth"
+   },
+   {
+    "musicxml_id": "p1_note_N14",
+    "svg_id": "p1_note_N14",
+    "kind": "note",
+    "id": "note_N14",
+    "source_symbol_id": "N14",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M4",
+    "measure_musicxml_id": "P1-m4",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 432.12,
+     "y": 66.92,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "F5 — Eighth"
+   },
+   {
+    "musicxml_id": "p1_note_N15",
+    "svg_id": "p1_note_N15",
+    "kind": "note",
+    "id": "note_N15",
+    "source_symbol_id": "N15",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M4",
+    "measure_musicxml_id": "P1-m4",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 446.52,
+     "y": 70.52,
+     "width": 9.04,
+     "height": 7.64
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "E5 — Eighth"
+   },
+   {
+    "musicxml_id": "p1_note_N16",
+    "svg_id": "p1_note_N16",
+    "kind": "note",
+    "id": "note_N16",
+    "source_symbol_id": "N16",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M4",
+    "measure_musicxml_id": "P1-m4",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 460.92,
+     "y": 77.6,
+     "width": 9.04,
+     "height": 7.76
+    },
+    "mapping": "mapped",
+    "chord": false,
+    "provisional": false,
+    "label": "C5 — Half"
+   },
+   {
+    "musicxml_id": "p1_note_N17",
+    "svg_id": "p1_note_N17",
+    "kind": "note",
+    "id": "note_N17",
+    "source_symbol_id": "N17",
+    "source_page_index": 0,
+    "staff_index": 0,
+    "measure_id": "M4",
+    "measure_musicxml_id": "P1-m4",
+    "rendered_page": 1,
+    "bbox": {
+     "x": 460.92,
+     "y": 63.2,
+     "width": 9.04,
+     "height": 7.76
+    },
+    "mapping": "mapped",
+    "chord": true,
+    "provisional": false,
+    "label": "G5 — Half"
+   }
+  ],
+  "measures": [
+   {
+    "musicxml_id": "P1-m1",
+    "svg_id": "P1-m1",
+    "part": "P1",
+    "number": 1,
+    "measure_id": "M1",
+    "rendered_page": 1,
+    "bbox": null,
+    "provisional": false,
+    "padding": false
+   },
+   {
+    "musicxml_id": "P1-m2",
+    "svg_id": "P1-m2",
+    "part": "P1",
+    "number": 2,
+    "measure_id": "M2",
+    "rendered_page": 1,
+    "bbox": null,
+    "provisional": false,
+    "padding": false
+   },
+   {
+    "musicxml_id": "P1-m3",
+    "svg_id": "P1-m3",
+    "part": "P1",
+    "number": 3,
+    "measure_id": "M3",
+    "rendered_page": 1,
+    "bbox": null,
+    "provisional": false,
+    "padding": false
+   },
+   {
+    "musicxml_id": "P1-m4",
+    "svg_id": "P1-m4",
+    "part": "P1",
+    "number": 4,
+    "measure_id": "M4",
+    "rendered_page": 1,
+    "bbox": null,
+    "provisional": false,
+    "padding": false
+   }
+  ]
+ },
+ "report": {
+  "format": "navasync.preview_render_report/1",
+  "status": "rendered",
+  "rendered_pages": 1,
+  "mapped_notes": 13,
+  "mapped_rests": 2,
+  "unmapped": 0,
+  "unmapped_ids": [],
+  "unsupported_content": [],
+  "missing_context": [],
+  "import_warnings": [],
+  "render_warnings": [],
+  "errors": []
+ }
+}

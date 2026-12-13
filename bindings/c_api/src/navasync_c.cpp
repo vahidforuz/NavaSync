@@ -462,6 +462,45 @@ ns_status ns_session_export_preview(ns_session* session, int32_t page, const cha
   });
 }
 
+ns_status ns_session_render_preview(ns_session* session, int32_t page, const char* request_json,
+                                    char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session || !result_json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  const std::string request = request_json ? request_json : "";
+  return stringResult(result_json, [&] { return session->impl.renderPreview(page, request); });
+}
+
+int32_t ns_session_rendered_page_count(ns_session* session) {
+  if (!session) return -1;
+  try {
+    return session->impl.renderedPageCount();
+  } catch (...) {
+    return -1;
+  }
+}
+
+ns_status ns_session_rendered_svg(ns_session* session, int32_t page_number, char** svg) {
+  if (svg) *svg = nullptr;
+  if (!session || !svg) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(svg, [&] { return session->impl.renderedSvg(page_number); });
+}
+
+ns_status ns_session_rendered_json(ns_session* session, int32_t kind, char** json) {
+  if (json) *json = nullptr;
+  if (!session || !json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(json, [&] { return session->impl.renderedJson(kind); });
+}
+
+ns_status ns_session_export_rendered_preview(ns_session* session, int32_t page, const char* request_json,
+                                            const char* directory) {
+  if (!session || !directory) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  const std::string request = request_json ? request_json : "";
+  return guarded([&] {
+    auto st = session->impl.exportRenderedPreview(page, request, directory);
+    return st ? ok() : mapError(st.error());
+  });
+}
+
 ns_status ns_session_recalculate_pitches(ns_session* session, int32_t page, char** result_json) {
   if (result_json) *result_json = nullptr;
   if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");

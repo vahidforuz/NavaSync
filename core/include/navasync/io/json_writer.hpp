@@ -30,6 +30,8 @@ class JsonWriter {
   JsonWriter& value(std::uint64_t v);
   JsonWriter& value(double v, int precision = 4);
   JsonWriter& null();
+  /// Inserts an already serialised JSON value verbatim.
+  JsonWriter& raw(std::string_view json);
 
   /// Shorthand for key(k).value(v).
   template <typename T>

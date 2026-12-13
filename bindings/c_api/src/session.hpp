@@ -23,6 +23,7 @@
 #include "navasync/correction/symbol_editor.hpp"
 #include "navasync/document/document.hpp"
 #include "navasync/notation/musicxml.hpp"
+#include "navasync/notation/score_renderer.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "navasync/recognition/measure/measure.hpp"
 
@@ -131,6 +132,13 @@ class Session {
   // "draft"|"strict", "title": "..."} (both optional).
   Result<std::string> previewMusicXml(int page, const std::string& request) const;
   Status exportPreview(int page, const std::string& request, const std::string& directory) const;
+  // Step 16.5.2: renders the preview (same page/request plus render options)
+  // to SVG and keeps the result until the next render, open or close.
+  Result<std::string> renderPreview(int page, const std::string& request);
+  int renderedPageCount() const;  // -1 when nothing was rendered
+  Result<std::string> renderedSvg(int page_number) const;
+  Result<std::string> renderedJson(int kind) const;  // 0 manifest, 1 map, 2 report
+  Status exportRenderedPreview(int page, const std::string& request, const std::string& directory);
   Status importCorrections(int page, const std::string& json);
   Status discardCorrections(int page);
 
@@ -160,6 +168,11 @@ class Session {
   void carryCorrectionsLocked(PageData& d);
 
   mutable std::mutex mutex_;
+  // Step 16.5.2 (render_mutex_ is never taken while waiting for mutex_ after it).
+  mutable std::mutex render_mutex_;
+  std::unique_ptr<ScoreRenderer> renderer_;
+  std::optional<PreviewRendering> rendering_;
+  std::optional<MusicXmlExport> rendered_export_;
   PipelineConfig config_;
   std::unique_ptr<Document> document_;
   mutable std::unique_ptr<Document> thumbnails_;  // low-resolution copy for previews

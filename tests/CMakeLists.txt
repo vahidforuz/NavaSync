@@ -42,6 +42,7 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_pitch.cpp
   unit/test_duration.cpp
   unit/test_musicxml.cpp
+  unit/test_score_renderer.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests

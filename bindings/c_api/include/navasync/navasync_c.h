@@ -40,12 +40,13 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 8  /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 9  /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
                              5: ledger lines and extended staff geometry (stage 13);
                              6: pitch and octave interpretation (stage 14);
                              7: augmentation dots and durations (stage 15);
-                             8: MusicXML preview (step 16.5; additive) */
+                             8: MusicXML preview (step 16.5; additive);
+                             9: SVG rendering of the preview (step 16.5.2; additive) */
 
 typedef int32_t ns_status;
 enum {
@@ -446,6 +447,40 @@ NS_API ns_status ns_session_preview_musicxml(ns_session* session, int32_t page, 
    Same page and request as ns_session_preview_musicxml. */
 NS_API ns_status ns_session_export_preview(ns_session* session, int32_t page, const char* request_json,
                                            const char* directory);
+
+/* Step 16.5.2: renders the MusicXML preview to SVG with the built-in
+   renderer (Verovio; offline). page and request as for
+   ns_session_preview_musicxml, plus render options (all optional):
+   {"page_width": 2100, "page_height": 2970 (tenths of mm), "scale": 40
+    (percent), "margin_top"/"margin_bottom"/"margin_left"/"margin_right": 50,
+    "spacing_staff", "spacing_system" (0..48), "adjust_page_height": false,
+    "font": "Leipzig", "resource_path": renderer data directory}.
+   The result is kept by the session (replacing the previous one; cleared by
+   open and close) for the functions below. *result_json receives
+   {"format": "navasync.preview_render/1", "status": "rendered" | "empty",
+    "revision": content hash of the MusicXML, "page_count",
+    "manifest": navasync.preview_render_manifest/1, "map":
+    navasync.preview_render_map/1 (MusicXML id = SVG id → native note / rest /
+    notehead ids, rendered page, bounding box), "report":
+    navasync.preview_render_report/1}. "empty": nothing was exported (e.g. a
+   strict export without events), no pages. NS_ERR_UNSUPPORTED when the
+   engine was built without a renderer; NS_ERR_IO when its resources (fonts)
+   are missing; NS_ERR_INVALID_ARGUMENT for invalid options. */
+NS_API ns_status ns_session_render_preview(ns_session* session, int32_t page, const char* request_json,
+                                           char** result_json);
+/* Pages of the last render; -1 when nothing was rendered. */
+NS_API int32_t ns_session_rendered_page_count(ns_session* session);
+/* SVG of rendered page page_number (1-based) of the last render; free with ns_string_free. */
+NS_API ns_status ns_session_rendered_svg(ns_session* session, int32_t page_number, char** svg);
+enum { NS_RENDER_MANIFEST = 0, NS_RENDER_MAP = 1, NS_RENDER_REPORT = 2 };
+/* Manifest, map or report of the last render (kind NS_RENDER_*). */
+NS_API ns_status ns_session_rendered_json(ns_session* session, int32_t kind, char** json);
+/* Renders (as ns_session_render_preview) and writes preview_score.musicxml,
+   preview_source_map.json, preview_export_report.json,
+   preview_page_NNN.svg, preview_render_manifest.json, preview_render_map.json
+   and preview_render_report.json into directory. */
+NS_API ns_status ns_session_export_rendered_preview(ns_session* session, int32_t page, const char* request_json,
+                                                    const char* directory);
 
 #ifdef __cplusplus
 }
