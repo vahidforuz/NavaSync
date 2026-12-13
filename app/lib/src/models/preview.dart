@@ -202,6 +202,7 @@ class RenderConfig {
     this.adjustPageHeight = false,
     this.font = 'Leipzig',
     this.omissionMarks = false,
+    this.colorProvisional = true,
   });
 
   final String policy; // draft | strict
@@ -220,7 +221,10 @@ class RenderConfig {
   /// default to on.
   final bool omissionMarks;
 
-  RenderConfig copyWith({String? policy, bool? omissionMarks}) => RenderConfig(
+  /// Draft: colour provisional events; off gives a clean black score.
+  final bool colorProvisional;
+
+  RenderConfig copyWith({String? policy, bool? omissionMarks, bool? colorProvisional}) => RenderConfig(
         policy: policy ?? this.policy,
         title: title,
         pageWidth: pageWidth,
@@ -232,6 +236,7 @@ class RenderConfig {
         adjustPageHeight: adjustPageHeight,
         font: font,
         omissionMarks: omissionMarks ?? this.omissionMarks,
+        colorProvisional: colorProvisional ?? this.colorProvisional,
       );
 
   /// Null when valid, otherwise the reason (same bounds as the engine).
@@ -262,6 +267,7 @@ class RenderConfig {
     'adjust_page_height': adjustPageHeight,
     'font': font,
     'omission_marks': omissionMarks,
+    'color_provisional': colorProvisional,
   };
 }
 

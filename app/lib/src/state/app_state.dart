@@ -12,6 +12,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import '../models/music_edit.dart';
 import '../models/parameters.dart';
 import '../models/pipeline.dart';
 import '../models/preview.dart';
@@ -22,13 +23,17 @@ import '../project/project_file.dart';
 import 'correction.dart';
 import 'log.dart';
 import 'preview_controller.dart';
+import 'score_editor.dart';
 
+export '../models/music_edit.dart';
 export 'preview_controller.dart';
+export 'score_editor.dart';
 
 part 'correction_ops.dart';
 part 'signature_ops.dart';
 part 'signature_view.dart';
 part 'preview_ops.dart';
+part 'music_edit_ops.dart';
 
 const String kAppVersion = '0.1.0';
 
@@ -120,8 +125,14 @@ Future<ui.Image> decodeRgba(RgbaImage img) {
 class AppState extends ChangeNotifier {
   AppState({EngineFactory? engineFactory}) : _engineFactory = engineFactory ?? NativeEngine.create {
     preview.addListener(notifyListeners);
+    scoreEditor.addListener(notifyListeners);
     _initEngine();
   }
+
+  /// Step 16.6: interaction state of the digital score editor.
+  final ScoreEditController scoreEditor = ScoreEditController();
+  List<EditableEvent>? _musicEvents;
+  String? _musicEventsKey;
 
   /// Step 16.5: the digital score preview (derived from the recognition).
   final PreviewController preview = PreviewController();
@@ -1514,6 +1525,8 @@ class AppState extends ChangeNotifier {
     _previewDebounce?.cancel();
     preview.removeListener(notifyListeners);
     preview.dispose();
+    scoreEditor.removeListener(notifyListeners);
+    scoreEditor.dispose();
     transform.dispose();
     final e = _engine;
     _engine = null;

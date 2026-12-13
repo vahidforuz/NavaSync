@@ -343,9 +343,24 @@ class SvgItem {
   final String anchor; // start | middle | end
 }
 
+/// One staff of one rendered measure (`<g class="measure" id=...>` /
+/// `<g class="staff">`): its line ordinates and horizontal extent in page
+/// units. [ordinal] is the staff's place in the measure (the part order).
+class SvgStaffRegion {
+  const SvgStaffRegion(this.measureId, this.ordinal, this.lineYs, this.left, this.right);
+  final String measureId;
+  final int ordinal;
+  final List<double> lineYs;
+  final double left, right;
+}
+
 /// A rendered SVG page as a display list in its own units (the outer viewBox).
 class SvgScene {
-  SvgScene(this.width, this.height, this.items, this.skipped, this.viewBoxOrigin);
+  SvgScene(this.width, this.height, this.items, this.skipped, this.viewBoxOrigin,
+      [this.staffRegions = const []]);
+
+  /// Staff geometry per rendered measure (editing: snapping and hit tests).
+  final List<SvgStaffRegion> staffRegions;
 
   /// Size of the page in SVG units (the box the render map uses).
   final double width, height;
@@ -388,6 +403,9 @@ SvgScene buildSvgScene(String svgText) {
   collect(root);
   final items = <SvgItem>[];
   final skipped = <String, int>{};
+  final regions = <SvgStaffRegion>[];
+  String? measureId;
+  var staffOrdinal = 0;
   final base = vb == null ? Affine.identity : Affine.translate(-vb[0], -vb[1]);
   const initial = _Style(fill: 'black', color: Color(0xFF000000), strokeWidth: 1);
   var depth = 0;
@@ -426,9 +444,40 @@ SvgScene buildSvgScene(String svgText) {
             visit(c, t, st, v?[2] ?? cw, v?[3] ?? ch);
           }
         case 'g' || 'a':
+          final classes = cls.split(' ');
+          final isMeasure = n.name == 'g' && classes.contains('measure');
+          final isStaff = n.name == 'g' && classes.contains('staff') && measureId != null;
+          final outerMeasure = measureId;
+          if (isMeasure) {
+            measureId = n['id'] ?? '';
+            staffOrdinal = 0;
+          }
+          final first = items.length;
           for (final c in n.children) {
             visit(c, t, st, vw, vh);
           }
+          if (isStaff) {
+            // Staff lines: the longest horizontal strokes drawn directly by
+            // the staff (ledger lines are short and inside notes).
+            final lines = <Rect>[];
+            for (var k = first; k < items.length; k++) {
+              final b = items[k].path?.getBounds();
+              if (b != null && b.height < 1e-6 && b.width > 0 && items[k].stroke != null) lines.add(b);
+            }
+            final widest = lines.fold<double>(0, (m, b) => math.max(m, b.width));
+            final ys = <double>{
+              for (final b in lines)
+                if (b.width >= 0.9 * widest) b.top
+            }.toList()
+              ..sort();
+            if (ys.isNotEmpty) {
+              final kept = lines.where((b) => b.width >= 0.9 * widest);
+              regions.add(SvgStaffRegion(measureId!, staffOrdinal, ys,
+                  kept.map((b) => b.left).reduce(math.min), kept.map((b) => b.right).reduce(math.max)));
+            }
+            staffOrdinal++;
+          }
+          if (isMeasure) measureId = outerMeasure;
         case 'defs' || 'desc' || 'title' || 'style' || 'metadata' || 'symbol' || 'clipPath' || 'mask':
           return; // drawn only through <use>, or not drawn
         case 'use':
@@ -503,7 +552,7 @@ SvgScene buildSvgScene(String svgText) {
   for (final c in root.children) {
     visit(c, base, initial, w, h);
   }
-  return SvgScene(w, h, items, skipped, vb == null ? Offset.zero : Offset(vb[0], vb[1]));
+  return SvgScene(w, h, items, skipped, vb == null ? Offset.zero : Offset(vb[0], vb[1]), regions);
 }
 
 /// Draws [scene] in its own units (scale the canvas to fit). The drawing is

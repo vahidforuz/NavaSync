@@ -9,7 +9,7 @@ import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
 const int kExpectedAbiVersion =
-    9; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
+    10; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
 // 6: pitch interpretation (stage 14, view 21, JSON 26-29, note pitch,
 //    pitch correction, recalculation)
 // 7: augmentation dots and durations (stage 15, views 22-23, JSON 30-35,
@@ -17,6 +17,7 @@ const int kExpectedAbiVersion =
 // 8: MusicXML preview (step 16.5: preview_musicxml, export_preview)
 // 9: SVG rendering (step 16.5.2: render_preview, rendered_page_count,
 //    rendered_svg, rendered_json, export_rendered_preview)
+// 10: musical editing of the digital score (step 16.6: music_edit)
 
 /// ns_status values.
 abstract final class NsStatus {
@@ -315,6 +316,9 @@ class NavaSyncBindings {
       sessionDurationCorrection = library.lookupFunction<_EditC, _Edit>(
         'ns_session_duration_correction',
       ),
+      sessionMusicEdit = library.lookupFunction<_EditC, _Edit>(
+        'ns_session_music_edit',
+      ),
       sessionRecalculateDurations = library.lookupFunction<_UndoC, _Undo>(
         'ns_session_recalculate_durations',
       ),
@@ -392,6 +396,7 @@ class NavaSyncBindings {
   final _Undo sessionRecalculatePitches;
   final _NotePitch sessionEventDuration;
   final _Edit sessionDurationCorrection;
+  final _Edit sessionMusicEdit;
   final _Undo sessionRecalculateDurations;
   final _Edit sessionPreviewMusicXml;
   final _ExportPreview sessionExportPreview;

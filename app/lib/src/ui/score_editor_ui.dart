@@ -1,0 +1,384 @@
+// Step 16.6: editing controls of the digital score — toolbar, musical
+// property inspector and context menu. Every action is an engine request
+// (AppState.musicEdit...); the score is regenerated afterwards.
+
+import 'package:flutter/material.dart';
+
+import '../state/app_state.dart';
+
+/// Editing toolbar (second row of the digital score pane).
+class ScoreEditToolbar extends StatelessWidget {
+  const ScoreEditToolbar({super.key, required this.state, required this.onSave});
+  final AppState state;
+  final VoidCallback? onSave;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final ed = s.scoreEditor;
+    final theme = Theme.of(context);
+    final can = s.canEditMusic;
+    final sel = can ? s.selectedMusicEvents : const <EditableEvent>[];
+    final notes = sel.where((e) => e.isNote).isNotEmpty;
+    Widget btn(IconData icon, String tip, VoidCallback? f, {String? key}) => IconButton(
+          key: key == null ? null : ValueKey(key),
+          icon: Icon(icon, size: 18),
+          tooltip: tip,
+          onPressed: f,
+          visualDensity: VisualDensity.compact,
+        );
+    Widget sep() => const SizedBox(height: 22, child: VerticalDivider(width: 10));
+    return Container(
+      height: 40,
+      color: theme.colorScheme.surfaceContainerLow,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          SegmentedButton<ScoreTool>(
+            key: const ValueKey('edit-tool'),
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            segments: const [
+              ButtonSegment(value: ScoreTool.select, icon: Icon(Icons.near_me, size: 16), tooltip: 'Select (drag notes vertically to change their pitch)'),
+              ButtonSegment(value: ScoreTool.pan, icon: Icon(Icons.pan_tool, size: 16), tooltip: 'Pan'),
+              ButtonSegment(value: ScoreTool.insertNote, icon: Icon(Icons.music_note, size: 16), tooltip: 'Insert note'),
+              ButtonSegment(value: ScoreTool.insertRest, icon: Icon(Icons.pause, size: 16), tooltip: 'Insert rest'),
+            ],
+            selected: {ed.tool},
+            onSelectionChanged: can ? (v) => ed.setTool(v.first) : null,
+          ),
+          sep(),
+          btn(Icons.find_replace, 'Replace the selected event with the chosen duration (note or rest: convert)',
+              can && sel.length == 1 ? () => s.replaceSelectedEvent(rest: sel.single.isRest) : null,
+              key: 'edit-replace'),
+          btn(Icons.swap_horiz, 'Convert to rest / note', can && sel.length == 1 ? s.convertSelectedEvent : null,
+              key: 'edit-convert'),
+          btn(Icons.delete_outline, 'Delete (Delete)', can && sel.isNotEmpty ? s.deleteSelectedEvents : null,
+              key: 'edit-delete'),
+          sep(),
+          btn(Icons.keyboard_arrow_up, 'Pitch up one step (Up)', notes ? () => s.moveSelectedDiatonic(1) : null,
+              key: 'edit-step-up'),
+          btn(Icons.keyboard_arrow_down, 'Pitch down one step (Down)', notes ? () => s.moveSelectedDiatonic(-1) : null,
+              key: 'edit-step-down'),
+          btn(Icons.arrow_upward, 'Semitone up', notes ? () => s.moveSelectedSemitones(1) : null, key: 'edit-semi-up'),
+          btn(Icons.arrow_downward, 'Semitone down', notes ? () => s.moveSelectedSemitones(-1) : null,
+              key: 'edit-semi-down'),
+          btn(Icons.keyboard_double_arrow_up, 'Octave up (Ctrl+Up)', notes ? () => s.moveSelectedOctaves(1) : null,
+              key: 'edit-octave-up'),
+          btn(Icons.keyboard_double_arrow_down, 'Octave down (Ctrl+Down)',
+              notes ? () => s.moveSelectedOctaves(-1) : null,
+              key: 'edit-octave-down'),
+          sep(),
+          Tooltip(
+            message: 'Duration of inserted events; applies to the selection when changed',
+            child: DropdownButton<String>(
+              key: const ValueKey('edit-duration'),
+              value: ed.durationType,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              items: [for (final t in kDurationTypes) DropdownMenuItem(value: t, child: Text(durationTypeLabel(t)))],
+              onChanged: can
+                  ? (v) {
+                      if (v == null) return;
+                      ed.setDuration(v);
+                      if (sel.isNotEmpty) s.setSelectedDuration(type: v);
+                    }
+                  : null,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'Accidental of inserted notes; applies to the selected notes when changed',
+            child: DropdownButton<AccidentalChoice>(
+              key: const ValueKey('edit-accidental'),
+              value: ed.accidental,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              items: [for (final a in AccidentalChoice.values) DropdownMenuItem(value: a, child: Text(a.label))],
+              onChanged: can
+                  ? (v) {
+                      if (v == null) return;
+                      ed.setAccidental(v);
+                      if (notes) s.setSelectedAccidental(v);
+                    }
+                  : null,
+            ),
+          ),
+          btn(Icons.more_horiz, 'Augmentation dots: ${ed.dots} (click to cycle 0–3)', can
+              ? () {
+                  final d = (ed.dots + 1) % 4;
+                  ed.setDots(d);
+                  if (sel.isNotEmpty) s.setSelectedDuration(dots: d);
+                }
+              : null,
+              key: 'edit-dots'),
+          Text('${ed.dots}', style: theme.textTheme.labelSmall),
+          sep(),
+          btn(Icons.undo, 'Undo (Ctrl+Z)', can && s.corrections.canUndo ? s.undoMusicEdit : null, key: 'edit-undo'),
+          btn(Icons.redo, 'Redo (Ctrl+Shift+Z / Ctrl+Y)', can && s.corrections.canRedo ? s.redoMusicEdit : null, key: 'edit-redo'),
+          btn(Icons.save_outlined, 'Save project (Ctrl+S)', onSave, key: 'edit-save'),
+          btn(ed.showEditColors ? Icons.palette : Icons.palette_outlined,
+              ed.showEditColors ? 'Clean black-and-white score' : 'Show editing colours',
+              () {
+                ed.setShowEditColors(!ed.showEditColors);
+                s.preview.setConfig(s.preview.config.copyWith(colorProvisional: ed.showEditColors));
+              },
+              key: 'edit-colors'),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Musical properties of the selected notes and rests ("Mixed" when the
+/// selection disagrees).
+class MusicInspector extends StatelessWidget {
+  const MusicInspector({super.key, required this.events});
+  final List<EditableEvent> events;
+
+  static String mixed<T>(Iterable<T> values, String Function(T) show) {
+    final set = values.map(show).toSet();
+    if (set.isEmpty) return '–';
+    return set.length == 1 ? set.single : 'Mixed';
+  }
+
+  /// Rows shown for [events] (pure; tested).
+  static List<(String, String)> rows(List<EditableEvent> events) {
+    if (events.isEmpty) return const [];
+    final notes = events.where((e) => e.isNote).toList();
+    return [
+      ('Selected', events.length == 1 ? events.single.id : '${events.length} events'),
+      ('Kind', mixed(events, (e) => e.isNote ? 'Note' : 'Rest')),
+      if (notes.isNotEmpty) ('Pitch', mixed(notes, (e) => e.name.isEmpty ? 'Unknown' : e.name)),
+      if (notes.isNotEmpty)
+        ('Accidental',
+            mixed(notes, (e) => AccidentalChoice.ofWritten(e.writtenAccidental)?.label ?? 'From context')),
+      ('Duration', mixed(events, (e) => e.durationLabel)),
+      ('Staff', mixed(events, (e) => '${e.staffIndex + 1}')),
+      ('Measure', mixed(events, (e) => '${e.measureIndex}')),
+      ('Clef', mixed(events, (e) => e.clef ?? 'Unknown')),
+      ('Key', mixed(events, (e) => e.fifths == null ? 'Unknown' : '${e.fifths} fifths')),
+      ('Time signature', mixed(events, (e) => e.meter ?? 'Unknown')),
+      ('Source', mixed(events, (e) => e.provenance.label)),
+      ('Verified', mixed(events, (e) => e.verified ? 'Yes' : 'No')),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final warnings = {for (final e in events) ...e.warnings}.toList();
+    return Container(
+      key: const ValueKey('music-inspector'),
+      width: 230,
+      color: theme.colorScheme.surfaceContainerLowest,
+      padding: const EdgeInsets.all(8),
+      child: ListView(children: [
+        Text('Musical properties', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 6),
+        if (events.isEmpty) Text('Select notes or rests in the digital score.', style: theme.textTheme.bodySmall),
+        for (final (k, v) in rows(events))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(children: [
+              SizedBox(width: 92, child: Text(k, style: theme.textTheme.labelSmall)),
+              Expanded(child: Text(v, style: theme.textTheme.bodySmall)),
+            ]),
+          ),
+        if (events.any((e) => e.provenance == EventProvenance.inserted))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('Inserted events have no image evidence on the scanned page.',
+                style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+          ),
+        for (final w in warnings.take(6))
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(w, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+          ),
+      ]),
+    );
+  }
+}
+
+/// Context menu of a rendered note or rest.
+Future<void> showScoreContextMenu(BuildContext context, AppState s, Offset globalPosition) async {
+  final sel = s.selectedMusicEvents;
+  if (sel.isEmpty) return;
+  final one = sel.length == 1 ? sel.single : null;
+  final notes = sel.any((e) => e.isNote);
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+  final choice = await showMenu<String>(
+    context: context,
+    position: RelativeRect.fromRect(globalPosition & const Size(1, 1), Offset.zero & overlay.size),
+    items: [
+      PopupMenuItem(value: 'pitch', enabled: notes, child: const Text('Edit Pitch…')),
+      const PopupMenuItem(value: 'duration', child: Text('Change Duration…')),
+      PopupMenuItem(value: 'accidental', enabled: notes, child: const Text('Change Accidental…')),
+      PopupMenuItem(value: 'replace', enabled: one != null, child: const Text('Replace Note')),
+      PopupMenuItem(
+          value: 'convert',
+          enabled: one != null,
+          child: Text(one?.isRest ?? false ? 'Convert to Note' : 'Convert to Rest')),
+      PopupMenuItem(value: 'before', enabled: one != null, child: const Text('Insert Before')),
+      PopupMenuItem(value: 'after', enabled: one != null, child: const Text('Insert After')),
+      const PopupMenuDivider(),
+      const PopupMenuItem(value: 'delete', child: Text('Delete')),
+      const PopupMenuItem(value: 'verify', child: Text('Verify')),
+      const PopupMenuItem(value: 'restore', child: Text('Restore Automatic Recognition')),
+    ],
+  );
+  if (choice == null || !context.mounted) return;
+  final ed = s.scoreEditor;
+  switch (choice) {
+    case 'pitch':
+      await _pitchDialog(context, s);
+    case 'duration':
+      await _durationDialog(context, s);
+    case 'accidental':
+      final a = await _choose<AccidentalChoice>(
+          context, 'Change Accidental', {for (final a in AccidentalChoice.values) a: a.label});
+      if (a != null) s.setSelectedAccidental(a);
+    case 'replace':
+      s.replaceSelectedEvent(rest: one!.isRest);
+    case 'convert':
+      s.convertSelectedEvent();
+    case 'before' || 'after':
+      final e = one!;
+      final insertRest = ed.tool == ScoreTool.insertRest;
+      s.musicEdit(insertRest
+          ? MusicEditRequests.insertRest(
+              staff: e.staffIndex,
+              measureId: e.measureId,
+              type: ed.durationType,
+              dots: ed.dots,
+              after: choice == 'after' ? e.id : null,
+              before: choice == 'before' ? e.id : null)
+          : MusicEditRequests.insertNote(
+              staff: e.staffIndex,
+              measureId: e.measureId,
+              position: e.position ?? 4,
+              type: ed.durationType,
+              dots: ed.dots,
+              accidental: ed.accidental,
+              after: choice == 'after' ? e.id : null,
+              before: choice == 'before' ? e.id : null));
+    case 'delete':
+      s.deleteSelectedEvents();
+    case 'verify':
+      s.verifySelectedEvents();
+    case 'restore':
+      s.restoreSelectedEvents();
+  }
+}
+
+Future<T?> _choose<T>(BuildContext context, String title, Map<T, String> options) => showDialog<T>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: Text(title),
+        children: [
+          for (final o in options.entries)
+            SimpleDialogOption(onPressed: () => Navigator.pop(c, o.key), child: Text(o.value)),
+        ],
+      ),
+    );
+
+Future<void> _pitchDialog(BuildContext context, AppState s) async {
+  final first = s.selectedMusicEvents.firstWhere((e) => e.isNote);
+  var step = first.step ?? 'C';
+  var octave = first.octave ?? 4;
+  var acc = AccidentalChoice.ofWritten(first.writtenAccidental) ?? AccidentalChoice.context;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: const Text('Edit Pitch'),
+        content: Row(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButton<String>(
+            value: step,
+            items: [for (final l in 'CDEFGAB'.split('')) DropdownMenuItem(value: l, child: Text(l))],
+            onChanged: (v) => set(() => step = v ?? step),
+          ),
+          const SizedBox(width: 8),
+          DropdownButton<int>(
+            value: octave,
+            items: [for (var o = 0; o <= 8; o++) DropdownMenuItem(value: o, child: Text('Octave $o'))],
+            onChanged: (v) => set(() => octave = v ?? octave),
+          ),
+          const SizedBox(width: 8),
+          DropdownButton<AccidentalChoice>(
+            value: acc,
+            items: [for (final a in AccidentalChoice.values) DropdownMenuItem(value: a, child: Text(a.label))],
+            onChanged: (v) => set(() => acc = v ?? acc),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Apply')),
+        ],
+      ),
+    ),
+  );
+  if (ok ?? false) s.setSelectedPitch(step, octave, acc);
+}
+
+Future<void> _durationDialog(BuildContext context, AppState s) async {
+  final first = s.selectedMusicEvents.first;
+  var type = first.type ?? s.scoreEditor.durationType;
+  var dots = first.dots;
+  var tuplet = first.tuplet != null;
+  var actual = first.tupletActual ?? 3, normal = first.tupletNormal ?? 2;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: const Text('Change Duration'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          DropdownButton<String>(
+            value: kDurationTypes.contains(type) ? type : 'quarter',
+            items: [for (final t in kDurationTypes) DropdownMenuItem(value: t, child: Text(durationTypeLabel(t)))],
+            onChanged: (v) => set(() => type = v ?? type),
+          ),
+          DropdownButton<int>(
+            value: dots,
+            items: [for (var d = 0; d <= 3; d++) DropdownMenuItem(value: d, child: Text('$d dot(s)'))],
+            onChanged: (v) => set(() => dots = v ?? dots),
+          ),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: tuplet,
+            title: const Text('Tuplet'),
+            onChanged: (v) => set(() => tuplet = v ?? false),
+          ),
+          if (tuplet)
+            Row(children: [
+              DropdownButton<int>(
+                value: actual,
+                items: [for (var a = 2; a <= 9; a++) DropdownMenuItem(value: a, child: Text('$a'))],
+                onChanged: (v) => set(() => actual = v ?? actual),
+              ),
+              const Text(' in the time of '),
+              DropdownButton<int>(
+                value: normal,
+                items: [for (var n = 2; n <= 8; n++) DropdownMenuItem(value: n, child: Text('$n'))],
+                onChanged: (v) => set(() => normal = v ?? normal),
+              ),
+            ]),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Apply')),
+        ],
+      ),
+    ),
+  );
+  if (ok ?? false) {
+    s.setSelectedDuration(
+        type: type,
+        dots: dots,
+        tupletActual: tuplet ? actual : null,
+        tupletNormal: tuplet ? normal : null,
+        clearTuplet: !tuplet);
+  }
+}

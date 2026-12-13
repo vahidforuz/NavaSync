@@ -502,6 +502,7 @@ class PreviewController extends ChangeNotifier {
         adjustPageHeight: r['adjust_page_height'] as bool? ?? config.adjustPageHeight,
         font: r['font'] as String? ?? config.font,
         omissionMarks: r['omission_marks'] as bool? ?? config.omissionMarks,
+        colorProvisional: r['color_provisional'] as bool? ?? config.colorProvisional,
       );
       if (c.validate() == null) config = c;
     }

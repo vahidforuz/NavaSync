@@ -478,6 +478,23 @@ class NativeEngine {
     }
   }
 
+  /// Step 16.6 musical editing of notes and rests ("op": list | insert_note
+  /// | insert_rest | delete | set_pitch | move | set_accidental |
+  /// set_duration | replace | verify | restore | reset_edits); one undoable
+  /// transaction per request, all or nothing. Returns navasync.music_edit/1
+  /// (or navasync.music_events/1 for "list").
+  Map<String, dynamic> musicEdit(int page, Map<String, dynamic> request) {
+    final q = jsonEncode(request).toNativeUtf8();
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionMusicEdit(_s, page, q, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}') as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+      calloc.free(out);
+    }
+  }
+
   /// Step 16.5 MusicXML preview of [page] (or of every page with durations
   /// when page is -1). [policy] is "draft" or "strict". Returns
   /// navasync.preview/1: {status, musicxml, source_map, report}.
