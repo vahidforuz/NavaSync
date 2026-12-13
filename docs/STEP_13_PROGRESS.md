@@ -117,8 +117,27 @@ Branch `feature/13-key-time-signature` (from `feature/12-barline-measure-detecti
 - New: `core/include/navasync/recognition/context/musical_context.hpp`, `core/src/recognition/context/musical_context.cpp`, `musical_context_export.cpp`, `tests/unit/test_musical_context.cpp`.
 - Updated: `core/CMakeLists.txt`, `core/include/navasync/pipeline/omr_pipeline.hpp`, `core/src/pipeline/omr_pipeline.cpp`, `core/src/pipeline/artifacts.cpp`, `tests/CMakeLists.txt`, `tests/integration/test_end_to_end.cpp`, `tests/integration/test_accidental_pipeline.cpp` (test now retains an ID across graph edits).
 - 13 focused context tests; C++ build succeeded. Full regression suite: **420/420 passed** (baseline 407/407).
-- Commit pending: this environment mounts `.git` read only; `git add` cannot create `.git/index.lock`. Commit the current Step 13.3 worktree with `feat(omr): implement musical context reconstruction and propagation` when repository metadata is writable.
+- Commit: `9371ac9 feat(omr): implement musical context reconstruction and propagation`.
 
 ### Remaining limitations and Step 13.4
 - Cross-page staff correspondence uses established staff slot and count; instrument identity and unusual changes in staff layout remain unresolved. Independent page artifact export has no earlier-page context.
 - Step 13.4: interactive key/time signature correction, correction-aware document export and overlays, C ABI/Dart FFI/Flutter integration, and final end-to-end verification. Broader recognition accuracy evaluation remains separate. No pitch, duration, MusicXML or Step 14 work is included.
+
+## 13.4.1 Native API, Dart FFI and document exports — implementation complete
+
+- The existing C ABI stage 12 executes Step 13 recognition. Added JSON kinds 16–20 (keys, times, context, report, context issues); `ns_session_context_at`, `ns_session_recalculate_context`, `ns_session_export_document`. Returned strings use `ns_string_free`; existing ABI values remain intact.
+- Session context resolves from the current corrected graph and contiguous completed pages. Per-page exports pass document context to the existing exporter, retaining inherited clef/key/time and previous-page source IDs. Isolated pages keep unknown values. Document export writes all four signature/context files at the root and in each page directory. The CLI rewrites per-page context after complete-document processing.
+- Dart bindings, typed key/time/context/change models and `NativeEngine` methods expose native results, lookup, recalculation and export. No interpretation algorithm is duplicated in Dart. Native key/time JSON now includes deskewed and original bounds, provenance and verification fields.
+- Files: `bindings/c_api/include/navasync/navasync_c.h`, `bindings/c_api/src/{navasync_c.cpp,session.cpp,session.hpp}`, `core/include/navasync/{pipeline/omr_pipeline.hpp,recognition/context/musical_context.hpp}`, `core/src/{pipeline/artifacts.cpp,recognition/context/musical_context_export.cpp}`, `tools/navasync_cli/main.cpp`, `app/lib/src/{models/pipeline.dart,models/signatures.dart,native/bindings.dart,native/engine.dart}`, `tests/{capi/test_c_api.cpp,unit/test_musical_context.cpp}`, `app/test/{native_engine_test.dart,signatures_test.dart}`.
+- C++ build passed; 3 new C ABI tests and 13 context tests passed. Full suite **423/423 passed** (previous 420/420). `flutter analyze --no-pub` and `flutter test --no-pub test/signatures_test.dart test/native_engine_test.dart` were attempted but stopped before analysis/tests because `/home/vahid/flutter/bin/cache` is read only. Direct `dart analyze` also stopped because `/home/vahid/.dartServer` is read only. Dart files were formatted; Flutter test results remain unverified.
+- Limitations: Native key/time recognition arrays are not edited interactively yet; correction of signature occurrences belongs to 13.4.3. Core callers exporting a genuinely isolated page without document context still receive unknown values. CLI document carry requires all pages processed successfully.
+- Commit pending: `.git` remains read only (`git add` cannot create `.git/index.lock`). Preserve the listed worktree files and commit with `feat(omr): integrate signature recognition and musical context through C ABI and Dart FFI` when repository metadata is writable.
+
+### Next: 13.4.2
+Graphical signature overlays and musical context inspector using these native models. Then 13.4.3 interactive correction/persistence and 13.4.4 final recognition evaluation.
+
+## Step 13 audit (2026-12-12)
+
+See `docs/STEP_13_VERIFICATION_REPORT.md` for the evidence table. Commits 13.1 `19a5996`, 13.2 `8e45ebf`, and 13.3 `9371ac9` are present. The 13.4.1 C ABI/Dart/export implementation remains uncommitted because `.git` is read-only; 13.4.2 overlays/inspector and 13.4.3 signature correction/persistence are missing. 13.4.4 final accuracy and application acceptance are incomplete.
+
+CMake configure/build passed; focused Step 13 tests **104/104** and full C++ regression **423/423** passed (0 failed/skipped). Flutter test, analyze, and Linux build were attempted but all blocked before execution by the read-only SDK cache. The Bach image completed the native pipeline and produced valid signature/context JSON; full key/time/context accuracy metrics remain unavailable without scored reference data. No source regression was found; no source fix was made. **Step 13 is NOT READY for Step 14.** Next: commit 13.4.1 and verify Flutter, then complete 13.4.2, 13.4.3, and 13.4.4 in order.
