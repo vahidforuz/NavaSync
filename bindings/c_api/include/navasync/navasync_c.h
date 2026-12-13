@@ -138,7 +138,12 @@ enum {
                                   pages before this one must have completed stage 12, otherwise
                                   "numbering_provisional" is true) */
   NS_JSON_SYMBOL_MEASURES = 14, /* navasync.symbol_measures/1: symbol-to-measure associations */
-  NS_JSON_BARLINE_REPORT = 15   /* navasync.barline_report/1 */
+  NS_JSON_BARLINE_REPORT = 15,  /* navasync.barline_report/1 */
+  NS_JSON_KEY_SIGNATURES = 16, /* navasync.key_signatures/1 */
+  NS_JSON_TIME_SIGNATURES = 17,/* navasync.time_signatures/1 */
+  NS_JSON_MUSICAL_CONTEXT = 18,/* navasync.musical_context/1 */
+  NS_JSON_SIGNATURE_REPORT = 19,/* navasync.signature_report/1 */
+  NS_JSON_CONTEXT_ISSUES = 20  /* unresolved/conflicting contexts */
 };
 
 /* RGBA image, 8 bits per channel, rows of `stride` bytes. */
@@ -201,6 +206,13 @@ NS_API int32_t ns_session_progress(ns_session* session, int32_t* page, int32_t* 
 
 /* JSON documents (caller frees); NULL on failure (see ns_last_error). */
 NS_API char* ns_session_json(ns_session* session, int32_t page, int32_t kind);
+/* One effective context at deskewed x in a logical measure. Returns a
+   navasync.musical_context/1 document with one context; NULL on error.
+   The measure ID is from NS_JSON_MEASURES. Caller frees the string. */
+NS_API char* ns_session_context_at(ns_session* session, int32_t page, int32_t staff,
+                                   const char* measure_id, double x);
+/* Rebuild current context from corrected recognitions; reads remain pure. */
+NS_API ns_status ns_session_recalculate_context(ns_session* session, int32_t page);
 
 /* Page images. `max_dimension` > 0 scales the image down so that its larger
    side fits (aspect kept); 0 = full resolution. */
@@ -216,6 +228,10 @@ NS_API ns_status ns_session_thumbnail(ns_session* session, int32_t page, int32_t
    removal to be completed. */
 NS_API ns_status ns_session_export(ns_session* session, int32_t page, const char* directory, int32_t debug,
                                    int32_t overlays);
+/* Write every completed page under directory/page-NNN and a document-level
+   musical_context.json. Earlier pages supply inherited context. */
+NS_API ns_status ns_session_export_document(ns_session* session, const char* directory,
+                                            int32_t debug, int32_t overlays);
 
 /* --- manual correction ---------------------------------------------------
  * Symbols, relationships, overlays and exports of a page reflect its manual

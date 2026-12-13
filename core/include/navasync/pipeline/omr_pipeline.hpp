@@ -113,7 +113,8 @@ std::string documentSummaryToJson(const DocumentMetadata& metadata, const std::v
 /// Returns the written paths.
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& page,
                                                               const std::filesystem::path& directory, bool debug,
-                                                              bool overlays = false, int first_measure_index = 1);
+                                                              bool overlays = false, int first_measure_index = 1,
+                                                              const MusicalContextResolutionResult* context = nullptr);
 
 /// Builds the recognition input of a processed page (deskewed binary,
 /// staff-removed image, staff mask, staves and deskew transform).

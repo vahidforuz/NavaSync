@@ -45,6 +45,53 @@ void optMeter(JsonWriter& w, std::optional<Meter> meter, std::optional<TimeSigna
   w.endObject();
 }
 
+void rect(JsonWriter& w, std::string_view name, const BoundingBox& box) {
+  w.key(name).beginObject().field("x", box.x).field("y", box.y)
+      .field("width", box.width).field("height", box.height).endObject();
+}
+
+BoundingBox originalBox(const MusicalContextPage& page, const BoundingBox& box) {
+  if (!page.transform) return box;
+  const auto& t = *page.transform;
+  const std::array<cv::Point2d, 4> points{{{static_cast<double>(box.x), static_cast<double>(box.y)},
+      {static_cast<double>(box.x + box.width), static_cast<double>(box.y)},
+      {static_cast<double>(box.x), static_cast<double>(box.y + box.height)},
+      {static_cast<double>(box.x + box.width), static_cast<double>(box.y + box.height)}}};
+  double l = 1e30, r = -1e30, top = 1e30, bottom = -1e30;
+  for (const auto& p : points) {
+    const auto q = t.toSource(p);
+    l = std::min(l, q.x); r = std::max(r, q.x);
+    top = std::min(top, q.y); bottom = std::max(bottom, q.y);
+  }
+  return {static_cast<int>(std::floor(l)), static_cast<int>(std::floor(top)),
+          static_cast<int>(std::ceil(r - l)), static_cast<int>(std::ceil(bottom - top))};
+}
+
+BoundingBox keyBox(const MusicalContextPage& page, const KeySignature& k) {
+  BoundingBox box(static_cast<int>(k.x_left), 0, std::max(1, static_cast<int>(std::ceil(k.x_right - k.x_left))), 1);
+  if (page.staves && k.staff_index >= 0 && static_cast<std::size_t>(k.staff_index) < page.staves->staves.size()) {
+    const auto& staff = page.staves->staves[static_cast<std::size_t>(k.staff_index)];
+    box.y = staff.bounds.y;
+    box.height = staff.bounds.height;
+  }
+  if (page.recognition) {
+    bool found = false;
+    for (const auto& id : k.members) {
+      if (const auto* s = page.recognition->graph.find(id)) {
+        box = found ? box | s->bounds : s->bounds;
+        found = true;
+      }
+    }
+    for (const auto& id : k.cancellations) {
+      if (const auto* s = page.recognition->graph.find(id)) {
+        box = found ? box | s->bounds : s->bounds;
+        found = true;
+      }
+    }
+  }
+  return box;
+}
+
 void keyValue(JsonWriter& w, std::optional<int> fifths) {
   w.key("key_signature");
   if (!fifths) { w.null(); return; }
@@ -80,12 +127,16 @@ std::string recognizedKeySignaturesToJson(const MusicalContextPage& page, int in
     const Measure* m = measureAt(page, k.staff_index, k.x_left);
     optString(w, "measure_id", m ? m->id : std::string());
     w.field("x_left", k.x_left, 1).field("x_right", k.x_right, 1);
+    const auto bounds = keyBox(page, k);
+    rect(w, "bounds", bounds);
+    rect(w, "original_bounds", originalBox(page, bounds));
     optInt(w, "fifths", k.fifths);
     keyValue(w, k.fifths);
     w.field("status", toString(k.status)).field("role", toString(k.role));
     w.field("implicit", k.implicit).field("confirmed_zero", !k.implicit && k.status == KeySignatureStatus::kRecognized && k.fifths == 0);
     w.field("cancelled", k.cancelled).field("clef", k.clef).field("anchor", k.anchor);
     w.field("score", k.score, 3).field("user_confirmed", k.user_confirmed);
+    w.field("provenance", k.user_confirmed ? "verified" : "automatic").field("verified", k.user_confirmed);
     w.key("members").beginArray();
     for (const auto& id : k.members) w.value(id.str());
     w.endArray().key("cancellations").beginArray();
@@ -113,9 +164,12 @@ std::string recognizedTimeSignaturesToJson(const MusicalContextPage& page, int i
       w.field("staff_id", staffId(t.staff_index)).field("system_id", systemId(t.system_index));
       optString(w, "measure_id", t.measure_id);
       w.field("measure_index", t.measure_index).field("x", t.bounds.x).field("width", t.bounds.width);
+      rect(w, "bounds", t.bounds);
+      rect(w, "original_bounds", originalBox(page, t.bounds));
       w.field("status", toString(t.status)).field("role", toString(t.role));
       optMeter(w, t.meter, t.display);
       w.field("score", t.score, 3);
+      w.field("provenance", "automatic").field("verified", false);
       w.key("digits").beginArray();
       for (const auto& d : t.digits) {
         w.beginObject().field("upper", d.upper).field("x", d.bounds.x).field("score", d.score, 3);

@@ -306,6 +306,25 @@ char* ns_session_json(ns_session* session, int32_t page, int32_t kind) {
   }
 }
 
+char* ns_session_context_at(ns_session* session, int32_t page, int32_t staff,
+                            const char* measure_id, double x) {
+  if (!session || !measure_id) {
+    fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+    return nullptr;
+  }
+  char* out = nullptr;
+  (void)stringResult(&out, [&] { return session->impl.contextAt(page, staff, measure_id, x); });
+  return out;
+}
+
+ns_status ns_session_recalculate_context(ns_session* session, int32_t page) {
+  if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null session");
+  return guarded([&] {
+    auto st = session->impl.recalculateContext(page);
+    return st ? ok() : mapError(st.error());
+  });
+}
+
 ns_status ns_session_image(ns_session* session, int32_t page, int32_t view, int32_t max_dimension, ns_image* out) {
   if (!session || !out) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
   *out = ns_image{0, 0, 0, nullptr};
@@ -331,6 +350,15 @@ ns_status ns_session_export(ns_session* session, int32_t page, const char* direc
   if (!session || !directory) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
   return guarded([&] {
     auto st = session->impl.exportArtifacts(page, directory, debug != 0, overlays != 0);
+    return st ? ok() : mapError(st.error());
+  });
+}
+
+ns_status ns_session_export_document(ns_session* session, const char* directory, int32_t debug,
+                                     int32_t overlays) {
+  if (!session || !directory) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return guarded([&] {
+    auto st = session->impl.exportDocument(directory, debug != 0, overlays != 0);
     return st ? ok() : mapError(st.error());
   });
 }

@@ -2,6 +2,7 @@
 // (no Flutter needed) and write the processed images, staff geometry,
 // recognised symbols and, with --debug, every intermediate stage.
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -380,6 +381,52 @@ int main(int argc, char** argv) {
 
   std::error_code ec;
   fs::create_directories(opt.output, ec);
+  // Once every page has been processed, replace the isolated context files
+  // with the document-level resolution (including previous-page sources).
+  if (exitCode == kExitOk && results.size() == doc->pageCount() &&
+      std::all_of(results.begin(), results.end(), [](const PageResult& p) {
+        return std::find(p.recognition.stages_run.begin(), p.recognition.stages_run.end(),
+                         RecognitionStage::kBarlines) != p.recognition.stages_run.end();
+      })) {
+    if (auto st = recalculateMusicalContexts(results); !st) {
+      std::cerr << "navasync-cli: " << st.error().describe() << '\n';
+      return kExitProcessing;
+    }
+    std::vector<std::string> keys, times, reports;
+    MusicalContextResolutionResult all;
+    for (const auto& p : results) {
+      std::ostringstream name;
+      name << "page-" << std::setw(3) << std::setfill('0') << p.page_index + 1;
+      const auto dir = opt.output / name.str() / "recognition";
+      const MusicalContextPage input{&p.staves, &p.measures, &p.recognition, &p.deskew.transform};
+      std::ofstream localContext(dir / "musical_context.json", std::ios::binary);
+      localContext << musicalContextToJson(p.musical_context) << '\n';
+      std::ofstream localReport(dir / "signature_recognition_report.json", std::ios::binary);
+      localReport << signatureRecognitionReportToJson(input, p.musical_context) << '\n';
+      if (!localContext || !localReport) return kExitProcessing;
+      keys.push_back(recognizedKeySignaturesToJson(input, 0));
+      times.push_back(recognizedTimeSignaturesToJson(input, 0));
+      reports.push_back(signatureRecognitionReportToJson(input, p.musical_context, 0));
+      all.contexts.insert(all.contexts.end(), p.musical_context.contexts.begin(), p.musical_context.contexts.end());
+      all.changes.insert(all.changes.end(), p.musical_context.changes.begin(), p.musical_context.changes.end());
+    }
+    auto combined = [](const char* format, const std::vector<std::string>& entries) {
+      std::string out = std::string("{\"format\":\"") + format + "\",\"pages\":[";
+      for (std::size_t i = 0; i < entries.size(); ++i) { if (i) out += ','; out += entries[i]; }
+      return out + "]}";
+    };
+    auto write = [&](const char* file, const std::string& body) {
+      std::ofstream stream(opt.output / file, std::ios::binary);
+      stream << body << '\n';
+      return static_cast<bool>(stream);
+    };
+    if (!write("recognized_key_signatures.json", combined("navasync.document_key_signatures/1", keys)) ||
+        !write("recognized_time_signatures.json", combined("navasync.document_time_signatures/1", times)) ||
+        !write("musical_context.json", musicalContextToJson(all)) ||
+        !write("signature_recognition_report.json", combined("navasync.document_signature_report/1", reports))) {
+      return kExitProcessing;
+    }
+  }
   std::ofstream summary(opt.output / "document.json", std::ios::binary);
   summary << documentSummaryToJson(meta, results) << '\n';
   if (!summary) {

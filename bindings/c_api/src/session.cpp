@@ -1,8 +1,11 @@
 #include "session.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <thread>
 
 #include <opencv2/imgproc.hpp>
@@ -15,6 +18,7 @@
 #include "navasync/io/json_writer.hpp"
 #include "navasync/navasync_c.h"
 #include "navasync/recognition/measure/measure.hpp"
+#include "navasync/recognition/context/musical_context.hpp"
 #include "parameters.hpp"
 
 namespace navasync::capi {
@@ -649,6 +653,37 @@ MeasureStructure Session::measuresLocked(int page) const {
   return ms;
 }
 
+Result<MusicalContextResolutionResult> Session::contextLocked(int page) const {
+  if (auto st = checkPage(page); !st) return st.error();
+  if (pages_[static_cast<std::size_t>(page)].stages[NS_STAGE_BARLINES].state != NS_STATE_COMPLETED)
+    return stateError("musical context needs the 'barlines' stage");
+  int start = page;
+  while (start > 0 && pages_[static_cast<std::size_t>(start - 1)].stages[NS_STAGE_BARLINES].state == NS_STATE_COMPLETED)
+    --start;
+  std::vector<PageResult> snapshots;
+  snapshots.reserve(static_cast<std::size_t>(page - start + 1));
+  for (int i = start; i <= page; ++i) {
+    snapshots.push_back(assemble(pages_[static_cast<std::size_t>(i)]));
+    snapshots.back().measures = measuresLocked(i);
+  }
+  std::vector<MusicalContextPage> inputs;
+  for (const auto& p : snapshots) inputs.push_back({&p.staves, &p.measures, &p.recognition});
+  return MusicalContextResolver().resolve(inputs);
+}
+
+namespace {
+MusicalContextResolutionResult pageContext(const MusicalContextResolutionResult& all, std::size_t page) {
+  MusicalContextResolutionResult out;
+  out.warnings = all.warnings;
+  for (const auto& c : all.contexts) if (c.page_index == page) out.contexts.push_back(c);
+  const std::string prefix = "P" + std::to_string(page + 1) + ":";
+  for (const auto& change : all.changes)
+    if (change.occurrence_id.rfind(prefix, 0) == 0) out.changes.push_back(change);
+  out.rebuildIndex();
+  return out;
+}
+}  // namespace
+
 Result<std::string> Session::json(int page, int kind) const {
   if (kind == NS_JSON_DOCUMENT) return documentJson();
   if (kind == NS_JSON_PARAMETERS) return parametersJson();
@@ -738,8 +773,53 @@ Result<std::string> Session::json(int page, int kind) const {
       return barlineReportToJson(rec.graph, &d.recognition[NS_STAGE_BARLINES].barlines, ms,
                                  d.stages[NS_STAGE_BARLINES].elapsed_ms);
     }
+    case NS_JSON_KEY_SIGNATURES:
+    case NS_JSON_TIME_SIGNATURES:
+    case NS_JSON_MUSICAL_CONTEXT:
+    case NS_JSON_SIGNATURE_REPORT:
+    case NS_JSON_CONTEXT_ISSUES: {
+      if (kind == NS_JSON_KEY_SIGNATURES) {
+        if (!completed(NS_STAGE_ACCIDENTALS)) return stateError("key signatures need the 'accidentals' stage");
+      } else if (!completed(NS_STAGE_BARLINES)) {
+        return stateError("time signatures and context need the 'barlines' stage");
+      }
+      const SymbolRecognitionResult rec = effectiveRecognition(d);
+      const MeasureStructure ms = measuresLocked(page);
+      const MusicalContextPage input{&d.staves, &ms, &rec, &d.deskew.transform};
+      if (kind == NS_JSON_KEY_SIGNATURES) return recognizedKeySignaturesToJson(input);
+      if (kind == NS_JSON_TIME_SIGNATURES) return recognizedTimeSignaturesToJson(input);
+      auto result = contextLocked(page);
+      if (!result) return result.error();
+      auto local = pageContext(*result, static_cast<std::size_t>(page));
+      if (kind == NS_JSON_MUSICAL_CONTEXT) return musicalContextToJson(local);
+      if (kind == NS_JSON_SIGNATURE_REPORT) return signatureRecognitionReportToJson(input, local);
+      local.contexts.erase(std::remove_if(local.contexts.begin(), local.contexts.end(), [](const auto& c) {
+        return c.status == ContextStatus::kResolved || c.status == ContextStatus::kInherited;
+      }), local.contexts.end());
+      local.changes.clear();
+      return musicalContextToJson(local);
+    }
     default: return makeError(ErrorCode::kInvalidArgument, "unknown JSON kind");
   }
+}
+
+Result<std::string> Session::contextAt(int page, int staff, const std::string& measure_id, double x) const {
+  if (staff < 0 || measure_id.empty() || !std::isfinite(x))
+    return makeError(ErrorCode::kInvalidArgument, "invalid context position or identifier");
+  std::lock_guard lock(mutex_);
+  auto all = contextLocked(page);
+  if (!all) return all.error();
+  const auto* c = all->contextAt(static_cast<std::size_t>(page), staff, measure_id, x);
+  if (!c) return makeError(ErrorCode::kInvalidArgument, "no context at the requested staff, measure and position");
+  MusicalContextResolutionResult one;
+  one.contexts.push_back(*c);
+  return musicalContextToJson(one);
+}
+
+Status Session::recalculateContext(int page) const {
+  std::lock_guard lock(mutex_);
+  auto result = contextLocked(page);
+  return result ? okStatus() : Status(result.error());
 }
 
 Result<cv::Mat> Session::image(int page, int view) const {
@@ -818,6 +898,7 @@ Result<cv::Mat> Session::thumbnail(int page) const {
 Status Session::exportArtifacts(int page, const std::string& directory, bool debug, bool overlays) const {
   PageResult p;
   CorrectionSet corrections;
+  MusicalContextResolutionResult context;
   int firstMeasure = 1;
   {
     std::lock_guard lock(mutex_);
@@ -829,9 +910,15 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
     p = assemble(d);  // recognition results include the manual corrections
     corrections = currentCorrections(d);
     firstMeasure = measuresLocked(page).first_logical_index;
+    if (d.stages[NS_STAGE_BARLINES].state == NS_STATE_COMPLETED) {
+      auto resolved = contextLocked(page);
+      if (!resolved) return resolved.error();
+      context = pageContext(*resolved, static_cast<std::size_t>(page));
+    }
   }
   const auto dir = fromUtf8(directory);
-  auto written = writePageArtifacts(p, dir, debug, overlays, firstMeasure);
+  auto written = writePageArtifacts(p, dir, debug, overlays, firstMeasure,
+                                    context.contexts.empty() ? nullptr : &context);
   if (!written) return written.error();
   if (!corrections.empty()) {
     // What was corrected by hand, relative to the automatic result.
@@ -840,6 +927,61 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
     if (!out) return makeError(ErrorCode::kIoError, "cannot write manual_corrections.json");
   }
   return okStatus();
+}
+
+Status Session::exportDocument(const std::string& directory, bool debug, bool overlays) const {
+  std::vector<PageResult> snapshots;
+  MusicalContextResolutionResult context;
+  {
+    std::lock_guard lock(mutex_);
+    if (pages_.empty()) return stateError("no document is open");
+    for (const auto& page : pages_)
+      if (page.stages[NS_STAGE_BARLINES].state != NS_STATE_COMPLETED)
+        return stateError("document export needs the 'barlines' stage on every page");
+    auto resolved = contextLocked(static_cast<int>(pages_.size() - 1));
+    if (!resolved) return resolved.error();
+    context = std::move(resolved).value();
+    snapshots.reserve(pages_.size());
+    for (std::size_t i = 0; i < pages_.size(); ++i) {
+      snapshots.push_back(assemble(pages_[i]));
+      snapshots.back().measures = measuresLocked(static_cast<int>(i));
+    }
+  }
+  const auto root = fromUtf8(directory);
+  std::error_code ec;
+  std::filesystem::create_directories(root, ec);
+  if (ec) return makeError(ErrorCode::kIoError, "cannot create document export: " + ec.message());
+  std::vector<std::string> keys, times, reports;
+  for (const auto& page : snapshots) {
+    const auto input = MusicalContextPage{&page.staves, &page.measures, &page.recognition, &page.deskew.transform};
+    auto local = pageContext(context, page.page_index);
+    std::ostringstream name;
+    name << "page-" << std::setw(3) << std::setfill('0') << page.page_index + 1;
+    auto written = writePageArtifacts(page, root / name.str(), debug, overlays,
+                                      page.measures.first_logical_index, &local);
+    if (!written) return written.error();
+    keys.push_back(recognizedKeySignaturesToJson(input, 0));
+    times.push_back(recognizedTimeSignaturesToJson(input, 0));
+    reports.push_back(signatureRecognitionReportToJson(input, local, 0));
+  }
+  auto write = [&](const std::string& name, const std::string& body) -> Status {
+    std::ofstream out(root / name, std::ios::binary);
+    out << body << '\n';
+    if (!out) return makeError(ErrorCode::kIoError, "cannot write " + name);
+    return okStatus();
+  };
+  auto combined = [](const char* format, const std::vector<std::string>& pages) {
+    std::string out = std::string("{\"format\":\"") + format + "\",\"pages\":[";
+    for (std::size_t i = 0; i < pages.size(); ++i) {
+      if (i) out += ',';
+      out += pages[i];
+    }
+    return out + "]}";
+  };
+  if (auto st = write("recognized_key_signatures.json", combined("navasync.document_key_signatures/1", keys)); !st) return st;
+  if (auto st = write("recognized_time_signatures.json", combined("navasync.document_time_signatures/1", times)); !st) return st;
+  if (auto st = write("musical_context.json", musicalContextToJson(context)); !st) return st;
+  return write("signature_recognition_report.json", combined("navasync.document_signature_report/1", reports));
 }
 
 }  // namespace navasync::capi

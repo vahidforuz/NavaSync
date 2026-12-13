@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import '../models/pipeline.dart';
+import '../models/signatures.dart';
 import 'bindings.dart';
 import 'library_loader.dart';
 
@@ -22,14 +23,14 @@ class EngineException implements Exception {
   bool get cancelled => code == NsStatus.cancelled;
 
   String get codeName => switch (code) {
-        NsStatus.invalidArgument => 'invalid argument',
-        NsStatus.io => 'file error',
-        NsStatus.unsupported => 'unsupported',
-        NsStatus.processing => 'processing error',
-        NsStatus.cancelled => 'cancelled',
-        NsStatus.state => 'not available',
-        _ => 'internal error',
-      };
+    NsStatus.invalidArgument => 'invalid argument',
+    NsStatus.io => 'file error',
+    NsStatus.unsupported => 'unsupported',
+    NsStatus.processing => 'processing error',
+    NsStatus.cancelled => 'cancelled',
+    NsStatus.state => 'not available',
+    _ => 'internal error',
+  };
 
   @override
   String toString() => message.isEmpty ? codeName : message;
@@ -62,7 +63,8 @@ void _check(NavaSyncBindings b, int status) {
   if (status != NsStatus.ok) throw EngineException(status, b.takeLastError());
 }
 
-Pointer<NsSession> _session(int address) => Pointer<NsSession>.fromAddress(address);
+Pointer<NsSession> _session(int address) =>
+    Pointer<NsSession>.fromAddress(address);
 
 // --- functions executed on worker isolates (address = native session) --------
 
@@ -71,7 +73,9 @@ String _assistWorker(int address, int page, String request) {
   final q = request.toNativeUtf8();
   try {
     final r = b.sessionAssist(_session(address), page, q);
-    if (r == nullptr) throw EngineException(NsStatus.invalidArgument, b.takeLastError());
+    if (r == nullptr) {
+      throw EngineException(NsStatus.invalidArgument, b.takeLastError());
+    }
     return b.takeString(r)!;
   } finally {
     calloc.free(q);
@@ -93,11 +97,44 @@ void _runWorker(int address, int page, int stage, int mode) {
   _check(b, b.sessionRun(_session(address), page, stage, mode));
 }
 
-void _exportWorker(int address, int page, String dir, bool debug, bool overlays) {
+void _exportWorker(
+  int address,
+  int page,
+  String dir,
+  bool debug,
+  bool overlays,
+) {
   final b = loadNavaSync();
   final p = dir.toNativeUtf8();
   try {
-    _check(b, b.sessionExport(_session(address), page, p, debug ? 1 : 0, overlays ? 1 : 0));
+    _check(
+      b,
+      b.sessionExport(
+        _session(address),
+        page,
+        p,
+        debug ? 1 : 0,
+        overlays ? 1 : 0,
+      ),
+    );
+  } finally {
+    calloc.free(p);
+  }
+}
+
+void _exportDocumentWorker(int address, String dir, bool debug, bool overlays) {
+  final b = loadNavaSync();
+  final p = dir.toNativeUtf8();
+  try {
+    _check(
+      b,
+      b.sessionExportDocument(
+        _session(address),
+        p,
+        debug ? 1 : 0,
+        overlays ? 1 : 0,
+      ),
+    );
   } finally {
     calloc.free(p);
   }
@@ -108,7 +145,13 @@ void _closeWorker(int address) {
   _check(b, b.sessionClose(_session(address)));
 }
 
-(int, int, TransferableTypedData) _imageWorker(int address, int page, int view, int maxDim, bool thumbnail) {
+(int, int, TransferableTypedData) _imageWorker(
+  int address,
+  int page,
+  int view,
+  int maxDim,
+  bool thumbnail,
+) {
   final b = loadNavaSync();
   final img = calloc<NsImage>();
   try {
@@ -138,7 +181,9 @@ class NativeEngine {
   factory NativeEngine.create() {
     final b = loadNavaSync();
     final s = b.sessionCreate();
-    if (s == nullptr) throw EngineException(NsStatus.internal, b.takeLastError());
+    if (s == nullptr) {
+      throw EngineException(NsStatus.internal, b.takeLastError());
+    }
     return NativeEngine._(b, s.address);
   }
 
@@ -193,14 +238,19 @@ class NativeEngine {
     final page = calloc<Int32>(), stage = calloc<Int32>();
     try {
       final running = _b.sessionProgress(_s, page, stage) == 1;
-      return RunProgress(running, page.value, stage.value > 0 ? Stage.byId(stage.value) : null);
+      return RunProgress(
+        running,
+        page.value,
+        stage.value > 0 ? Stage.byId(stage.value) : null,
+      );
     } finally {
       calloc.free(page);
       calloc.free(stage);
     }
   }
 
-  StageState stageState(int page, Stage stage) => StageState.fromCode(_b.sessionStageState(_s, page, stage.id));
+  StageState stageState(int page, Stage stage) =>
+      StageState.fromCode(_b.sessionStageState(_s, page, stage.id));
 
   void invalidate(int page, Stage from, {bool reset = false}) =>
       _check(_b, _b.sessionInvalidate(_s, page, from.id, reset ? 1 : 0));
@@ -224,7 +274,59 @@ class NativeEngine {
     return _b.takeString(r)!;
   }
 
-  Map<String, dynamic> json(int page, int kind) => jsonDecode(jsonText(page, kind)) as Map<String, dynamic>;
+  Map<String, dynamic> json(int page, int kind) =>
+      jsonDecode(jsonText(page, kind)) as Map<String, dynamic>;
+
+  /// Runs the native accidental, time-signature and context prerequisites.
+  Future<void> runStep13(int page) => run(page, Stage.barlines, RunMode.upTo);
+
+  SignatureRecognitionResult signatures(int page) =>
+      SignatureRecognitionResult.fromNative(
+        json(page, JsonKind.keySignatures),
+        json(page, JsonKind.timeSignatures),
+        json(page, JsonKind.musicalContext),
+        json(page, JsonKind.signatureReport),
+      );
+
+  List<KeySignature> keySignatures(int page) => [
+    for (final item
+        in json(page, JsonKind.keySignatures)['signatures'] as List<dynamic>)
+      KeySignature.fromJson(item as Map<String, dynamic>),
+  ];
+  List<TimeSignature> timeSignatures(int page) => [
+    for (final item
+        in json(page, JsonKind.timeSignatures)['signatures'] as List<dynamic>)
+      TimeSignature.fromJson(item as Map<String, dynamic>),
+  ];
+  List<MusicalContext> musicalContexts(int page) => [
+    for (final item
+        in json(page, JsonKind.musicalContext)['contexts'] as List<dynamic>)
+      MusicalContext.fromJson(item as Map<String, dynamic>),
+  ];
+  List<MusicalContext> contextIssues(int page) =>
+      (json(page, JsonKind.contextIssues)['contexts'] as List<dynamic>? ??
+              const [])
+          .map((e) => MusicalContext.fromJson(e as Map<String, dynamic>))
+          .toList();
+
+  MusicalContext contextAt(int page, int staff, String measureId, double x) {
+    final id = measureId.toNativeUtf8();
+    try {
+      final text = _b.sessionContextAt(_s, page, staff, id, x);
+      if (text == nullptr) {
+        throw EngineException(NsStatus.invalidArgument, _b.takeLastError());
+      }
+      final parsed = jsonDecode(_b.takeString(text)!) as Map<String, dynamic>;
+      return MusicalContext.fromJson(
+        (parsed['contexts'] as List<dynamic>).single as Map<String, dynamic>,
+      );
+    } finally {
+      calloc.free(id);
+    }
+  }
+
+  void recalculateContext(int page) =>
+      _check(_b, _b.sessionRecalculateContext(_s, page));
 
   /// A JSON document, or null when the engine has none (e.g. stage not run).
   // --- manual correction -------------------------------------------------------
@@ -237,7 +339,8 @@ class NativeEngine {
     final out = calloc<Pointer<Utf8>>();
     try {
       _check(_b, _b.sessionEdit(_s, page, q, out));
-      return jsonDecode(_b.takeString(out.value) ?? '{}') as Map<String, dynamic>;
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
     } finally {
       calloc.free(q);
       calloc.free(out);
@@ -247,7 +350,10 @@ class NativeEngine {
   String _history(int page, bool redo) {
     final out = calloc<Pointer<Utf8>>();
     try {
-      _check(_b, redo ? _b.sessionRedo(_s, page, out) : _b.sessionUndo(_s, page, out));
+      _check(
+        _b,
+        redo ? _b.sessionRedo(_s, page, out) : _b.sessionUndo(_s, page, out),
+      );
       return _b.takeString(out.value) ?? '';
     } finally {
       calloc.free(out);
@@ -273,11 +379,15 @@ class NativeEngine {
   }
 
   /// Drops the page's corrections (the automatic result is shown again).
-  void discardCorrections(int page) => _check(_b, _b.sessionDiscardCorrections(_s, page));
+  void discardCorrections(int page) =>
+      _check(_b, _b.sessionDiscardCorrections(_s, page));
 
   /// Proposals from the page images (runs local recognition on a worker
   /// isolate); changes nothing.
-  Future<Map<String, dynamic>> assist(int page, Map<String, dynamic> request) async {
+  Future<Map<String, dynamic>> assist(
+    int page,
+    Map<String, dynamic> request,
+  ) async {
     final a = _address, q = jsonEncode(request);
     final text = await _worker(() => _assistWorker(a, page, q));
     return jsonDecode(text) as Map<String, dynamic>;
@@ -291,21 +401,43 @@ class NativeEngine {
     }
   }
 
-  Future<RgbaImage> image(int page, ScoreView view, {int maxDimension = 0}) async {
+  Future<RgbaImage> image(
+    int page,
+    ScoreView view, {
+    int maxDimension = 0,
+  }) async {
     final a = _address, v = view.code;
-    final (w, h, data) = await _worker(() => _imageWorker(a, page, v, maxDimension, false));
+    final (w, h, data) = await _worker(
+      () => _imageWorker(a, page, v, maxDimension, false),
+    );
     return RgbaImage(w, h, data.materialize().asUint8List());
   }
 
   Future<RgbaImage> thumbnail(int page, {int maxDimension = 160}) async {
     final a = _address;
-    final (w, h, data) = await _worker(() => _imageWorker(a, page, 0, maxDimension, true));
+    final (w, h, data) = await _worker(
+      () => _imageWorker(a, page, 0, maxDimension, true),
+    );
     return RgbaImage(w, h, data.materialize().asUint8List());
   }
 
-  Future<void> exportArtifacts(int page, String directory, {bool debug = false, bool overlays = false}) {
+  Future<void> exportArtifacts(
+    int page,
+    String directory, {
+    bool debug = false,
+    bool overlays = false,
+  }) {
     final a = _address;
     return _worker(() => _exportWorker(a, page, directory, debug, overlays));
+  }
+
+  Future<void> exportDocument(
+    String directory, {
+    bool debug = false,
+    bool overlays = false,
+  }) {
+    final a = _address;
+    return _worker(() => _exportDocumentWorker(a, directory, debug, overlays));
   }
 
   List<EngineLogEntry> drainLogs() {
@@ -314,8 +446,12 @@ class NativeEngine {
     final list = jsonDecode(text) as List<dynamic>;
     return [
       for (final e in list.cast<Map<String, dynamic>>())
-        EngineLogEntry(e['level'] as String? ?? 'info', e['component'] as String? ?? '', e['message'] as String? ?? '',
-            now),
+        EngineLogEntry(
+          e['level'] as String? ?? 'info',
+          e['component'] as String? ?? '',
+          e['message'] as String? ?? '',
+          now,
+        ),
     ];
   }
 

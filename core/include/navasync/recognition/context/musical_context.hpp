@@ -16,6 +16,7 @@ struct MusicalContextPage {
   const StaffDetectionResult* staves = nullptr;
   const MeasureStructure* measures = nullptr;
   const SymbolRecognitionResult* recognition = nullptr;
+  const CoordinateTransform* transform = nullptr;
 };
 
 enum class ContextStatus { kResolved, kInherited, kPartial, kUnknown, kAmbiguous, kConflicting };

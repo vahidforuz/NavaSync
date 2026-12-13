@@ -151,6 +151,9 @@ TEST(MusicalContext, AcrossSystemsAndPages) {
   EXPECT_EQ(at(*result, b, 0, 0, 100)->clef, "treble");
   EXPECT_EQ(at(*result, b, 0, 0, 100)->meter, (Meter{4, 4}));
   EXPECT_EQ(at(*result, b, 0, 0, 100)->status, ContextStatus::kInherited);
+  EXPECT_EQ(at(*result, b, 0, 0, 100)->key_source, "P1:K1");
+  EXPECT_EQ(at(*result, b, 0, 0, 100)->time_source, "P1:T1");
+  EXPECT_EQ(at(*result, b, 0, 0, 100)->clef_source, "P1:C1");
 }
 
 TEST(MusicalContext, RepeatsAndCourtesyDoNotChangeEarly) {
@@ -294,6 +297,8 @@ TEST(MusicalContext, JsonExportsAreValidAndRetainDisplay) {
   ASSERT_TRUE(key); ASSERT_TRUE(time); ASSERT_TRUE(context); ASSERT_TRUE(report);
   EXPECT_EQ((*key)["signatures"].items().size(), 1u);
   EXPECT_EQ((*time)["signatures"].items().size(), 1u);
+  EXPECT_TRUE((*key)["signatures"].items()[0]["bounds"].isObject());
+  EXPECT_TRUE((*time)["signatures"].items()[0]["original_bounds"].isObject());
   EXPECT_EQ((*time)["signatures"].items()[0]["time_signature"]["display_type"].asString(), "common");
   EXPECT_EQ((*context)["contexts"].items()[0]["key_signature"]["alterations"]["F"].asInt(), 1);
   EXPECT_TRUE((*context)["contexts"].items()[0]["key_signature"]["mode"].isNull());

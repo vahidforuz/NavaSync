@@ -101,9 +101,12 @@ class Session {
   bool progress(int& page, int& stage) const;
 
   Result<std::string> json(int page, int kind) const;
+  Result<std::string> contextAt(int page, int staff, const std::string& measure_id, double x) const;
+  Status recalculateContext(int page) const;
   Result<cv::Mat> image(int page, int view) const;  // RGBA
   Result<cv::Mat> thumbnail(int page) const;         // RGBA, low resolution
   Status exportArtifacts(int page, const std::string& directory, bool debug, bool overlays) const;
+  Status exportDocument(const std::string& directory, bool debug, bool overlays) const;
 
   // Manual correction (see navasync/correction/correction_json.hpp).
   Result<std::string> edit(int page, const std::string& request);
@@ -123,6 +126,8 @@ class Session {
   /// Measures of the page (with its corrections), numbered after those of
   /// the earlier pages. Caller holds mutex_.
   MeasureStructure measuresLocked(int page) const;
+  /// Resolves a contiguous run of completed pages ending at page; caller holds mutex_.
+  Result<MusicalContextResolutionResult> contextLocked(int page) const;
   /// The page's correction editor, created from its current recognition
   /// result on first use. Caller holds mutex_.
   Result<CorrectionEditor*> editorLocked(int page);

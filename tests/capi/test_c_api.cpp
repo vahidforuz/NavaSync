@@ -264,6 +264,97 @@ TEST_F(CApi, ExportWritesArtifacts) {
   EXPECT_TRUE(fs::exists(out / "recognition" / "all_detected_symbols.png"));
 }
 
+TEST_F(CApi, SignatureContextJsonLookupAndErrors) {
+  EXPECT_EQ(ns_session_context_at(nullptr, 0, 0, "M1", 0), nullptr);
+  EXPECT_EQ(ns_session_recalculate_context(nullptr, 0), NS_ERR_INVALID_ARGUMENT);
+  openScore();
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_MUSICAL_CONTEXT), nullptr);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  for (int kind : {NS_JSON_KEY_SIGNATURES, NS_JSON_TIME_SIGNATURES, NS_JSON_MUSICAL_CONTEXT,
+                   NS_JSON_SIGNATURE_REPORT, NS_JSON_CONTEXT_ISSUES}) {
+    char* raw = ns_session_json(s_, 0, kind);
+    ASSERT_NE(raw, nullptr) << kind << ": " << lastError();
+    auto parsed = navasync::parseJson(takeString(raw));
+    ASSERT_TRUE(parsed) << kind;
+  }
+  auto contexts = navasync::parseJson(takeString(ns_session_json(s_, 0, NS_JSON_MUSICAL_CONTEXT)));
+  ASSERT_TRUE(contexts);
+  ASSERT_FALSE((*contexts)["contexts"].items().empty());
+  const auto& first = (*contexts)["contexts"].items().front();
+  const auto measure = first["measure_id"].asString();
+  const int staff = std::stoi(first["staff_id"].asString().substr(6)) - 1;
+  const double x = first["x"].asNumber();
+  char* found = ns_session_context_at(s_, 0, staff, measure.c_str(), x);
+  ASSERT_NE(found, nullptr) << lastError();
+  auto one = navasync::parseJson(takeString(found));
+  ASSERT_TRUE(one);
+  EXPECT_EQ((*one)["contexts"].items().size(), 1u);
+  EXPECT_EQ((*one)["contexts"].items().front()["id"].asString(), first["id"].asString());
+  EXPECT_EQ(ns_session_recalculate_context(s_, 0), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_context_at(s_, 0, staff, "missing", x), nullptr);
+  EXPECT_NE(lastError(), "");
+  EXPECT_EQ(ns_session_context_at(s_, 0, staff, nullptr, x), nullptr);
+  EXPECT_EQ(ns_session_context_at(s_, 0, -1, measure.c_str(), x), nullptr);
+}
+
+TEST_F(CApi, DocumentSignatureExportIsValidJson) {
+  openScore();
+  const fs::path out = dir_ / "signature_document_export";
+  fs::remove_all(out);
+  EXPECT_EQ(ns_session_export_document(s_, out.string().c_str(), 0, 0), NS_ERR_STATE);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_export_document(s_, out.string().c_str(), 0, 0), NS_OK) << lastError();
+  for (const char* name : {"recognized_key_signatures.json", "recognized_time_signatures.json",
+                           "musical_context.json", "signature_recognition_report.json"}) {
+    std::ifstream in(out / name, std::ios::binary);
+    ASSERT_TRUE(in) << name;
+    std::stringstream text;
+    text << in.rdbuf();
+    auto parsed = navasync::parseJson(text.str());
+    ASSERT_TRUE(parsed) << name;
+    EXPECT_TRUE(fs::exists(out / "page-001" / "recognition" / name));
+  }
+  EXPECT_EQ(ns_session_export_document(nullptr, out.string().c_str(), 0, 0), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_export_document(s_, nullptr, 0, 0), NS_ERR_INVALID_ARGUMENT);
+}
+
+TEST_F(CApi, MultiPageSignatureExportUsesDocumentContext) {
+  if (!ns_pdf_supported()) GTEST_SKIP();
+  SyntheticScoreOptions options;
+  options.width = 900;
+  options.height = 650;
+  options.staves = 1;
+  options.spacing = 20;
+  options.first_staff_top = 200;
+  const auto score = generateScore(options);
+  navasync::test::PdfBuilder pdf;
+  for (int i = 0; i < 2; ++i)
+    pdf.addPage({score.image.cols * 72.0 / 200, score.image.rows * 72.0 / 200, 0, "", score.image});
+  const auto file = dir_ / "signature_pages.pdf";
+  writeBytes(file, pdf.build());
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 1, NS_STAGE_BARLINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  auto context = navasync::parseJson(takeString(ns_session_json(s_, 1, NS_JSON_MUSICAL_CONTEXT)));
+  ASSERT_TRUE(context);
+  ASSERT_FALSE((*context)["contexts"].items().empty());
+  const auto out = dir_ / "signature_multi_export";
+  fs::remove_all(out);
+  ASSERT_EQ(ns_session_export_document(s_, out.string().c_str(), 0, 0), NS_OK) << lastError();
+  std::ifstream in(out / "recognized_time_signatures.json");
+  std::stringstream text;
+  text << in.rdbuf();
+  auto parsed = navasync::parseJson(text.str());
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ((*parsed)["pages"].items().size(), 2u);
+  std::ifstream pageContext(out / "page-002" / "recognition" / "musical_context.json");
+  std::stringstream pageText;
+  pageText << pageContext.rdbuf();
+  auto exported = navasync::parseJson(pageText.str());
+  ASSERT_TRUE(exported);
+  EXPECT_EQ((*exported)["contexts"].items().size(), (*context)["contexts"].items().size());
+}
+
 TEST_F(CApi, LogDrainReturnsJson) {
   openScore();
   const std::string logs = takeString(ns_log_drain());

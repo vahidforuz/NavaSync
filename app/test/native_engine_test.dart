@@ -16,11 +16,17 @@ void main() {
   setUpAll(() async => fx = await Fixtures.create());
 
   test('library candidates contain no developer-specific absolute paths', () {
-    final c = nativeLibraryCandidates(environment: const {}, executable: '/opt/app/navasync_app', workingDir: '/w/x');
+    final c = nativeLibraryCandidates(
+      environment: const {},
+      executable: '/opt/app/navasync_app',
+      workingDir: '/w/x',
+    );
     expect(c.first, '/opt/app/lib/libnavasync_c.so');
     expect(c, contains('/w/x/build/default/bindings/c_api/libnavasync_c.so'));
     expect(c.last, 'libnavasync_c.so');
-    final explicit = nativeLibraryCandidates(environment: const {'NAVASYNC_LIBRARY': '/x/lib.so'});
+    final explicit = nativeLibraryCandidates(
+      environment: const {'NAVASYNC_LIBRARY': '/x/lib.so'},
+    );
     expect(explicit.first, '/x/lib.so');
   });
 
@@ -34,9 +40,15 @@ void main() {
   test('errors propagate as EngineException', () async {
     final e = NativeEngine.create();
     addTearDown(e.dispose);
-    await expectLater(e.open('/nonexistent/score.png'), throwsA(isA<EngineException>()));
+    await expectLater(
+      e.open('/nonexistent/score.png'),
+      throwsA(isA<EngineException>()),
+    );
     await expectLater(e.open(fx.corrupt), throwsA(isA<EngineException>()));
-    expect(() => e.setParameter('no.such.parameter', '1'), throwsA(isA<EngineException>()));
+    expect(
+      () => e.setParameter('no.such.parameter', '1'),
+      throwsA(isA<EngineException>()),
+    );
     expect(e.pageCount, 0);
   });
 
@@ -100,5 +112,59 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     await e.exportArtifacts(1, dir.path, debug: true);
     expect(File('${dir.path}/processed.png').existsSync(), isTrue);
+  });
+
+  test('Step 13 native results, lookup and document export', () async {
+    final e = NativeEngine.create();
+    addTearDown(e.dispose);
+    await e.open(fx.singlePage);
+    await e.runStep13(0);
+    final result = e.signatures(0);
+    expect(result.contexts, isNotEmpty);
+    final context = result.contexts.first;
+    final index = int.parse(context.staffId.substring(6)) - 1;
+    expect(e.contextAt(0, index, context.measureId, context.x).id, context.id);
+    e.recalculateContext(0);
+    expect(
+      () => e.contextAt(0, index, 'missing', context.x),
+      throwsA(isA<EngineException>()),
+    );
+    expect(e.contextIssues(0).every((c) => c.unresolved), isTrue);
+    final dir = await Directory.systemTemp.createTemp('navasync_signatures');
+    addTearDown(() => dir.delete(recursive: true));
+    await e.exportDocument(dir.path);
+    for (final name in [
+      'recognized_key_signatures.json',
+      'recognized_time_signatures.json',
+      'musical_context.json',
+      'signature_recognition_report.json',
+    ]) {
+      expect(File('${dir.path}/$name').existsSync(), isTrue);
+      expect(
+        File('${dir.path}/page-001/recognition/$name').existsSync(),
+        isTrue,
+      );
+    }
+  });
+
+  test('Step 13 multi-page document export', () async {
+    final e = NativeEngine.create();
+    addTearDown(e.dispose);
+    if (!e.pdfSupported) return;
+    await e.open(fx.multiPagePdf);
+    await e.runStep13(0);
+    await e.runStep13(1);
+    expect(e.musicalContexts(1), isNotEmpty);
+    final dir = await Directory.systemTemp.createTemp(
+      'navasync_signatures_pdf',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    await e.exportDocument(dir.path);
+    expect(
+      File('${dir.path}/page-002/recognition/musical_context.json')
+          .existsSync(),
+      isTrue,
+    );
+    expect(File('${dir.path}/musical_context.json').existsSync(), isTrue);
   });
 }

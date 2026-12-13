@@ -3,7 +3,11 @@
 
 enum Stage {
   import(1, 'Import', 'PDF and image import'),
-  preprocessing(2, 'Preprocessing', 'Greyscale, contrast, noise reduction, binarisation'),
+  preprocessing(
+    2,
+    'Preprocessing',
+    'Greyscale, contrast, noise reduction, binarisation',
+  ),
   deskew(3, 'Deskew', 'Skew and orientation correction'),
   staffDetection(4, 'Staff detection', 'Staff lines and staff geometry'),
   staffRemoval(5, 'Staff removal', 'Selective staff line removal'),
@@ -12,8 +16,16 @@ enum Stage {
   beamsFlags(8, 'Beams & flags', 'Beam and flag detection with stem links'),
   clefs(9, 'Clefs', 'Clef recognition and staff association'),
   rests(10, 'Rests', 'Rest detection and classification'),
-  accidentals(11, 'Accidental recognition', 'Accidental recognition and notehead association'),
-  barlines(12, 'Barline and Measure Detection', 'Barline detection, repeat dots and measure reconstruction');
+  accidentals(
+    11,
+    'Accidental recognition',
+    'Accidental recognition and notehead association',
+  ),
+  barlines(
+    12,
+    'Barline and Measure Detection',
+    'Barline detection, repeat dots and measure reconstruction',
+  );
 
   const Stage(this.id, this.label, this.description);
   final int id;
@@ -33,19 +45,19 @@ enum Stage {
 
   /// Name used in the engine's JSON ("staff_detection", ...).
   String get engineName => switch (this) {
-        Stage.import => 'import',
-        Stage.preprocessing => 'preprocessing',
-        Stage.deskew => 'deskew',
-        Stage.staffDetection => 'staff_detection',
-        Stage.staffRemoval => 'staff_removal',
-        Stage.noteheads => 'noteheads',
-        Stage.stems => 'stems',
-        Stage.beamsFlags => 'beams_flags',
-        Stage.clefs => 'clefs',
-        Stage.rests => 'rests',
-        Stage.accidentals => 'accidentals',
-        Stage.barlines => 'barlines',
-      };
+    Stage.import => 'import',
+    Stage.preprocessing => 'preprocessing',
+    Stage.deskew => 'deskew',
+    Stage.staffDetection => 'staff_detection',
+    Stage.staffRemoval => 'staff_removal',
+    Stage.noteheads => 'noteheads',
+    Stage.stems => 'stems',
+    Stage.beamsFlags => 'beams_flags',
+    Stage.clefs => 'clefs',
+    Stage.rests => 'rests',
+    Stage.accidentals => 'accidentals',
+    Stage.barlines => 'barlines',
+  };
 
   bool get isRecognition => id >= Stage.noteheads.id;
 }
@@ -66,18 +78,20 @@ enum StageState {
   final int code;
   final String label;
 
-  static StageState fromCode(int code) =>
-      StageState.values.firstWhere((s) => s.code == code, orElse: () => StageState.unavailable);
+  static StageState fromCode(int code) => StageState.values.firstWhere(
+    (s) => s.code == code,
+    orElse: () => StageState.unavailable,
+  );
   static StageState fromName(String name) => switch (name) {
-        'not_started' => StageState.notStarted,
-        'running' => StageState.running,
-        'completed' => StageState.completed,
-        'failed' => StageState.failed,
-        'cancelled' => StageState.cancelled,
-        'stale' => StageState.stale,
-        'restored' => StageState.restored,
-        _ => StageState.unavailable,
-      };
+    'not_started' => StageState.notStarted,
+    'running' => StageState.running,
+    'completed' => StageState.completed,
+    'failed' => StageState.failed,
+    'cancelled' => StageState.cancelled,
+    'stale' => StageState.stale,
+    'restored' => StageState.restored,
+    _ => StageState.unavailable,
+  };
 }
 
 enum RunMode {
@@ -96,23 +110,73 @@ enum CoordinateSpace { original, processed }
 enum ScoreView {
   original(0, 'Original score', Stage.import, CoordinateSpace.original),
   grayscale(1, 'Greyscale', Stage.preprocessing, CoordinateSpace.original),
-  normalized(2, 'Contrast normalised', Stage.preprocessing, CoordinateSpace.original),
+  normalized(
+    2,
+    'Contrast normalised',
+    Stage.preprocessing,
+    CoordinateSpace.original,
+  ),
   binary(3, 'Binarised', Stage.preprocessing, CoordinateSpace.original),
   deskewed(4, 'Deskewed', Stage.deskew, CoordinateSpace.processed),
   deskewedBinary(5, 'Deskewed binary', Stage.deskew, CoordinateSpace.processed),
-  staffOverlay(6, 'Staff detection', Stage.staffDetection, CoordinateSpace.processed),
-  staffMask(7, 'Staff line mask', Stage.staffRemoval, CoordinateSpace.processed),
-  staffRemoved(8, 'Staff removed', Stage.staffRemoval, CoordinateSpace.processed),
-  removalComparison(9, 'Removal comparison', Stage.staffRemoval, CoordinateSpace.processed),
-  noteheads(10, 'Notehead recognition', Stage.noteheads, CoordinateSpace.processed),
+  staffOverlay(
+    6,
+    'Staff detection',
+    Stage.staffDetection,
+    CoordinateSpace.processed,
+  ),
+  staffMask(
+    7,
+    'Staff line mask',
+    Stage.staffRemoval,
+    CoordinateSpace.processed,
+  ),
+  staffRemoved(
+    8,
+    'Staff removed',
+    Stage.staffRemoval,
+    CoordinateSpace.processed,
+  ),
+  removalComparison(
+    9,
+    'Removal comparison',
+    Stage.staffRemoval,
+    CoordinateSpace.processed,
+  ),
+  noteheads(
+    10,
+    'Notehead recognition',
+    Stage.noteheads,
+    CoordinateSpace.processed,
+  ),
   stems(11, 'Stem recognition', Stage.stems, CoordinateSpace.processed),
-  beamsFlags(12, 'Beam & flag recognition', Stage.beamsFlags, CoordinateSpace.processed),
+  beamsFlags(
+    12,
+    'Beam & flag recognition',
+    Stage.beamsFlags,
+    CoordinateSpace.processed,
+  ),
   clefs(13, 'Clef recognition', Stage.clefs, CoordinateSpace.processed),
   rests(14, 'Rest recognition', Stage.rests, CoordinateSpace.processed),
-  allSymbols(15, 'Combined recognition (engine render)', Stage.noteheads, CoordinateSpace.processed),
-  accidentals(16, 'Accidental recognition', Stage.accidentals, CoordinateSpace.processed),
+  allSymbols(
+    15,
+    'Combined recognition (engine render)',
+    Stage.noteheads,
+    CoordinateSpace.processed,
+  ),
+  accidentals(
+    16,
+    'Accidental recognition',
+    Stage.accidentals,
+    CoordinateSpace.processed,
+  ),
   barlines(17, 'Barline detection', Stage.barlines, CoordinateSpace.processed),
-  measures(18, 'Measure reconstruction', Stage.barlines, CoordinateSpace.processed);
+  measures(
+    18,
+    'Measure reconstruction',
+    Stage.barlines,
+    CoordinateSpace.processed,
+  );
 
   const ScoreView(this.code, this.label, this.requires, this.space);
   final int code;
@@ -122,7 +186,9 @@ enum ScoreView {
 
   /// Engine-rendered recognition overlays (as opposed to plain images on
   /// which the GUI draws its own interactive overlays).
-  bool get isEngineOverlay => code >= ScoreView.staffOverlay.code && code != staffMask.code &&
+  bool get isEngineOverlay =>
+      code >= ScoreView.staffOverlay.code &&
+      code != staffMask.code &&
       code != staffRemoved.code;
 }
 
@@ -138,10 +204,16 @@ abstract final class JsonKind {
   static const corrections = 7;
   static const correctionSet = 8; // navasync.correction_set/1
   static const accidentals = 9; // navasync.accidentals/1
-  static const accidentalAssociations = 10; // navasync.accidental_associations/1
+  static const accidentalAssociations =
+      10; // navasync.accidental_associations/1
   static const accidentalReport = 11; // navasync.accidental_report/1
   static const barlines = 12; // navasync.barlines/1
   static const measures = 13; // navasync.measures/1
   static const symbolMeasures = 14; // navasync.symbol_measures/1
   static const barlineReport = 15; // navasync.barline_report/1
+  static const keySignatures = 16;
+  static const timeSignatures = 17;
+  static const musicalContext = 18;
+  static const signatureReport = 19;
+  static const contextIssues = 20;
 }

@@ -44,7 +44,8 @@ namespace {
 
 /// Recognition outputs into `dir` (JSON always, overlays on request).
 Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::path& dir, bool overlays,
-                                 int firstMeasure, std::vector<std::filesystem::path>& written) {
+                                 int firstMeasure, const MusicalContextResolutionResult* documentContext,
+                                 std::vector<std::filesystem::path>& written) {
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
@@ -78,11 +79,11 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
   MeasureStructure measures;
   if (barlines) {
     measures = buildMeasures(r.graph, p.staves, p.deskew.transform, r.page_index, firstMeasure, firstMeasure == 1);
-    MusicalContextPage context_page{&p.staves, &measures, &r};
+    MusicalContextPage context_page{&p.staves, &measures, &r, &p.deskew.transform};
     auto context = MusicalContextResolver().resolve({context_page});
     if (!context) return context.error();
     // Rebuild from the current graph so exports reflect later corrections.
-    const auto& effective = *context;
+    const auto& effective = documentContext ? *documentContext : *context;
     const double ms = [&] {
       for (const auto& t : r.timings) {
         if (t.stage == "barlines") return t.elapsed_ms;
@@ -141,7 +142,8 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
 }  // namespace
 
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& p, const std::filesystem::path& dir,
-                                                              bool debug, bool overlays, int first_measure_index) {
+                                                              bool debug, bool overlays, int first_measure_index,
+                                                              const MusicalContextResolutionResult* context) {
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
@@ -162,7 +164,7 @@ Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& 
     written.push_back(path);
   }
   if (p.recognition.performed) {
-    if (auto st = writeRecognitionArtifacts(p, dir / "recognition", debug || overlays, first_measure_index, written); !st) {
+    if (auto st = writeRecognitionArtifacts(p, dir / "recognition", debug || overlays, first_measure_index, context, written); !st) {
       return st.error();
     }
   }
