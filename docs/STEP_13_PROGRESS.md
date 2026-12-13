@@ -2,6 +2,8 @@
 
 Branch `feature/13-key-time-signature` (from `feature/12-barline-measure-detection`, Step 12 = `653f791`).
 
+**Status (2026-12-12, final):** 13.1–13.4.4 are implemented and committed. Requirement-by-requirement evidence, the regression results and the remaining PARTIAL items are in `docs/STEP_13_VERIFICATION_REPORT.md`. The sections below are a chronological log; statements such as "Next" or "missing" in earlier sections are superseded by later ones.
+
 ## 13.1 Key signature recognition (native C++) — done
 
 ### Completed
@@ -219,3 +221,85 @@ On `tests/support/synthetic_score` pages the 4/4 is often overlapped by the firs
 - **72 dpi violin page:** staff detection finds 8 staves instead of 7, so no signature can be matched.
 - Additive and fractional meters remain unsupported. Rules 3 and 7 rely on Step 9–11 symbols.
 - The dataset is small and was not held out. These numbers are not production accuracy estimates.
+
+## 13.4.2 Graphical interface — commit `599b006`
+
+- Pages read and persist the Step 13 bundle (`signatureBundleKeys`, `ProjectPage.signatures`, optional). Later pages are re-read after an earlier page changes.
+- Pipeline: `_SignatureStepTile`, with states from `signatureStepStatus` (not executed, processing, completed, completed with warnings, failed) and native messages.
+- Overlays: 4 independent layers (key, time, musical context, signature warnings) drawn by `_paintSignatures`.
+  - Text labels give value, role, ✎ manual, ✓ verified, deleted and status, so color is not the only cue.
+  - `SignatureLegend` explains them with text samples.
+- Selection with `signatureAt`. `SignatureDetails` shows the full properties; the mode is shown as undetermined.
+- `MeasureContextDetails` shows per-staff context with inherited marking, changes and source chips (`goToSource`, across pages).
+- No context logic in Dart.
+- Tests: `app/test/signature_ui_test.dart`; existing tests adapted (lazy lists, clicks that now hit signatures, an explicit timeout for a slow export test).
+
+## 13.4.3 Manual correction and persistence — commit `9cf7200`
+
+**Design**
+
+- A correction is a symbol of type `key_signature` / `time_signature` in the corrected graph, so it reuses the existing editor, undo/redo, correction sets, projects and reconciliation.
+- `applySignatureCorrections` (`core/src/recognition/context/signature_corrections.cpp`) turns automatic occurrences plus corrections into the effective occurrences, inside `Session::effectiveRecognition`. Context and all exports follow it.
+- Overlap with half an interline of tolerance replaces automatic occurrences. `deleted` makes a tombstone.
+- Values are validated (`checkSignatureCorrection`, `validateGraph`). Unsupported meters are kept as entered with status unknown, and nothing is defaulted.
+
+**Localized recognition**
+
+- `ns_session_assist` actions `key_signature` / `time_signature` read a drawn region.
+- If nothing is read, the user enters the value (forced addition).
+
+**GUI**
+
+- Tools Add key signature (K) and Add time signature (T).
+- `SignatureDialog`: 15 keys plus unknown with both relative key names; numeric/common/cut/unknown; courtesy and repeated; staff; "takes effect" measure; verified.
+- Edit, Delete (confirmed; restorable), Verify and Correct association, in the options row and the inspector.
+
+**Tests**
+
+- `SignatureCorrections.*` (unit).
+- `CApi.SignatureCorrectionsDriveContextAndPersist`.
+- The `signature_ui_test.dart` correction workflow: dialog, undo/redo, delete, verify, add, project save and reopen, reprocessing, export.
+- C++ 431/431 and Flutter 77/77 at this commit.
+
+**Bugs found in the real application**
+
+- The localized time proposal always returned nothing: the system-support filter needs the other staves, which the region masks. Fixed with `TimeSignatureConfig::require_system_support`.
+- New toolbar icons were blank in the release bundle: the `release_bundle_linux-x64_assets` build stamp does not depend on `app.dill`, so the icon-font subset was stale. Delete the stamp after adding icons.
+
+## 13.4.4 Final verification
+
+**Changes**
+
+- Conflicting corrections of one place (different values) become ambiguous with a warning instead of being resolved by order (`SignatureCorrections.ConflictingCorrectionsAreNotResolvedSilently`).
+- The signature inspector shows the engine's effective position, and the measure context inspector lists the changes in the measure.
+- A backward-compatibility test for pre-Step-13 projects.
+- `docs/correction.md` documents the signature corrections (added in `9cf7200`).
+
+**Results**
+
+| Check | Result |
+|---|---|
+| C++ full | 432/432 (baseline 423) |
+| Focused, original regex | 107/107 (baseline 104) |
+| Focused, with corrections | 113/113 |
+| C ABI | 21/21 |
+| Flutter | 78/78 |
+| `flutter analyze` | Clean |
+| Linux release build | OK |
+
+- The evaluation metrics are unchanged from Phase B.
+- Bach manual-correction check: one key correction gives 18/36 measure contexts −3, preserved after reprocessing with no duplicates.
+
+**Acceptance**
+
+- Release application driven under WSLg (X11, XTEST input, `import -window` capture). Screenshots are in `docs/step13_acceptance/`.
+- Steps performed in the real app: 1–8, 11–13, 15–16 and 25.
+- Steps 9, 10, 14 and 17–24 are covered by automated GUI and C ABI tests only.
+
+**Remaining (PARTIAL / UNVERIFIED)**
+
+- No GUI move or resize of a signature region.
+- No "needs review" mark when reprocessing leaves nothing under a correction.
+- No per-member key accidental picker.
+- No sanitizer run.
+- Recognition limitations as listed in Phase B.

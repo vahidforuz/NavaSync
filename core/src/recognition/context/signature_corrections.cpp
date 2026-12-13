@@ -242,6 +242,36 @@ void applySignatureCorrections(SymbolRecognitionResult& r, const StaffDetectionR
   }
   times.insert(times.end(), addedTimes.begin(), addedTimes.end());
 
+  // --- conflicting corrections ---------------------------------------------
+  // Two kept corrections of one place with different values: neither is
+  // chosen silently. Both become ambiguous (context: unresolved) with a
+  // warning naming the other, until the user removes one.
+  auto overlapX = [](double a0, double a1, double b0, double b1) { return std::max(a0, b0) <= std::min(a1, b1); };
+  for (std::size_t i = 0; i < keys.size(); ++i) {
+    for (std::size_t j = i + 1; j < keys.size(); ++j) {
+      auto& a = keys[i];
+      auto& b = keys[j];
+      if (a.correction_id.empty() || b.correction_id.empty() || a.staff_index != b.staff_index) continue;
+      if (!overlapX(a.x_left, a.x_right, b.x_left, b.x_right) || (a.fifths == b.fifths && a.status == b.status)) continue;
+      a.status = b.status = KeySignatureStatus::kAmbiguous;
+      a.warnings.push_back("conflicts with correction " + b.id + " at the same place");
+      b.warnings.push_back("conflicts with correction " + a.id + " at the same place");
+    }
+  }
+  for (std::size_t i = 0; i < times.size(); ++i) {
+    for (std::size_t j = i + 1; j < times.size(); ++j) {
+      auto& a = times[i];
+      auto& b = times[j];
+      if (a.correction_id.empty() || b.correction_id.empty() || a.staff_index != b.staff_index) continue;
+      if (!overlapX(a.bounds.x, a.bounds.br().x, b.bounds.x, b.bounds.br().x) ||
+          (a.meter == b.meter && a.display == b.display && a.status == b.status))
+        continue;
+      a.status = b.status = TimeSignatureStatus::kAmbiguous;
+      a.warnings.push_back("conflicts with correction " + b.id + " at the same place");
+      b.warnings.push_back("conflicts with correction " + a.id + " at the same place");
+    }
+  }
+
   // --- order, roles of corrected occurrences, segments ----------------------
   std::stable_sort(keys.begin(), keys.end(), [](const KeySignature& a, const KeySignature& b) {
     return a.staff_index != b.staff_index ? a.staff_index < b.staff_index : a.x_left < b.x_left;

@@ -107,6 +107,16 @@ class SignatureDetails extends StatelessWidget {
     } else {
       return const SizedBox.shrink();
     }
+    // Where it takes effect, as resolved by the engine (context changes).
+    final page = s.current?.pageIndex ?? 0;
+    final changes = [
+      for (final c in s.currentSignatures?.changes ?? const <MusicalContextChange>[])
+        if (c.occurrenceId == 'P${page + 1}:$id') c
+    ];
+    if (changes.isNotEmpty) {
+      rows.add(('Effective position',
+          changes.map((c) => 'x ${c.effectiveX.toStringAsFixed(0)} (${c.applied ? 'applied' : 'not applied'}, ${c.role})').join('; ')));
+    }
     final editable = s.canCorrect;
     return Column(
       key: ValueKey('signature-details-$id'),
@@ -223,6 +233,13 @@ class MeasureContextDetails extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             child: Text('No context reported for this measure.', style: theme.textTheme.bodySmall),
           ),
+        if (sig.changes.any((ch) => contexts.any((c) => c.id == ch.contextId)))
+          PropertyTable(title: 'Changes in this measure', [
+            for (final ch in sig.changes)
+              if (contexts.any((c) => c.id == ch.contextId))
+                (ch.kind, '${ch.occurrenceId} · ${ch.role} · x ${ch.effectiveX.toStringAsFixed(0)}'
+                    '${ch.applied ? '' : ' · not applied'}${ch.warnings.isEmpty ? '' : ' · ⚠ ${ch.warnings.join('; ')}'}'),
+          ]),
         for (final c in contexts) ...[
           PropertyTable(title: '${c.staffId} · from x ${c.x.toStringAsFixed(0)}', [
             ('Status', c.status.replaceAll('_', ' ')),

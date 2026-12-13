@@ -524,3 +524,38 @@ TEST(SignatureCorrections, LocalizedKeyProposal) {
   EXPECT_EQ(empty->symbol.attribute("unknown"), 1);
   EXPECT_FALSE(proposeKeySignature(graph, staves, 3, {35, 95, 45, 90}));
 }
+
+TEST(SignatureCorrections, ConflictingCorrectionsAreNotResolvedSilently) {
+  Fixture f;
+  const int s0 = f.staff(0, 0);
+  f.system(0, {s0}, 2);
+  f.clef(s0, 2, "treble");
+  f.key(s0, 0, 20, 2);
+  f.time(s0, 0, 40, Meter{4, 4});
+  // Two verified corrections of the same key signature with different
+  // values, and two agreeing corrections of the time signature.
+  auto a = correction(SymbolType::kKeySignature, 1, s0, {18, 0, 14, 80}, {{"fifths", 3}});
+  auto b = correction(SymbolType::kKeySignature, 2, s0, {20, 0, 12, 80}, {{"fifths", -1}});
+  a.verified = b.verified = true;
+  f.recognition.graph.add(a);
+  f.recognition.graph.add(b);
+  f.recognition.graph.add(
+      correction(SymbolType::kTimeSignature, 3, s0, {38, 0, 16, 80}, {{"numerator", 3}, {"denominator", 4}}, "numeric"));
+  f.recognition.graph.add(
+      correction(SymbolType::kTimeSignature, 4, s0, {39, 0, 14, 80}, {{"numerator", 3}, {"denominator", 4}}, "numeric"));
+  applySignatureCorrections(f.recognition, f.staves);
+  const auto& keys = f.recognition.key_signatures.signatures;
+  ASSERT_EQ(keys.size(), 2u);
+  for (const auto& k : keys) {
+    EXPECT_EQ(k.status, KeySignatureStatus::kAmbiguous);
+    ASSERT_FALSE(k.warnings.empty());
+    EXPECT_NE(k.warnings.back().find("conflicts with correction"), std::string::npos);
+  }
+  for (const auto& t : f.recognition.time_signatures.signatures) EXPECT_EQ(t.status, TimeSignatureStatus::kRecognized);
+  const auto r = f.resolve();
+  const auto* c = at(r, f, s0, 1, 300);
+  ASSERT_NE(c, nullptr);
+  EXPECT_FALSE(c->fifths.has_value());  // neither value chosen silently
+  EXPECT_NE(c->status, ContextStatus::kResolved);
+  EXPECT_EQ(c->meter, (Meter{3, 4}));
+}
