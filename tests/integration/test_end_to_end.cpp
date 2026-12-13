@@ -212,11 +212,12 @@ TEST(EndToEnd, ArtifactsAreWrittenForDebugAndNormalMode) {
   ASSERT_TRUE(normal.ok());
   // processed.png, staff_geometry.json and (symbol recognition is enabled by
   // default) the three recognition JSON files, the three accidental JSON
-  // files and the four barline/measure JSON files; overlays only in debug
+  // files, four barline/measure and four signature/context JSON files; overlays only in debug
   // mode.
-  EXPECT_EQ(normal->size(), 12u);
+  EXPECT_EQ(normal->size(), 16u);
   for (const char* name : {"recognized_barlines.json", "recognized_measures.json", "symbol_measure_associations.json",
-                           "barline_recognition_report.json"}) {
+                           "barline_recognition_report.json", "recognized_key_signatures.json",
+                           "recognized_time_signatures.json", "musical_context.json", "signature_recognition_report.json"}) {
     EXPECT_TRUE(fs::exists(dir.path() / "normal" / "recognition" / name)) << name;
   }
   EXPECT_TRUE(fs::exists(dir.path() / "normal" / "recognition" / "recognized_accidentals.json"));

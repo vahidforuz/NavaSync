@@ -13,6 +13,7 @@
 #include "navasync/models/staff.hpp"
 #include "navasync/preprocessing/preprocessing.hpp"
 #include "navasync/recognition/symbol_recognition.hpp"
+#include "navasync/recognition/context/musical_context.hpp"
 #include "navasync/staff/staff_detection.hpp"
 #include "navasync/staff/staff_removal.hpp"
 
@@ -49,6 +50,9 @@ struct PageResult {
   /// Recognised symbols (deskewed coordinates; original coordinates in each
   /// symbol). `recognition.performed` is false when recognition is disabled.
   SymbolRecognitionResult recognition;
+  /// Derived from the corrected graph; may be recalculated without rerunning recognition.
+  MeasureStructure measures;
+  MusicalContextResolutionResult musical_context;
   /// Warnings of every stage, prefixed with the stage name.
   std::vector<std::string> warnings;
   double elapsed_ms = 0.0;
@@ -73,6 +77,11 @@ class OmrPipeline {
  private:
   PipelineConfig config_;
 };
+
+/// Rebuild measures and context from corrected page inputs. Recognition
+/// results and user corrections are read only; pages are processed in order.
+Status recalculateMusicalContexts(std::vector<PageResult>& pages, int first_measure_index = 1);
+Status recalculateMusicalContext(PageResult& page, int first_measure_index = 1);
 
 /// JSON description of a processed page: page metadata, preprocessing and
 /// deskew summary (with the coordinate transform), staff geometry (every

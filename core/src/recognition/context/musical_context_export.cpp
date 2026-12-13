@@ -1,0 +1,206 @@
+#include "navasync/recognition/context/musical_context.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <map>
+
+#include "navasync/io/json_writer.hpp"
+
+namespace navasync {
+namespace {
+
+std::string pageId(std::size_t i) { char s[32]; std::snprintf(s, sizeof(s), "page_%03zu", i + 1); return s; }
+std::string staffId(int i) { char s[32]; std::snprintf(s, sizeof(s), "staff_%03d", i + 1); return s; }
+std::string systemId(int i) { char s[32]; std::snprintf(s, sizeof(s), "system_%03d", i + 1); return s; }
+
+void strings(JsonWriter& w, std::string_view key, const std::vector<std::string>& values) {
+  w.key(key).beginArray();
+  for (const auto& value : values) w.value(value);
+  w.endArray();
+}
+
+void optString(JsonWriter& w, std::string_view key, const std::string& value) {
+  w.key(key);
+  if (value.empty()) w.null();
+  else w.value(value);
+}
+
+void optInt(JsonWriter& w, std::string_view key, std::optional<int> value) {
+  w.key(key);
+  if (value) w.value(*value);
+  else w.null();
+}
+
+void optMeter(JsonWriter& w, std::optional<Meter> meter, std::optional<TimeSignatureDisplay> display) {
+  w.key("time_signature");
+  if (!meter && !display) { w.null(); return; }
+  w.beginObject();
+  optInt(w, "numerator", meter ? std::optional<int>(meter->numerator) : std::nullopt);
+  optInt(w, "denominator", meter ? std::optional<int>(meter->denominator) : std::nullopt);
+  w.key("display_type");
+  if (display) w.value(toString(*display));
+  else w.null();
+  w.endObject();
+}
+
+void keyValue(JsonWriter& w, std::optional<int> fifths) {
+  w.key("key_signature");
+  if (!fifths) { w.null(); return; }
+  w.beginObject().field("fifths", *fifths);
+  w.key("mode").null();
+  w.key("alterations").beginObject();
+  static constexpr std::array<const char*, 7> sharps{"F", "C", "G", "D", "A", "E", "B"};
+  static constexpr std::array<const char*, 7> flats{"B", "E", "A", "D", "G", "C", "F"};
+  const auto& order = *fifths >= 0 ? sharps : flats;
+  for (int i = 0; i < std::abs(*fifths) && i < 7; ++i) w.field(order[static_cast<std::size_t>(i)], *fifths > 0 ? 1 : -1);
+  w.endObject().endObject();
+}
+
+const Measure* measureAt(const MusicalContextPage& page, int staff, double x) {
+  if (!page.measures) return nullptr;
+  for (const auto& m : page.measures->measures) {
+    if (std::find(m.staves.begin(), m.staves.end(), staff) != m.staves.end() &&
+        x >= m.left.left - 1 && x <= m.right.right + 1) return &m;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+std::string recognizedKeySignaturesToJson(const MusicalContextPage& page, int indent) {
+  JsonWriter w(indent);
+  w.beginObject().field("format", "navasync.key_signatures/1");
+  const std::size_t p = page.measures ? page.measures->page_index : 0;
+  w.field("page_id", pageId(p)).key("signatures").beginArray();
+  if (page.recognition) for (const auto& k : page.recognition->key_signatures.signatures) {
+    w.beginObject().field("id", k.id).field("page_id", pageId(p));
+    w.field("staff_id", staffId(k.staff_index)).field("system_id", systemId(k.system_index));
+    const Measure* m = measureAt(page, k.staff_index, k.x_left);
+    optString(w, "measure_id", m ? m->id : std::string());
+    w.field("x_left", k.x_left, 1).field("x_right", k.x_right, 1);
+    optInt(w, "fifths", k.fifths);
+    keyValue(w, k.fifths);
+    w.field("status", toString(k.status)).field("role", toString(k.role));
+    w.field("implicit", k.implicit).field("confirmed_zero", !k.implicit && k.status == KeySignatureStatus::kRecognized && k.fifths == 0);
+    w.field("cancelled", k.cancelled).field("clef", k.clef).field("anchor", k.anchor);
+    w.field("score", k.score, 3).field("user_confirmed", k.user_confirmed);
+    w.key("members").beginArray();
+    for (const auto& id : k.members) w.value(id.str());
+    w.endArray().key("cancellations").beginArray();
+    for (const auto& id : k.cancellations) w.value(id.str());
+    w.endArray().key("alternatives").beginArray();
+    for (const auto& [f, score] : k.alternatives) w.beginObject().field("fifths", f).field("score", score, 3).endObject();
+    w.endArray();
+    strings(w, "warnings", k.warnings);
+    w.endObject();
+  }
+  w.endArray().endObject();
+  return w.str();
+}
+
+std::string recognizedTimeSignaturesToJson(const MusicalContextPage& page, int indent) {
+  JsonWriter w(indent);
+  w.beginObject().field("format", "navasync.time_signatures/1");
+  const std::size_t p = page.measures ? page.measures->page_index : 0;
+  w.field("page_id", pageId(p)).key("signatures").beginArray();
+  if (page.recognition) {
+    TimeSignatureResult times = page.recognition->time_signatures;
+    if (page.measures) associateTimeSignatures(times, *page.measures);
+    for (const auto& t : times.signatures) {
+      w.beginObject().field("id", t.id).field("page_id", pageId(p));
+      w.field("staff_id", staffId(t.staff_index)).field("system_id", systemId(t.system_index));
+      optString(w, "measure_id", t.measure_id);
+      w.field("measure_index", t.measure_index).field("x", t.bounds.x).field("width", t.bounds.width);
+      w.field("status", toString(t.status)).field("role", toString(t.role));
+      optMeter(w, t.meter, t.display);
+      w.field("score", t.score, 3);
+      w.key("digits").beginArray();
+      for (const auto& d : t.digits) {
+        w.beginObject().field("upper", d.upper).field("x", d.bounds.x).field("score", d.score, 3);
+        optInt(w, "value", d.value);
+        w.key("alternatives").beginArray();
+        for (const auto& [n, score] : d.alternatives) w.beginObject().field("digit", n).field("score", score, 3).endObject();
+        w.endArray().endObject();
+      }
+      w.endArray().key("alternatives").beginArray();
+      for (const auto& [meter, score] : t.alternatives)
+        w.beginObject().field("numerator", meter.numerator).field("denominator", meter.denominator).field("score", score, 3).endObject();
+      w.endArray().key("conflicts").beginArray();
+      for (const auto& id : t.conflicts) w.value(id.str());
+      w.endArray();
+      strings(w, "warnings", t.warnings);
+      w.endObject();
+    }
+  }
+  w.endArray().endObject();
+  return w.str();
+}
+
+std::string musicalContextToJson(const MusicalContextResolutionResult& result, int indent) {
+  JsonWriter w(indent);
+  w.beginObject().field("format", "navasync.musical_context/1");
+  w.key("contexts").beginArray();
+  for (const auto& c : result.contexts) {
+    w.beginObject().field("id", c.id).field("page_id", pageId(c.page_index));
+    w.field("system_id", systemId(c.system_index)).field("staff_id", staffId(c.staff_index));
+    w.field("measure_id", c.measure_id).field("logical_measure_index", c.logical_measure_index);
+    w.field("x", c.x, 1).field("context_status", toString(c.status));
+    w.key("clef");
+    if (c.clef) w.value(*c.clef);
+    else w.null();
+    keyValue(w, c.fifths);
+    optMeter(w, c.meter, c.display);
+    optString(w, "clef_source", c.clef_source);
+    optString(w, "key_source", c.key_source);
+    optString(w, "time_source", c.time_source);
+    optString(w, "clef_provenance", c.clef_provenance);
+    optString(w, "key_provenance", c.key_provenance);
+    optString(w, "time_provenance", c.time_provenance);
+    strings(w, "conflicts", c.conflicts);
+    strings(w, "warnings", c.warnings);
+    w.endObject();
+  }
+  w.endArray().key("changes").beginArray();
+  for (const auto& ch : result.changes) {
+    w.beginObject().field("context_id", ch.context_id).field("kind", ch.kind);
+    w.field("occurrence_id", ch.occurrence_id).field("role", ch.role);
+    w.field("graphical_x", ch.graphical_x, 1).field("effective_x", ch.effective_x, 1);
+    w.field("applied", ch.applied);
+    strings(w, "warnings", ch.warnings);
+    w.endObject();
+  }
+  w.endArray();
+  strings(w, "warnings", result.warnings);
+  w.endObject();
+  return w.str();
+}
+
+std::string signatureRecognitionReportToJson(const MusicalContextPage& page,
+                                             const MusicalContextResolutionResult& result, int indent) {
+  JsonWriter w(indent);
+  w.beginObject().field("format", "navasync.signature_report/1");
+  const std::size_t p = page.measures ? page.measures->page_index : 0;
+  w.field("page_id", pageId(p));
+  w.field("key_occurrences", static_cast<std::uint64_t>(page.recognition ? page.recognition->key_signatures.signatures.size() : 0));
+  w.field("time_occurrences", static_cast<std::uint64_t>(page.recognition ? page.recognition->time_signatures.signatures.size() : 0));
+  std::map<std::string, int> counts;
+  for (const auto& c : result.contexts) if (c.page_index == p) ++counts[std::string(toString(c.status))];
+  w.key("context_status_counts").beginObject();
+  for (const auto& [name, count] : counts) w.field(name, count);
+  w.endObject();
+  if (page.recognition) {
+    strings(w, "key_warnings", page.recognition->key_signatures.warnings);
+    strings(w, "time_warnings", page.recognition->time_signatures.warnings);
+    w.key("rejected_time_candidates").beginArray();
+    for (const auto& c : page.recognition->time_signatures.rejected)
+      w.beginObject().field("staff_id", staffId(c.staff_index)).field("x", c.bounds.x).field("reason", c.rejection).endObject();
+    w.endArray();
+  }
+  strings(w, "resolution_warnings", result.warnings);
+  w.endObject();
+  return w.str();
+}
+
+}  // namespace navasync

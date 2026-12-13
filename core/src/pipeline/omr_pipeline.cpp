@@ -70,6 +70,9 @@ Result<PageResult> OmrPipeline::processPage(const Page& page) const {
     for (const auto& w : out.recognition.warnings) out.warnings.push_back("recognition: " + w);
   }
   out.recognition.page_index = out.page_index;
+  if (out.recognition.performed && config_.recognition.barlines) {
+    if (auto context = recalculateMusicalContext(out); !context) return prefix("musical context", context.error());
+  }
 
   out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   NAVASYNC_LOG(kInfo, "pipeline", "page " << out.page_index << ": " << out.staves.staves.size() << " staves, "
@@ -107,7 +110,46 @@ Result<std::vector<PageResult>> OmrPipeline::processDocument(const Document& doc
     }
     results.push_back(std::move(r).value());
   }
+  if (auto context = recalculateMusicalContexts(results); !context) return context.error();
   return results;
+}
+
+Status recalculateMusicalContexts(std::vector<PageResult>& pages, int first_measure_index) {
+  if (first_measure_index < 1) return makeError(ErrorCode::kInvalidArgument, "context: first measure index must be positive");
+  int next = first_measure_index;
+  std::vector<MusicalContextPage> inputs;
+  for (auto& page : pages) {
+    page.musical_context = {};
+    if (!page.recognition.performed) continue;
+    page.measures = buildMeasures(page.recognition.graph, page.staves, page.deskew.transform,
+                                  page.page_index, next, next == 1);
+    next += static_cast<int>(page.measures.measures.size());
+    inputs.push_back({&page.staves, &page.measures, &page.recognition});
+  }
+  auto result = MusicalContextResolver().resolve(inputs);
+  if (!result) return result.error();
+  for (auto& page : pages) {
+    page.musical_context.warnings = result->warnings;
+    for (const auto& c : result->contexts) if (c.page_index == page.page_index) page.musical_context.contexts.push_back(c);
+    for (const auto& ch : result->changes) {
+      if (ch.occurrence_id.rfind("P" + std::to_string(page.page_index + 1) + ":", 0) == 0)
+        page.musical_context.changes.push_back(ch);
+    }
+    page.musical_context.rebuildIndex();
+  }
+  return okStatus();
+}
+
+Status recalculateMusicalContext(PageResult& page, int first_measure_index) {
+  if (first_measure_index < 1) return makeError(ErrorCode::kInvalidArgument, "context: first measure index must be positive");
+  page.musical_context = {};
+  if (!page.recognition.performed) return okStatus();
+  page.measures = buildMeasures(page.recognition.graph, page.staves, page.deskew.transform,
+                                page.page_index, first_measure_index, first_measure_index == 1);
+  auto result = MusicalContextResolver().resolve({{&page.staves, &page.measures, &page.recognition}});
+  if (!result) return result.error();
+  page.musical_context = std::move(result).value();
+  return okStatus();
 }
 
 Result<std::vector<PageResult>> OmrPipeline::processFile(const std::filesystem::path& path,

@@ -257,15 +257,16 @@ TEST(AccidentalPipeline, EditingClassGeometryContextAndLinksWithUndoRedo) {
     }
   }
   ASSERT_NE(otherHead, nullptr);
+  const SymbolId otherHeadId = otherHead->id;
   ASSERT_TRUE(apply(R"({"op":"relate","from":)" + sid + R"(,"to":")" + head.str() + R"("})"));
   // A second notehead for the same accidental needs an explicit replace.
   EXPECT_FALSE(applyEditRequest(e, R"({"operations":[{"op":"relate","from":)" + sid + R"(,"to":")" +
-                                       otherHead->id.str() + R"("}]})"));
-  ASSERT_TRUE(apply(R"({"op":"relate","from":)" + sid + R"(,"to":")" + otherHead->id.str() + R"(","replace":true})"));
+                                       otherHeadId.str() + R"("}]})"));
+  ASSERT_TRUE(apply(R"({"op":"relate","from":)" + sid + R"(,"to":")" + otherHeadId.str() + R"(","replace":true})"));
   int links = 0;
   for (const auto& x : e.graph().relationshipsOf(id)) links += x.kind == RelationshipKind::kAccidentalNotehead ? 1 : 0;
   EXPECT_EQ(links, 1);  // the old link and any ambiguous alternative are gone
-  EXPECT_EQ(linkedHead(e.graph(), id), otherHead->id);
+  EXPECT_EQ(linkedHead(e.graph(), id), otherHeadId);
   const SymbolRelationship* rel = accidentalLink(e.graph(), id);
   ASSERT_NE(rel, nullptr);
   EXPECT_TRUE(rel->manual);

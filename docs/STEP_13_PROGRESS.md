@@ -76,7 +76,7 @@ Branch `feature/13-key-time-signature` (from `feature/12-barline-measure-detecti
   - signatures split across a line break;
   - non-standard (Bartók-style) signatures;
   - mixed sharps and flats → the group ends at the first type change.
-- No JSON export, overlay, C ABI or GUI yet.
+- At the end of 13.1 there was no JSON export, overlay, C ABI or GUI. Native JSON export was added in 13.3.
 
 ## 13.2 Time signature recognition (native C++) — done
 
@@ -103,14 +103,22 @@ Branch `feature/13-key-time-signature` (from `feature/12-barline-measure-detecti
 ### Known limitations
 - Prototypes are Hershey fonts; engraved music-font digits are untested on real scans (only one real page, with a C).
 - Digits merged with neighbouring symbols (gap < 0.25 d) or broken by heavy staff-line removal can fail; additive (3+2/8) and fractional signatures are not supported.
-- Measure association is an API only; not yet called by the pipeline/exports.
+- At the end of 13.2 measure association was an API only; 13.3 now uses it in the resolver and exports.
 
-## Remaining (13.3+)
-1. Musical context: key, time and clef per measure; carry key/meter across pages (`initial_fifths`, `initial`); call `associateTimeSignatures` in the pipeline.
-2. Exports, JSON, overlays.
-3. C ABI, Dart FFI, Flutter GUI.
-4. Manual key/time signature correction.
-5. Evaluation (label key and time signatures in the generator / real annotations).
+## 13.3 Musical context reconstruction (native C++) — done
 
-## Next task
-13.3: musical context reconstruction — per-measure clef/key/meter from `KeySignatureResult`, `TimeSignatureResult` and `MeasureStructure`, carried across pages, with `key_signature.json` / `time_signature.json` export.
+- `MusicalContextResolver` derives measure-start and intra-measure contexts from corrected graph clefs, Step 13.1 keys, Step 13.2 times and Step 12 logical measures. `contextAt(page, staff, measure, x)` uses an indexed lookup. Inputs are read only; `recalculateMusicalContext(s)` rebuilds measures and contexts after corrections.
+- Values carry across measures, systems and pages by established staff slot. Uncertain or changed staff grouping stops automatic carry. Established logical grand-staff measures supply missing key/meter evidence without overriding an explicit unknown; differing values remain conflicting.
+- Graphical occurrences and effective changes are separate. Repeats/restatements do not change context; courtesy signatures take effect at the next system unless an explicit restatement conflicts. Intra-measure clef changes take effect at their position. Resolved, inherited, partial, unknown, ambiguous and conflicting states are explicit.
+- A written cancellation to zero is confirmed; Step 13.1's *implicit* zero is not treated as confirmed evidence. Key alterations follow the seven pitch classes across octaves, without inferring mode. Unknown meters never default to 4/4. Numeric/common/cut display types and page-qualified source IDs are retained.
+- Native exports: `recognized_key_signatures.json`, `recognized_time_signatures.json`, `musical_context.json`, `signature_recognition_report.json`. `processDocument` resolves across pages; independent `writePageArtifacts` calls re-resolve their current corrected page, so their standalone context file cannot include prior-page carry. A document caller can export `PageResult::musical_context` directly.
+
+### Files and tests
+- New: `core/include/navasync/recognition/context/musical_context.hpp`, `core/src/recognition/context/musical_context.cpp`, `musical_context_export.cpp`, `tests/unit/test_musical_context.cpp`.
+- Updated: `core/CMakeLists.txt`, `core/include/navasync/pipeline/omr_pipeline.hpp`, `core/src/pipeline/omr_pipeline.cpp`, `core/src/pipeline/artifacts.cpp`, `tests/CMakeLists.txt`, `tests/integration/test_end_to_end.cpp`, `tests/integration/test_accidental_pipeline.cpp` (test now retains an ID across graph edits).
+- 13 focused context tests; C++ build succeeded. Full regression suite: **420/420 passed** (baseline 407/407).
+- Commit pending: this environment mounts `.git` read only; `git add` cannot create `.git/index.lock`. Commit the current Step 13.3 worktree with `feat(omr): implement musical context reconstruction and propagation` when repository metadata is writable.
+
+### Remaining limitations and Step 13.4
+- Cross-page staff correspondence uses established staff slot and count; instrument identity and unusual changes in staff layout remain unresolved. Independent page artifact export has no earlier-page context.
+- Step 13.4: interactive key/time signature correction, correction-aware document export and overlays, C ABI/Dart FFI/Flutter integration, and final end-to-end verification. Broader recognition accuracy evaluation remains separate. No pitch, duration, MusicXML or Step 14 work is included.

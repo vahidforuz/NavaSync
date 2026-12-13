@@ -5,6 +5,7 @@
 
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "navasync/recognition/measure/measure.hpp"
+#include "navasync/recognition/context/musical_context.hpp"
 
 namespace navasync {
 
@@ -77,6 +78,11 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
   MeasureStructure measures;
   if (barlines) {
     measures = buildMeasures(r.graph, p.staves, p.deskew.transform, r.page_index, firstMeasure, firstMeasure == 1);
+    MusicalContextPage context_page{&p.staves, &measures, &r};
+    auto context = MusicalContextResolver().resolve({context_page});
+    if (!context) return context.error();
+    // Rebuild from the current graph so exports reflect later corrections.
+    const auto& effective = *context;
     const double ms = [&] {
       for (const auto& t : r.timings) {
         if (t.stage == "barlines") return t.elapsed_ms;
@@ -88,6 +94,10 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
         {"recognized_measures.json", recognizedMeasuresToJson(measures)},
         {"symbol_measure_associations.json", symbolMeasureAssociationsToJson(measures)},
         {"barline_recognition_report.json", barlineReportToJson(r.graph, &r.barlines, measures, ms)},
+        {"recognized_key_signatures.json", recognizedKeySignaturesToJson(context_page)},
+        {"recognized_time_signatures.json", recognizedTimeSignaturesToJson(context_page)},
+        {"musical_context.json", musicalContextToJson(effective)},
+        {"signature_recognition_report.json", signatureRecognitionReportToJson(context_page, effective)},
     };
     for (const auto& [name, text] : bar) {
       if (auto st = writeText(dir / name, text); !st) return st;
