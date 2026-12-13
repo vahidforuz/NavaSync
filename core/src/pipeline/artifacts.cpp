@@ -45,7 +45,7 @@ namespace {
 /// Recognition outputs into `dir` (JSON always, overlays on request).
 Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::path& dir, bool overlays,
                                  int firstMeasure, const MusicalContextResolutionResult* documentContext,
-                                 std::vector<std::filesystem::path>& written) {
+                                 bool pitches, bool durations, std::vector<std::filesystem::path>& written) {
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
@@ -105,6 +105,62 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
       written.push_back(dir / name);
     }
   }
+  // Step 15: pitch interpretation, derived from the current graph with the
+  // document context when given.
+  PitchInterpretation pitch;
+  DurationInterpretation duration;
+  const bool pitched = barlines && pitches;
+  const bool timed = pitched && durations;
+  // Step 16: augmentation dots (also manual ones).
+  const bool dotsRan =
+      std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kAugmentationDots) != r.stages_run.end();
+  const bool dotted = dotsRan || r.graph.count(SymbolType::kAugmentationDot) > 0;
+  if (dotted) {
+    const auto path = dir / "recognized_augmentation_dots.json";
+    if (auto st = writeText(path, augmentationDotsToJson(r.graph, r.page_index, dotsRan ? &r.augmentation_dots : nullptr));
+        !st) {
+      return st;
+    }
+    written.push_back(path);
+  }
+  if (pitched) {
+    PitchInterpretationConfig pc;
+    pc.ledger_evidence_expected =
+        std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kLedgerLines) != r.stages_run.end();
+    auto context = MusicalContextResolver().resolve({MusicalContextPage{&p.staves, &measures, &r, &p.deskew.transform}});
+    if (!context) return context.error();
+    const MusicalContextResolutionResult* effective = documentContext ? documentContext : &*context;
+    auto interpreted = interpretPitches(r.graph, p.staves, p.deskew.transform, r.page_index, measures, effective, pc);
+    if (!interpreted) return interpreted.error();
+    pitch = std::move(interpreted).value();
+    // Step 16 fills the note durations before interpreted_notes.json is written.
+    if (durations) {
+      auto durationResult = interpretDurations(r.graph, p.staves, r.page_index, measures, effective, pitch);
+      if (!durationResult) return durationResult.error();
+      duration = std::move(durationResult).value();
+      const std::vector<std::pair<std::string, std::string>> dur{
+          {"interpreted_rests.json", interpretedRestsToJson(duration)},
+          {"duration_candidates.json", durationCandidatesToJson(pitch, duration)},
+          {"duration_recognition_report.json", durationReportToJson(pitch, duration)},
+          {"measure_rhythm_report.json", measureRhythmReportToJson(duration)},
+          {"musical_data.json", musicalDataToJson(p.staves, measures, effective, pitch, duration)},
+      };
+      for (const auto& [name, text] : dur) {
+        if (auto st = writeText(dir / name, text); !st) return st;
+        written.push_back(dir / name);
+      }
+    }
+    const std::vector<std::pair<std::string, std::string>> pit{
+        {"interpreted_notes.json", interpretedNotesToJson(pitch)},
+        {"pitch_candidates.json", pitchCandidatesToJson(pitch)},
+        {"pitch_recognition_report.json", pitchReportToJson(pitch)},
+        {"interpretation_report.json", interpretationReportToJson(pitch, effective)},
+    };
+    for (const auto& [name, text] : pit) {
+      if (auto st = writeText(dir / name, text); !st) return st;
+      written.push_back(dir / name);
+    }
+  }
   // Step 14: ledger lines and extended staff geometry, derived from the
   // current (corrected) graph.
   const bool ledgers =
@@ -147,6 +203,7 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
         break;
       case RecognitionStage::kBarlines: break;  // below (also for manual barlines)
       case RecognitionStage::kLedgerLines: break;  // below (also for manual ledger lines)
+      case RecognitionStage::kAugmentationDots: break;  // below (also for manual dots)
     }
   }
   if (barlines) {
@@ -156,6 +213,12 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
   if (ledgers) {
     images.emplace_back("14_ledger_lines.png", drawLedgerLineOverlay(bg, r, geometry));
     images.emplace_back("14_extended_staff_geometry.png", drawExtendedStaffGeometryOverlay(bg, p.staves, geometry));
+  }
+  if (pitched) images.emplace_back("15_pitch_interpretation.png", drawPitchOverlay(bg, pitch, r.interline));
+  if (timed) images.emplace_back("16_duration_interpretation.png", drawDurationOverlay(bg, pitch, duration, r.interline));
+  if (dotted) {
+    images.emplace_back("16_augmentation_dots.png",
+                        drawAugmentationDotOverlay(bg, r.graph, dotsRan ? &r.augmentation_dots : nullptr));
   }
   images.emplace_back("all_detected_symbols.png", drawSymbolOverlay(bg, r));
   for (auto& [name, img] : images) {
@@ -170,7 +233,8 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
 
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& p, const std::filesystem::path& dir,
                                                               bool debug, bool overlays, int first_measure_index,
-                                                              const MusicalContextResolutionResult* context) {
+                                                              const MusicalContextResolutionResult* context,
+                                                              bool pitches, bool durations) {
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   if (ec) return makeError(ErrorCode::kIoError, "cannot create " + dir.string() + ": " + ec.message());
@@ -191,7 +255,8 @@ Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& 
     written.push_back(path);
   }
   if (p.recognition.performed) {
-    if (auto st = writeRecognitionArtifacts(p, dir / "recognition", debug || overlays, first_measure_index, context, written); !st) {
+    if (auto st = writeRecognitionArtifacts(p, dir / "recognition", debug || overlays, first_measure_index, context,
+                                            pitches, durations, written); !st) {
       return st.error();
     }
   }

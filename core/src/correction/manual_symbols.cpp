@@ -210,6 +210,7 @@ void deriveAttributes(MusicalSymbol& s, const StaffDetectionResult& staves, cons
     case SymbolType::kBarline: deriveBarline(s, staves, keep); break;
     case SymbolType::kLedgerLine: deriveLedgerLineAttributes(s, staves); break;
     case SymbolType::kRepeatDot:
+    case SymbolType::kAugmentationDot:
       if (staff) set("staff_step", staff->stepAt(s.center.y, s.center.x));
       else erase("staff_step");
       break;

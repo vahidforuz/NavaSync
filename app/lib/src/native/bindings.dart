@@ -9,7 +9,12 @@ import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
 const int kExpectedAbiVersion =
-    5; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
+    8; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
+// 6: pitch interpretation (stage 14, view 21, JSON 26-29, note pitch,
+//    pitch correction, recalculation)
+// 7: augmentation dots and durations (stage 15, views 22-23, JSON 30-35,
+//    event duration, duration correction, recalculation)
+// 8: MusicXML preview (step 16.5: preview_musicxml, export_preview)
 
 /// ns_status values.
 abstract final class NsStatus {
@@ -116,6 +121,18 @@ typedef _Edit = int Function(
   Pointer<Utf8>,
   Pointer<Pointer<Utf8>>,
 );
+typedef _ExportPreviewC = Int32 Function(
+  Pointer<NsSession>,
+  Int32,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+);
+typedef _ExportPreview = int Function(
+  Pointer<NsSession>,
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+);
 typedef _UndoC = Int32 Function(
   Pointer<NsSession>,
   Int32,
@@ -133,6 +150,16 @@ typedef _RecalcLedger = int Function(
   int,
   int,
   Pointer<Pointer<Utf8>>,
+);
+typedef _NotePitchC = Pointer<Utf8> Function(
+  Pointer<NsSession>,
+  Int32,
+  Pointer<Utf8>,
+);
+typedef _NotePitch = Pointer<Utf8> Function(
+  Pointer<NsSession>,
+  int,
+  Pointer<Utf8>,
 );
 typedef _ImportC = Int32 Function(Pointer<NsSession>, Int32, Pointer<Utf8>);
 typedef _Import = int Function(Pointer<NsSession>, int, Pointer<Utf8>);
@@ -265,6 +292,31 @@ class NavaSyncBindings {
           .lookupFunction<_RecalcLedgerC, _RecalcLedger>(
             'ns_session_recalculate_ledger_lines',
           ),
+      sessionNotePitch = library.lookupFunction<_NotePitchC, _NotePitch>(
+        'ns_session_note_pitch',
+      ),
+      sessionPitchCorrection = library.lookupFunction<_EditC, _Edit>(
+        'ns_session_pitch_correction',
+      ),
+      sessionRecalculatePitches = library.lookupFunction<_UndoC, _Undo>(
+        'ns_session_recalculate_pitches',
+      ),
+      sessionEventDuration = library.lookupFunction<_NotePitchC, _NotePitch>(
+        'ns_session_event_duration',
+      ),
+      sessionDurationCorrection = library.lookupFunction<_EditC, _Edit>(
+        'ns_session_duration_correction',
+      ),
+      sessionRecalculateDurations = library.lookupFunction<_UndoC, _Undo>(
+        'ns_session_recalculate_durations',
+      ),
+      sessionPreviewMusicXml = library.lookupFunction<_EditC, _Edit>(
+        'ns_session_preview_musicxml',
+      ),
+      sessionExportPreview = library
+          .lookupFunction<_ExportPreviewC, _ExportPreview>(
+            'ns_session_export_preview',
+          ),
       sessionExportDocument = library
           .lookupFunction<_ExportDocumentC, _ExportDocument>(
             'ns_session_export_document',
@@ -310,6 +362,14 @@ class NavaSyncBindings {
   final _ContextAt sessionContextAt;
   final _Page sessionRecalculateContext;
   final _RecalcLedger sessionRecalculateLedgerLines;
+  final _NotePitch sessionNotePitch;
+  final _Edit sessionPitchCorrection;
+  final _Undo sessionRecalculatePitches;
+  final _NotePitch sessionEventDuration;
+  final _Edit sessionDurationCorrection;
+  final _Undo sessionRecalculateDurations;
+  final _Edit sessionPreviewMusicXml;
+  final _ExportPreview sessionExportPreview;
   final _ExportDocument sessionExportDocument;
   final _Edit sessionEdit;
   final _Undo sessionUndo;

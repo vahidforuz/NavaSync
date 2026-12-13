@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <deque>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -41,6 +42,8 @@ const char* stageName(int stage) {
     case NS_STAGE_ACCIDENTALS: return "accidentals";
     case NS_STAGE_BARLINES: return "barlines";
     case NS_STAGE_LEDGER_LINES: return "ledger_lines";
+    case NS_STAGE_PITCH: return "pitch";
+    case NS_STAGE_DURATION: return "duration";
     default: return "unknown";
   }
 }
@@ -64,7 +67,12 @@ const char* stateName(int state) {
 /// remove noteheads inside clefs, rests ignore recognised ink).
 std::vector<RecognitionStage> recognitionStagesUpTo(int stage) {
   std::vector<RecognitionStage> out;
-  for (int s = NS_STAGE_NOTEHEADS; s <= stage; ++s) out.push_back(static_cast<RecognitionStage>(s - NS_STAGE_NOTEHEADS));
+  for (int s = NS_STAGE_NOTEHEADS; s <= std::min(stage, static_cast<int>(NS_STAGE_LEDGER_LINES)); ++s) {
+    out.push_back(static_cast<RecognitionStage>(s - NS_STAGE_NOTEHEADS));
+  }
+  // The pitch stage (14) detects nothing; the duration stage (15) adds the
+  // augmentation dots.
+  if (stage >= NS_STAGE_DURATION) out.push_back(RecognitionStage::kAugmentationDots);
   return out;
 }
 
@@ -90,6 +98,9 @@ int requiredStageForView(int view) {
     case NS_VIEW_MEASURES: return NS_STAGE_BARLINES;
     case NS_VIEW_LEDGER_LINES:
     case NS_VIEW_EXTENDED_STAFF: return NS_STAGE_LEDGER_LINES;
+    case NS_VIEW_PITCH: return NS_STAGE_PITCH;
+    case NS_VIEW_DURATION:
+    case NS_VIEW_AUGMENTATION_DOTS: return NS_STAGE_DURATION;
     case NS_VIEW_ALL_SYMBOLS: return NS_STAGE_NOTEHEADS;
     default: return -1;
   }
@@ -148,7 +159,10 @@ CorrectionSet currentCorrections(const PageData& d) {
 }
 
 int recognitionStageOf(const PageData& d) {
-  for (int s = kStageCount; s >= NS_STAGE_NOTEHEADS; --s) {
+  // The duration stage (15) is the last recognition stage (dots); the pitch
+  // stage (14) derives its results and has no recognition result.
+  if (d.stages[NS_STAGE_DURATION].state == NS_STATE_COMPLETED) return NS_STAGE_DURATION;
+  for (int s = NS_STAGE_LEDGER_LINES; s >= NS_STAGE_NOTEHEADS; --s) {
     if (d.stages[static_cast<std::size_t>(s)].state == NS_STATE_COMPLETED) return s;
   }
   return 0;
@@ -489,6 +503,8 @@ Status Session::runStage(int page, int stage, const PipelineConfig& config) {
   Status status = okStatus();
   try {
     switch (stage) {
+      case NS_STAGE_PITCH:
+        break;  // derived from the corrected results below, under the lock
       case NS_STAGE_IMPORT: {
         std::lock_guard docLock(documentMutex());
         if (!document_) {
@@ -589,6 +605,16 @@ Status Session::runStage(int page, int stage, const PipelineConfig& config) {
   if (d.generation != generation) {
     return stateError("results were invalidated during the run");
   }
+  if (status && stage == NS_STAGE_PITCH) {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto pitches = pitchesLocked(page);
+    if (!pitches) {
+      status = prefixed("pitch", pitches.error());
+    } else {
+      warnings = pitches->warnings;
+      stageMs = msSince(t0);
+    }
+  }
   StageRecord& rec = d.stages[static_cast<std::size_t>(stage)];
   rec.elapsed_ms = stageMs >= 0 ? stageMs : elapsed;
   rec.total_ms = elapsed;
@@ -607,10 +633,25 @@ Status Session::runStage(int page, int stage, const PipelineConfig& config) {
     case NS_STAGE_DESKEW: d.deskew = std::move(out.deskew); break;
     case NS_STAGE_STAFF_DETECTION: d.staves = std::move(out.staves); break;
     case NS_STAGE_STAFF_REMOVAL: d.removal = std::move(out.removal); break;
+    case NS_STAGE_PITCH: break;  // derived on every read; corrections stay
     default:
       d.recognition[static_cast<std::size_t>(stage)] = std::move(out.recognition[0]);
       carryCorrectionsLocked(d);  // the current recognition result changed
       break;
+  }
+  if (stage == NS_STAGE_DURATION) {
+    // Durations are derived from the corrected graph (carried corrections
+    // reconciled first) on every read; record the stage summary now.
+    if (d.carried) (void)editorLocked(page);
+    const auto t0 = std::chrono::steady_clock::now();
+    auto durations = durationsLocked(page);
+    if (!durations) {
+      rec.state = NS_STATE_FAILED;
+      rec.error = durations.error().message;
+      return prefixed("duration", durations.error());
+    }
+    for (const auto& w : durations->second.warnings) rec.warnings.push_back(w);
+    rec.elapsed_ms += msSince(t0);
   }
   NAVASYNC_LOG(kInfo, "session", "page " << page + 1 << ": " << stageName(stage) << " completed in "
                                          << rec.elapsed_ms << " ms");
@@ -822,6 +863,51 @@ Result<std::string> Session::json(int page, int kind) const {
       if (kind == NS_JSON_STAFF_ASSIGNMENT) return staffAssignmentReportToJson(geo);
       return ledgerLineReportToJson(geo, &d.recognition[NS_STAGE_LEDGER_LINES].ledger_lines);
     }
+    case NS_JSON_INTERPRETED_NOTES:
+    case NS_JSON_PITCH_CANDIDATES:
+    case NS_JSON_PITCH_REPORT:
+    case NS_JSON_INTERPRETATION_REPORT: {
+      if (!completed(NS_STAGE_PITCH)) return stateError("pitch results need the 'pitch' stage");
+      // With the duration stage, the notes carry their durations (step 16).
+      Result<PitchInterpretation> p = makeError(ErrorCode::kInternal, "unset");
+      if (completed(NS_STAGE_DURATION)) {
+        auto both = durationsLocked(page);
+        if (!both) return both.error();
+        p = std::move(both->first);
+      } else {
+        p = pitchesLocked(page);
+      }
+      if (!p) return p.error();
+      if (kind == NS_JSON_INTERPRETED_NOTES) return interpretedNotesToJson(*p);
+      if (kind == NS_JSON_PITCH_CANDIDATES) return pitchCandidatesToJson(*p);
+      if (kind == NS_JSON_PITCH_REPORT) return pitchReportToJson(*p);
+      auto all = contextLocked(page);
+      if (!all) return all.error();
+      return interpretationReportToJson(*p, &*all);
+    }
+    case NS_JSON_AUGMENTATION_DOTS:
+    case NS_JSON_INTERPRETED_RESTS:
+    case NS_JSON_DURATION_CANDIDATES:
+    case NS_JSON_DURATION_REPORT:
+    case NS_JSON_MEASURE_RHYTHM:
+    case NS_JSON_MUSICAL_DATA: {
+      if (!completed(NS_STAGE_DURATION)) return stateError("duration results need the 'duration' stage");
+      if (kind == NS_JSON_AUGMENTATION_DOTS) {
+        const SymbolRecognitionResult rec = effectiveRecognition(d);
+        return augmentationDotsToJson(rec.graph, static_cast<std::size_t>(page),
+                                      &d.recognition[NS_STAGE_DURATION].augmentation_dots);
+      }
+      auto r = durationsLocked(page);
+      if (!r) return r.error();
+      const auto& [notes, du] = *r;
+      if (kind == NS_JSON_INTERPRETED_RESTS) return interpretedRestsToJson(du);
+      if (kind == NS_JSON_DURATION_CANDIDATES) return durationCandidatesToJson(notes, du);
+      if (kind == NS_JSON_DURATION_REPORT) return durationReportToJson(notes, du);
+      if (kind == NS_JSON_MEASURE_RHYTHM) return measureRhythmReportToJson(du);
+      auto all = contextLocked(page);
+      if (!all) return all.error();
+      return musicalDataToJson(d.staves, measuresLocked(page), &*all, notes, du);
+    }
     default: return makeError(ErrorCode::kInvalidArgument, "unknown JSON kind");
   }
 }
@@ -839,6 +925,363 @@ Result<std::string> Session::contextAt(int page, int staff, const std::string& m
   return musicalContextToJson(one);
 }
 
+Result<PitchInterpretation> Session::pitchesLocked(int page) const {
+  if (auto st = checkPage(page); !st) return st.error();
+  const PageData& d = pages_[static_cast<std::size_t>(page)];
+  if (d.stages[NS_STAGE_BARLINES].state != NS_STATE_COMPLETED) {
+    return stateError("pitch interpretation needs the 'barlines' stage (measures and musical context)");
+  }
+  auto context = contextLocked(page);
+  if (!context) return context.error();
+  const SymbolRecognitionResult rec = effectiveRecognition(d);
+  const MeasureStructure measures = measuresLocked(page);
+  PitchInterpretationConfig cfg = config_.pitch;
+  cfg.ledger_evidence_expected = d.stages[NS_STAGE_LEDGER_LINES].state == NS_STATE_COMPLETED;
+  return interpretPitches(rec.graph, d.staves, d.deskew.transform, static_cast<std::size_t>(page), measures,
+                          &*context, cfg);
+}
+
+Result<std::string> Session::notePitch(int page, const std::string& id) const {
+  std::lock_guard lock(mutex_);
+  if (auto st = checkPage(page); !st) return st.error();
+  if (pages_[static_cast<std::size_t>(page)].stages[NS_STAGE_PITCH].state != NS_STATE_COMPLETED) {
+    return stateError("pitch results need the 'pitch' stage");
+  }
+  const bool timed = pages_[static_cast<std::size_t>(page)].stages[NS_STAGE_DURATION].state == NS_STATE_COMPLETED;
+  Result<PitchInterpretation> all = makeError(ErrorCode::kInternal, "unset");
+  if (timed) {
+    auto both = durationsLocked(page);
+    if (!both) return both.error();
+    all = std::move(both->first);
+  } else {
+    all = pitchesLocked(page);
+  }
+  if (!all) return all.error();
+  const InterpretedNote* n = all->find(std::string_view(id));
+  if (!n) {
+    if (auto sid = SymbolId::parse(id)) n = all->find(*sid);
+  }
+  if (!n) return makeError(ErrorCode::kInvalidArgument, "no interpreted note '" + id + "'");
+  PitchInterpretation one;
+  one.page_index = all->page_index;
+  one.notes.push_back(*n);
+  return std::string("{\"format\":\"navasync.note_pitch/1\",\"interpreted\":") + interpretedNotesToJson(one, 0) +
+         ",\"candidates\":" + pitchCandidatesToJson(one, 0) + "}";
+}
+
+Result<std::string> Session::pitchCorrection(int page, const std::string& request) {
+  auto parsed = parseJson(request);
+  if (!parsed) return makeError(ErrorCode::kInvalidArgument, "pitch correction: " + parsed.error().message);
+  const JsonValue& req = *parsed;
+  const std::string action = req["action"].asString();
+  const auto head = SymbolId::parse(req["notehead"].asString());
+  if (!head || head->type != SymbolType::kNotehead) {
+    return makeError(ErrorCode::kInvalidArgument, "pitch correction: \"notehead\" must be a notehead id");
+  }
+  std::vector<std::pair<std::string, double>> attrs;
+  std::string label;
+  {
+    std::lock_guard lock(mutex_);
+    if (auto st = checkPage(page); !st) return st.error();
+    const PageData& d = pages_[static_cast<std::size_t>(page)];
+    if (d.stages[NS_STAGE_PITCH].state != NS_STATE_COMPLETED) return stateError("pitch correction needs the 'pitch' stage");
+    if (action == "set") {
+      const std::string step = req["step"].asString();
+      const auto st = step.size() == 1 ? parseStepLetter(step[0]) : std::nullopt;
+      if (!st || !req["octave"].isNumber() || !req["alter"].isNumber()) {
+        return makeError(ErrorCode::kInvalidArgument, "pitch correction: \"set\" needs step (A-G), octave and alter");
+      }
+      const int octave = req["octave"].asInt(0), alter = req["alter"].asInt(0);
+      if (octave < -1 || octave > 10 || alter < -2 || alter > 2) {
+        return makeError(ErrorCode::kInvalidArgument, "pitch correction: octave must be -1..10 and alter -2..2");
+      }
+      attrs = pitchOverrideAttributes(*st, octave, alter, false);
+      label = "Set pitch of " + head->str() + " to " + pitchName(*st, octave, alter);
+    } else if (action == "verify") {
+      auto all = pitchesLocked(page);
+      if (!all) return all.error();
+      const InterpretedNote* n = all->find(*head);
+      if (!n) return makeError(ErrorCode::kInvalidArgument, "pitch correction: unknown notehead " + head->str());
+      if (!n->step || !n->octave || !n->alter) {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "pitch correction: the pitch of " + head->str() + " is not determined; set it instead");
+      }
+      // Keep an explicit override an override (it is verified already).
+      attrs = pitchOverrideAttributes(*n->step, *n->octave, *n->alter, !n->manual_override);
+      label = "Verify pitch of " + head->str();
+    } else if (action == "clear") {
+      label = "Restore automatic pitch of " + head->str();
+    } else {
+      return makeError(ErrorCode::kInvalidArgument, "pitch correction: action must be set, verify or clear");
+    }
+  }
+  std::string ops = "{\"label\":\"" + label + "\",\"operations\":[{\"op\":\"update\",\"id\":\"" + head->str() +
+                    "\",\"attributes\":{";
+  if (action == "clear") {
+    bool first = true;
+    for (auto key : {kPitchStepAttr, kPitchOctaveAttr, kPitchAlterAttr, kPitchOverrideAttr, kPitchVerifiedAttr}) {
+      ops += std::string(first ? "" : ",") + "\"" + std::string(key) + "\":null";
+      first = false;
+    }
+  } else {
+    for (std::size_t i = 0; i < attrs.size(); ++i) {
+      ops += std::string(i ? "," : "") + "\"" + attrs[i].first + "\":" + std::to_string(attrs[i].second);
+    }
+  }
+  ops += "}}]}";
+  return edit(page, ops);
+}
+
+Result<std::string> Session::recalculatePitches(int page) {
+  std::lock_guard lock(mutex_);
+  if (auto st = checkPage(page); !st) return st.error();
+  PageData& d = pages_[static_cast<std::size_t>(page)];
+  if (d.stages[NS_STAGE_PITCH].state != NS_STATE_COMPLETED) return stateError("pitch recalculation needs the 'pitch' stage");
+  auto p = pitchesLocked(page);
+  if (!p) return p.error();
+  d.stages[NS_STAGE_PITCH].warnings = p->warnings;
+  int manual = 0;
+  for (const auto& n : p->notes) manual += n.manual_override || n.verified ? 1 : 0;
+  return "{\"resolved\":" + std::to_string(p->count(PitchStatus::kResolved)) +
+         ",\"ambiguous\":" + std::to_string(p->count(PitchStatus::kAmbiguous)) +
+         ",\"unresolved\":" + std::to_string(p->count(PitchStatus::kUnresolved)) +
+         ",\"manual\":" + std::to_string(manual) + "}";
+}
+
+Result<std::pair<PitchInterpretation, DurationInterpretation>> Session::durationsLocked(int page) const {
+  auto p = pitchesLocked(page);
+  if (!p) return p.error();
+  auto context = contextLocked(page);
+  if (!context) return context.error();
+  const PageData& d = pages_[static_cast<std::size_t>(page)];
+  const SymbolRecognitionResult rec = effectiveRecognition(d);
+  PitchInterpretation notes = std::move(p).value();
+  auto du = interpretDurations(rec.graph, d.staves, static_cast<std::size_t>(page), measuresLocked(page), &*context,
+                               notes, config_.duration);
+  if (!du) return du.error();
+  return std::make_pair(std::move(notes), std::move(du).value());
+}
+
+namespace {
+
+std::string jsonString(const std::string& s) {
+  std::string out = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') out += '\\';
+    out += c;
+  }
+  return out + "\"";
+}
+
+}  // namespace
+
+Result<std::string> Session::eventDuration(int page, const std::string& id) const {
+  std::lock_guard lock(mutex_);
+  if (auto st = checkPage(page); !st) return st.error();
+  if (pages_[static_cast<std::size_t>(page)].stages[NS_STAGE_DURATION].state != NS_STATE_COMPLETED) {
+    return stateError("duration results need the 'duration' stage");
+  }
+  auto all = durationsLocked(page);
+  if (!all) return all.error();
+  std::string key = id;
+  for (const char* prefix : {"note_", "rest_"}) {
+    if (key.rfind(prefix, 0) == 0) key = key.substr(5);
+  }
+  const auto sid = SymbolId::parse(key);
+  if (!sid) return makeError(ErrorCode::kInvalidArgument, "invalid note or rest id '" + id + "'");
+  if (const InterpretedNote* n = all->first.find(*sid); n && n->duration) {
+    PitchInterpretation one;
+    one.page_index = all->first.page_index;
+    one.notes.push_back(*n);
+    return std::string("{\"format\":\"navasync.event_duration/1\",\"kind\":\"note\",\"id\":") + jsonString(n->id) +
+           ",\"display_name\":" + jsonString(n->name) + ",\"candidates\":" +
+           durationCandidatesToJson(one, DurationInterpretation{}, 0) + ",\"interpreted\":" + interpretedNotesToJson(one, 0) +
+           "}";
+  }
+  if (const InterpretedRest* r = all->second.findRest(*sid)) {
+    DurationInterpretation one;
+    one.page_index = all->second.page_index;
+    one.rests.push_back(*r);
+    return std::string("{\"format\":\"navasync.event_duration/1\",\"kind\":\"rest\",\"id\":") + jsonString(r->id) +
+           ",\"interpreted\":" + interpretedRestsToJson(one, 0) + "}";
+  }
+  return makeError(ErrorCode::kInvalidArgument, "no interpreted note or rest '" + id + "'");
+}
+
+Result<std::string> Session::durationCorrection(int page, const std::string& request) {
+  auto parsed = parseJson(request);
+  if (!parsed) return makeError(ErrorCode::kInvalidArgument, "duration correction: " + parsed.error().message);
+  const JsonValue& req = *parsed;
+  const std::string action = req["action"].asString();
+  auto bad = [](const std::string& m) { return makeError(ErrorCode::kInvalidArgument, "duration correction: " + m); };
+  std::string ops, label;
+  {
+    std::lock_guard lock(mutex_);
+    if (auto st = checkPage(page); !st) return st.error();
+    const PageData& d = pages_[static_cast<std::size_t>(page)];
+    if (d.stages[NS_STAGE_DURATION].state != NS_STATE_COMPLETED) {
+      return stateError("duration correction needs the 'duration' stage");
+    }
+    const SymbolRecognitionResult rec = effectiveRecognition(d);
+    const SymbolGraph& g = rec.graph;
+    auto target = [&]() -> Result<const MusicalSymbol*> {
+      const auto id = SymbolId::parse(req["symbol"].asString());
+      if (!id || (id->type != SymbolType::kNotehead && id->type != SymbolType::kRest)) {
+        return bad("\"symbol\" must be a notehead (N..) or rest (R..) id");
+      }
+      const MusicalSymbol* s = g.find(*id);
+      if (!s || s->attribute("deleted", 0.0) != 0.0) return bad("unknown symbol " + id->str());
+      return s;
+    };
+    auto dot = [&]() -> Result<const MusicalSymbol*> {
+      const auto id = SymbolId::parse(req["dot"].asString());
+      if (!id || id->type != SymbolType::kAugmentationDot) return bad("\"dot\" must be an augmentation dot id (P..)");
+      const MusicalSymbol* s = g.find(*id);
+      if (!s || s->attribute("deleted", 0.0) != 0.0) return bad("unknown augmentation dot " + id->str());
+      return s;
+    };
+    auto update = [](const SymbolId& id, const std::vector<std::pair<std::string, double>>& attrs) {
+      std::string o = "{\"op\":\"update\",\"id\":\"" + id.str() + "\",\"attributes\":{";
+      for (std::size_t i = 0; i < attrs.size(); ++i) {
+        o += std::string(i ? "," : "") + "\"" + attrs[i].first + "\":" + std::to_string(attrs[i].second);
+      }
+      return o + "}}";
+    };
+    if (action == "set") {
+      auto s = target();
+      if (!s) return s.error();
+      const auto type = parseNoteType(req["type"].asString());
+      if (!type) return bad("\"type\" must be breve, whole, half, quarter, eighth, 16th, 32nd, 64th or 128th");
+      const JsonValue& dv = req["dots"];
+      if (!dv.isNull() && !dv.isNumber()) return bad("\"dots\" must be a number");
+      const double dots = dv.asNumber(0.0);
+      if (dots < 0 || dots > kMaxDots || dots != std::floor(dots)) return bad("\"dots\" must be 0..3");
+      std::optional<TupletRatio> tuplet;
+      if (req.has("tuplet") && !req["tuplet"].isNull()) {
+        TupletRatio t{req["tuplet"]["actual"].asInt(0), req["tuplet"]["normal"].asInt(0)};
+        if (!t.valid()) return bad("tuplet needs actual and normal in 1..64");
+        tuplet = t;
+      }
+      const bool full = req["full_measure"].asBool(false);
+      const int multi = req["multi_measure"].asInt(0);
+      if (multi != 0 && (multi < 2 || multi > 999 || (*s)->type != SymbolType::kRest)) {
+        return bad("\"multi_measure\" must be 2..999 on a rest");
+      }
+      if (full && (*s)->type != SymbolType::kRest) return bad("only a rest can fill a measure");
+      ops = update((*s)->id, durationOverrideAttributes(*type, static_cast<int>(dots), tuplet, full, false, multi));
+      label = "Set duration of " + (*s)->id.str() + " to " +
+              (full ? std::string("full measure") : durationLabel(*type, static_cast<int>(dots)));
+    } else if (action == "verify") {
+      auto s = target();
+      if (!s) return s.error();
+      auto all = durationsLocked(page);
+      if (!all) return all.error();
+      const NoteDuration* du = nullptr;
+      if (const auto* n = all->first.find((*s)->id); n && n->duration) du = &*n->duration;
+      if (const auto* r = all->second.findRest((*s)->id)) du = &r->duration;
+      if (!du || !du->type || du->dots > kMaxDots) {
+        return bad("the duration of " + (*s)->id.str() + " is not determined; set it instead");
+      }
+      ops = update((*s)->id, durationOverrideAttributes(*du->type, du->dots, du->tuplet, du->full_measure,
+                                                       !du->manual_override, du->multi_measure_count.value_or(0)));
+      label = "Verify duration of " + (*s)->id.str();
+    } else if (action == "clear") {
+      auto s = target();
+      if (!s) return s.error();
+      ops = "{\"op\":\"update\",\"id\":\"" + (*s)->id.str() + "\",\"attributes\":{";
+      bool first = true;
+      for (const auto& k : durationOverrideKeys()) {
+        ops += std::string(first ? "" : ",") + "\"" + k + "\":null";
+        first = false;
+      }
+      ops += "}}";
+      label = "Restore automatic duration of " + (*s)->id.str();
+    } else if (action == "add_dot") {
+      auto s = target();
+      if (!s) return s.error();
+      // After the note or its last dot, at the head's height (a space up
+      // for a line note is the user's call: they can move it).
+      const double il = d.staves.global_interline > 0 ? d.staves.global_interline : 20.0;
+      const int size = std::max(3, static_cast<int>(std::lround(il * 0.4)));
+      double x = (*s)->bounds.x + (*s)->bounds.width + il * 0.4;
+      for (const auto& r : g.relationships()) {
+        if (r.to != (*s)->id || r.from.type != SymbolType::kAugmentationDot) continue;
+        if (const auto* dd = g.find(r.from); dd && dd->attribute("deleted", 0.0) == 0.0) {
+          x = std::max(x, dd->bounds.x + dd->bounds.width + il * 0.4);
+        }
+      }
+      const int y = static_cast<int>(std::lround((*s)->center.y - size / 2.0));
+      ops = "{\"op\":\"add\",\"type\":\"augmentation_dot\",\"subtype\":\"augmentation\",\"space\":\"processed\","
+            "\"bounds\":{\"x\":" + std::to_string(static_cast<int>(std::lround(x))) + ",\"y\":" + std::to_string(y) +
+            ",\"width\":" + std::to_string(size) + ",\"height\":" + std::to_string(size) + "}},"
+            "{\"op\":\"relate\",\"from\":\"$0\",\"to\":\"" + (*s)->id.str() + "\"}";
+      label = "Add augmentation dot to " + (*s)->id.str();
+    } else if (action == "delete_dot") {
+      auto p = dot();
+      if (!p) return p.error();
+      ops = "{\"op\":\"delete\",\"id\":\"" + (*p)->id.str() + "\"}";
+      label = "Delete augmentation dot " + (*p)->id.str();
+    } else if (action == "associate_dot") {
+      auto p = dot();
+      if (!p) return p.error();
+      auto s = target();
+      if (!s) return s.error();
+      bool first = true;
+      for (const auto& r : g.relationships()) {
+        if (r.from != (*p)->id) continue;
+        ops += std::string(first ? "" : ",") + "{\"op\":\"unrelate\",\"from\":\"" + r.from.str() + "\",\"to\":\"" +
+               r.to.str() + "\",\"kind\":\"" + std::string(toString(r.kind)) + "\"}";
+        first = false;
+      }
+      ops += std::string(first ? "" : ",") + "{\"op\":\"relate\",\"from\":\"" + (*p)->id.str() + "\",\"to\":\"" +
+             (*s)->id.str() + "\"}";
+      label = "Link augmentation dot " + (*p)->id.str() + " to " + (*s)->id.str();
+    } else {
+      return bad("action must be set, verify, clear, add_dot, delete_dot or associate_dot");
+    }
+  }
+  return edit(page, "{\"label\":" + jsonString(label) + ",\"operations\":[" + ops + "]}");
+}
+
+Result<std::string> Session::recalculateDurations(int page) {
+  std::lock_guard lock(mutex_);
+  if (auto st = checkPage(page); !st) return st.error();
+  PageData& d = pages_[static_cast<std::size_t>(page)];
+  if (d.stages[NS_STAGE_DURATION].state != NS_STATE_COMPLETED) {
+    return stateError("duration recalculation needs the 'duration' stage");
+  }
+  auto r = durationsLocked(page);
+  if (!r) return r.error();
+  d.stages[NS_STAGE_DURATION].warnings = r->second.warnings;
+  std::map<std::string, int> notes, rests, measures;
+  int manual = 0;
+  for (const auto& n : r->first.notes) {
+    if (!n.duration) continue;
+    ++notes[std::string(toString(n.duration->status))];
+    manual += n.duration->manual_override || n.duration->verified ? 1 : 0;
+  }
+  for (const auto& x : r->second.rests) {
+    ++rests[std::string(toString(x.duration.status))];
+    manual += x.duration.manual_override || x.duration.verified ? 1 : 0;
+  }
+  for (const auto& m : r->second.measures) ++measures[m.status];
+  auto obj = [](const std::map<std::string, int>& m, bool statuses) {
+    std::map<std::string, int> all = m;
+    if (statuses) {
+      for (const char* k : {"resolved", "ambiguous", "unresolved", "unsupported"}) all.try_emplace(k, 0);
+    }
+    std::string o = "{";
+    bool first = true;
+    for (const auto& [k, v] : all) {
+      o += std::string(first ? "" : ",") + "\"" + k + "\":" + std::to_string(v);
+      first = false;
+    }
+    return o + "}";
+  };
+  return "{\"notes\":" + obj(notes, true) + ",\"rests\":" + obj(rests, true) + ",\"manual\":" + std::to_string(manual) +
+         ",\"measures\":" + obj(measures, false) + "}";
+}
+
 Status Session::recalculateContext(int page) const {
   std::lock_guard lock(mutex_);
   auto result = contextLocked(page);
@@ -852,6 +1295,9 @@ Result<cv::Mat> Session::image(int page, int view) const {
   SymbolRecognitionResult recognition;
   MeasureStructure measures;
   LedgerLineDetectionConfig ledgerConfig;
+  PitchInterpretation pitches;
+  DurationInterpretation durations;
+  AugmentationDotResult dotDetection;
   int recognitionStage = 0;
   {
     std::lock_guard lock(mutex_);
@@ -870,6 +1316,18 @@ Result<cv::Mat> Session::image(int page, int view) const {
     if (recognitionStage != 0) recognition = effectiveRecognition(live);
     if (view == NS_VIEW_MEASURES) measures = measuresLocked(page);
     ledgerConfig = config_.recognition.ledger;
+    if (view == NS_VIEW_PITCH) {
+      auto p = pitchesLocked(page);
+      if (!p) return p.error();
+      pitches = std::move(p).value();
+    }
+    if (view == NS_VIEW_DURATION) {
+      auto p = durationsLocked(page);
+      if (!p) return p.error();
+      pitches = std::move(p->first);
+      durations = std::move(p->second);
+    }
+    if (view == NS_VIEW_AUGMENTATION_DOTS) dotDetection = live.recognition[NS_STAGE_DURATION].augmentation_dots;
   }
   OverlayBackground bg;
   bg.image = d.deskew.gray.empty() ? d.deskew.binary : d.deskew.gray;
@@ -902,6 +1360,9 @@ Result<cv::Mat> Session::image(int page, int view) const {
                                        : drawExtendedStaffGeometryOverlay(bg, d.staves, geo);
       break;
     }
+    case NS_VIEW_PITCH: m = drawPitchOverlay(bg, pitches, recognition.interline); break;
+    case NS_VIEW_DURATION: m = drawDurationOverlay(bg, pitches, durations, recognition.interline); break;
+    case NS_VIEW_AUGMENTATION_DOTS: m = drawAugmentationDotOverlay(bg, recognition.graph, &dotDetection); break;
     case NS_VIEW_ALL_SYMBOLS:
       if (recognitionStage == 0) return stateError("no recognition result");
       m = drawSymbolOverlay(bg, recognition);
@@ -933,6 +1394,8 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
   CorrectionSet corrections;
   MusicalContextResolutionResult context;
   int firstMeasure = 1;
+  bool pitched = false;
+  bool timed = false;
   {
     std::lock_guard lock(mutex_);
     if (auto st = checkPage(page); !st) return st;
@@ -941,6 +1404,8 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
       return stateError("export needs the staff removal stage to be completed");
     }
     p = assemble(d);  // recognition results include the manual corrections
+    pitched = d.stages[NS_STAGE_PITCH].state == NS_STATE_COMPLETED;
+    timed = pitched && d.stages[NS_STAGE_DURATION].state == NS_STATE_COMPLETED;
     corrections = currentCorrections(d);
     firstMeasure = measuresLocked(page).first_logical_index;
     if (d.stages[NS_STAGE_BARLINES].state == NS_STATE_COMPLETED) {
@@ -951,7 +1416,7 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
   }
   const auto dir = fromUtf8(directory);
   auto written = writePageArtifacts(p, dir, debug, overlays, firstMeasure,
-                                    context.contexts.empty() ? nullptr : &context);
+                                    context.contexts.empty() ? nullptr : &context, pitched, timed);
   if (!written) return written.error();
   if (!corrections.empty()) {
     // What was corrected by hand, relative to the automatic result.
@@ -965,6 +1430,8 @@ Status Session::exportArtifacts(int page, const std::string& directory, bool deb
 Status Session::exportDocument(const std::string& directory, bool debug, bool overlays) const {
   std::vector<PageResult> snapshots;
   MusicalContextResolutionResult context;
+  std::map<std::size_t, bool> pitchedPages, timedPages;
+  std::optional<MusicXmlExport> preview;
   {
     std::lock_guard lock(mutex_);
     if (pages_.empty()) return stateError("no document is open");
@@ -976,8 +1443,19 @@ Status Session::exportDocument(const std::string& directory, bool debug, bool ov
     context = std::move(resolved).value();
     snapshots.reserve(pages_.size());
     for (std::size_t i = 0; i < pages_.size(); ++i) {
+      pitchedPages[i] = pages_[i].stages[NS_STAGE_PITCH].state == NS_STATE_COMPLETED;
+      timedPages[i] = pitchedPages[i] && pages_[i].stages[NS_STAGE_DURATION].state == NS_STATE_COMPLETED;
       snapshots.push_back(assemble(pages_[i]));
       snapshots.back().measures = measuresLocked(static_cast<int>(i));
+    }
+    // Step 16.5: draft MusicXML preview of the pages with durations.
+    std::vector<int> timed;
+    for (const auto& [i, t] : timedPages)
+      if (t) timed.push_back(static_cast<int>(i));
+    if (!timed.empty()) {
+      auto r = previewLocked(timed, MusicXmlOptions{});
+      if (!r) return r.error();
+      preview = std::move(r).value();
     }
   }
   const auto root = fromUtf8(directory);
@@ -991,7 +1469,8 @@ Status Session::exportDocument(const std::string& directory, bool debug, bool ov
     std::ostringstream name;
     name << "page-" << std::setw(3) << std::setfill('0') << page.page_index + 1;
     auto written = writePageArtifacts(page, root / name.str(), debug, overlays,
-                                      page.measures.first_logical_index, &local);
+                                      page.measures.first_logical_index, &local,
+                                      pitchedPages[page.page_index], timedPages[page.page_index]);
     if (!written) return written.error();
     keys.push_back(recognizedKeySignaturesToJson(input, 0));
     times.push_back(recognizedTimeSignaturesToJson(input, 0));
@@ -1014,6 +1493,11 @@ Status Session::exportDocument(const std::string& directory, bool debug, bool ov
   if (auto st = write("recognized_key_signatures.json", combined("navasync.document_key_signatures/1", keys)); !st) return st;
   if (auto st = write("recognized_time_signatures.json", combined("navasync.document_time_signatures/1", times)); !st) return st;
   if (auto st = write("musical_context.json", musicalContextToJson(context)); !st) return st;
+  if (preview) {
+    if (auto st = write("preview_score.musicxml", preview->musicxml); !st) return st;
+    if (auto st = write("preview_source_map.json", preview->source_map_json); !st) return st;
+    if (auto st = write("preview_export_report.json", preview->report_json); !st) return st;
+  }
   return write("signature_recognition_report.json", combined("navasync.document_signature_report/1", reports));
 }
 
@@ -1414,6 +1898,117 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
     return proposalToJson(*r);
   }
   return makeError(ErrorCode::kInvalidArgument, "unknown assist action '" + action + "'");
+}
+
+}  // namespace navasync::capi
+
+// --- Step 16.5: MusicXML preview ----------------------------------------------------------
+
+namespace navasync::capi {
+
+namespace {
+
+std::string jsonText(const std::string& s) {
+  JsonWriter w(0);
+  w.value(s);
+  return w.str();
+}
+
+}  // namespace
+
+Result<std::pair<std::vector<int>, MusicXmlOptions>> Session::previewRequest(int page,
+                                                                             const std::string& request) const {
+  MusicXmlOptions options;
+  if (!request.empty()) {
+    auto parsed = parseJson(request);
+    if (!parsed) return makeError(ErrorCode::kInvalidArgument, "preview: " + parsed.error().message);
+    const std::string policy = (*parsed)["policy"].asString("draft");
+    if (policy == "strict") options.policy = MusicXmlPolicy::kStrict;
+    else if (policy != "draft") return makeError(ErrorCode::kInvalidArgument, "preview: policy must be draft or strict");
+    if (parsed->has("title")) options.title = (*parsed)["title"].asString();
+  }
+  std::vector<int> pages;
+  if (page == -1) {
+    for (int p = 0; p < static_cast<int>(pages_.size()); ++p) {
+      if (pages_[static_cast<std::size_t>(p)].stages[NS_STAGE_DURATION].state == NS_STATE_COMPLETED) pages.push_back(p);
+    }
+    if (pages.empty()) return stateError("the preview needs the 'duration' stage on at least one page");
+  } else {
+    if (auto st = checkPage(page); !st) return st.error();
+    if (pages_[static_cast<std::size_t>(page)].stages[NS_STAGE_DURATION].state != NS_STATE_COMPLETED) {
+      return stateError("the preview needs the 'duration' stage");
+    }
+    pages.push_back(page);
+  }
+  return std::make_pair(std::move(pages), std::move(options));
+}
+
+Result<MusicXmlExport> Session::previewLocked(const std::vector<int>& pages, const MusicXmlOptions& options) const {
+  // Owned per-page data; the inputs point into it (deques keep addresses stable).
+  std::deque<MeasureStructure> measures;
+  std::deque<MusicalContextResolutionResult> contexts;
+  std::deque<std::pair<PitchInterpretation, DurationInterpretation>> durations;
+  std::deque<SymbolRecognitionResult> recognitions;
+  std::vector<MusicXmlPageInput> inputs;
+  std::vector<std::string> skipped;
+  for (int p : pages) {
+    const PageData& d = pages_[static_cast<std::size_t>(p)];
+    auto du = durationsLocked(p);
+    if (!du) return du.error();
+    auto ctx = contextLocked(p);
+    if (!ctx) return ctx.error();
+    measures.push_back(measuresLocked(p));
+    contexts.push_back(std::move(ctx).value());
+    durations.push_back(std::move(du).value());
+    recognitions.push_back(effectiveRecognition(d));
+    inputs.push_back({static_cast<std::size_t>(p), &d.staves, &measures.back(), &contexts.back(),
+                      &durations.back().first, &durations.back().second, &recognitions.back().graph});
+  }
+  auto out = exportMusicXml(inputs, options);
+  if (!out) return out.error();
+  if (pages.size() > 1 || pages_.size() > 1) {
+    for (int p = 0; p < static_cast<int>(pages_.size()); ++p) {
+      if (std::find(pages.begin(), pages.end(), p) == pages.end()) {
+        out->warnings.push_back("page " + std::to_string(p + 1) + " not in the preview (duration stage not completed)");
+      }
+    }
+  }
+  return out;
+}
+
+Result<std::string> Session::previewMusicXml(int page, const std::string& request) const {
+  std::lock_guard lock(mutex_);
+  auto req = previewRequest(page, request);
+  if (!req) return req.error();
+  auto out = previewLocked(req->first, req->second);
+  if (!out) return out.error();
+  return std::string("{\"format\":\"navasync.preview/1\",\"status\":") + jsonString(out->status) +
+         ",\"musicxml\":" + jsonText(out->musicxml) + ",\"source_map\":" + out->source_map_json +
+         ",\"report\":" + out->report_json + "}";
+}
+
+Status Session::exportPreview(int page, const std::string& request, const std::string& directory) const {
+  MusicXmlExport out;
+  {
+    std::lock_guard lock(mutex_);
+    auto req = previewRequest(page, request);
+    if (!req) return req.error();
+    auto r = previewLocked(req->first, req->second);
+    if (!r) return r.error();
+    out = std::move(r).value();
+  }
+  const auto root = fromUtf8(directory);
+  std::error_code ec;
+  std::filesystem::create_directories(root, ec);
+  if (ec) return makeError(ErrorCode::kIoError, "cannot create preview export directory: " + ec.message());
+  for (const auto& [name, text] : {std::pair{"preview_score.musicxml", &out.musicxml},
+                                   std::pair{"preview_source_map.json", &out.source_map_json},
+                                   std::pair{"preview_export_report.json", &out.report_json}}) {
+    std::ofstream file(root / name, std::ios::binary);
+    file << *text;
+    if (!file) return makeError(ErrorCode::kIoError, std::string("cannot write ") + name);
+  }
+  return okStatus();
 }
 
 }  // namespace navasync::capi

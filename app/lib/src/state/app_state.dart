@@ -45,6 +45,11 @@ enum OverlayLayer {
   ledgerLines('Ledger lines'),
   ledgerGeometry('Extended staff geometry'),
   staffAmbiguity('Ambiguous staff assignment'),
+  pitch('Pitch status (ambiguous / unresolved / manual)'),
+  pitchLabels('Pitch names'),
+  duration('Duration status (ambiguous / unresolved / manual)'),
+  durationLabels('Duration labels'),
+  augmentationDots('Augmentation dots'),
   keySignatures('Key signatures'),
   timeSignatures('Time signatures'),
   musicalContext('Musical context'),
@@ -67,6 +72,7 @@ enum OverlayLayer {
         SymbolKind.barline => OverlayLayer.barlines,
         SymbolKind.repeatDot => OverlayLayer.repeatDots,
         SymbolKind.ledgerLine => OverlayLayer.ledgerLines,
+        SymbolKind.augmentationDot => OverlayLayer.augmentationDots,
         SymbolKind.other => null,
       };
 }
@@ -405,7 +411,38 @@ class AppState extends ChangeNotifier {
       measures: e.stageState(index, Stage.barlines) == StageState.completed ? e.tryJson(index, JsonKind.measures) : null,
       signatures: e.stageState(index, Stage.barlines) == StageState.completed ? _readSignatures(index) : null,
       ledger: _readLedger(index),
+      pitch: _readPitch(index),
     );
+  }
+
+  /// Step 15 results of a page (null until stage 14 has run). Derived by the
+  /// engine from the corrected graph and the document context on every
+  /// read, so they follow every correction (also on earlier pages).
+  Map<String, dynamic>? _readPitch(int index) {
+    final e = _engine!;
+    if (e.stageState(index, Stage.pitch) != StageState.completed) return null;
+    final kinds = {
+      'interpreted_notes': JsonKind.interpretedNotes,
+      'pitch_candidates': JsonKind.pitchCandidates,
+      'pitch_report': JsonKind.pitchReport,
+    };
+    // Step 16: with the duration stage the notes carry their durations and
+    // the bundle adds rests, candidates, reports and dots (same persistence).
+    if (e.stageState(index, Stage.duration) == StageState.completed) {
+      kinds.addAll({
+        'interpreted_rests': JsonKind.interpretedRests,
+        'duration_candidates': JsonKind.durationCandidates,
+        'duration_report': JsonKind.durationReport,
+        'measure_rhythm': JsonKind.measureRhythm,
+        'augmentation_dots': JsonKind.augmentationDots,
+      });
+    }
+    final out = <String, dynamic>{};
+    for (final k in kinds.entries) {
+      final j = e.tryJson(index, k.value);
+      if (j != null) out[k.key] = j;
+    }
+    return out.isEmpty ? null : out;
   }
 
   /// Step 14 results of a page (null until stage 13 has run). Derived by the
@@ -468,6 +505,7 @@ class AppState extends ChangeNotifier {
         measuresJson: old.measuresJson,
         signaturesJson: old.signaturesJson,
         ledgerJson: old.ledgerJson,
+        pitchJson: old.pitchJson,
         restored: true,
       );
     } else {
@@ -515,6 +553,7 @@ class AppState extends ChangeNotifier {
       // Context continues across pages: re-read it with the measures.
       signaturesJson: _readSignatures(index) ?? pr.signaturesJson,
       ledgerJson: pr.ledgerJson,
+      pitchJson: _readPitch(index) ?? pr.pitchJson,
     );
   }
 
@@ -802,6 +841,7 @@ class AppState extends ChangeNotifier {
         measuresJson: pr.measuresJson,
         signaturesJson: pr.signaturesJson,
         ledgerJson: pr.ledgerJson,
+        pitchJson: pr.pitchJson,
         restored: true,
       );
     }
@@ -1228,6 +1268,7 @@ class AppState extends ChangeNotifier {
           measures: pp.measures,
           signatures: pp.signatures,
           ledger: pp.ledger,
+          pitch: pp.pitch,
           corrections: corrections,
         ));
       } else {
@@ -1241,6 +1282,7 @@ class AppState extends ChangeNotifier {
           measures: _pages[i]?.measuresJson,
           signatures: e.stageState(i, Stage.barlines) == StageState.completed ? _readSignatures(i) : null,
           ledger: _readLedger(i),
+          pitch: _readPitch(i),
           corrections: corrections,
         ));
       }
@@ -1329,6 +1371,7 @@ class AppState extends ChangeNotifier {
             measures: pg.measures,
             signatures: pg.signatures,
             ledger: pg.ledger,
+            pitch: pg.pitch,
             restored: true,
           );
           if (pr.stages.values.any((s) => s.state == StageState.restored)) {
@@ -1350,6 +1393,7 @@ class AppState extends ChangeNotifier {
               measuresJson: pr.measuresJson,
               signaturesJson: pr.signaturesJson,
               ledgerJson: pr.ledgerJson,
+              pitchJson: pr.pitchJson,
               restored: true,
             );
             restored++;
@@ -1468,6 +1512,7 @@ PageRecognition pageFromEngineJson({
   Map<String, dynamic>? measures,
   Map<String, dynamic>? signatures,
   Map<String, dynamic>? ledger,
+  Map<String, dynamic>? pitch,
   bool restored = false,
 }) {
   final stages = <Stage, StageStatus>{};
@@ -1503,6 +1548,7 @@ PageRecognition pageFromEngineJson({
     measuresJson: measures,
     signaturesJson: signatures,
     ledgerJson: ledger,
+    pitchJson: pitch,
     restored: restored,
   );
 }
@@ -1536,5 +1582,6 @@ ProjectPage projectPageFromRecognition(PageRecognition pr) {
     measures: pr.measuresJson,
     signatures: pr.signaturesJson,
     ledger: pr.ledgerJson,
+    pitch: pr.pitchJson,
   );
 }

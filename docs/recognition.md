@@ -646,6 +646,81 @@ blob-shaped) notehead needs it, so a notehead missed by step 6 can leave
 its inner ledger lines ambiguous or rejected. Ledger lines drawn at
 irregular spacing (hand-written) fall outside `position_tolerance`.
 
+## Pitch and octave interpretation (step 15)
+
+`interpretPitches()` (`recognition/pitch/`) turns every notehead into an
+`InterpretedNote` with its written pitch: step, octave, alteration, MIDI
+number and display name ("C4", "F#5", "Bb3"). It detects nothing. It is
+rebuilt on demand from the corrected graph, the staves, the measures
+(step 12), the musical context (step 13) and the extended staff geometry
+(step 14). The engine stage is 14; in the pipeline it runs after the
+context. Rests never produce notes; the duration is filled by step 16.
+
+**Position.** The staff position follows the step 14 convention (bottom
+line 0, middle line 4, top line 8, first ledger above 10, first below −2).
+The continuous position, quantised position, residual and uncertainty all
+come from `buildExtendedStaffGeometry`, which works without ledger
+symbols. The position evidence is one of:
+
+* `staff_lines`: no ledger needed;
+* `ledger_lines`: every needed ledger line was observed;
+* `staff_geometry`: a needed line was not found. The pitch is kept, and
+  when the ledger stage ran a warning is added and the uncertainty raised.
+
+A residual above `ambiguous_residual` (default 0.3 positions) is not
+rounded silently: the neighbouring position is kept as an alternative and
+the note is *ambiguous*.
+
+**Clef.** Bottom-line references: treble E4, bass G2, alto F3, tenor D3.
+Clef changes (also mid-measure) and inheritance across systems and pages
+come from the step 13 context. The clef model has no octave-transposing
+clefs. An unknown or unsupported clef makes the note *unresolved*: no step,
+octave or MIDI. Treble is never substituted.
+
+**Alteration**, in priority order:
+
+1. manual override;
+2. a firm accidental linked to the notehead (step 11);
+3. the latest earlier firm accidental in the same staff and measure on the
+   same step *and octave* (`measure_accidental`, with `carried_from`);
+4. the key signature, in every octave (`key_signature`, or `natural` when
+   the key leaves the step unaltered).
+
+Accidental state resets at every barline and is never shared between
+staves or octaves. A notehead overlapping another on the same pitch
+(`simultaneous_overlap`) does not inherit its accidental: the order is
+undetermined, so that reading becomes an alternative. Conflicting firm
+accidentals and ambiguously linked accidentals also give alternatives. A
+courtesy accidental is applied; if it changes the pitch, a warning is
+added. An unknown key gives the alteration `null` (name "F?4"), alternatives
+0/+1/−1 and no MIDI number: it is never assumed to be C major. Ties are not
+used, since no tie relationships exist.
+
+**Staff ambiguity.** An ambiguous step 14 assignment (e.g. between grand
+staff staves) adds the pitch on each other candidate staff, using that
+staff's clef and key.
+
+**MIDI** = 12·(octave+1) + pitch class + alteration (B#3 = 60). Outside
+0..127 it is unavailable (`midi_status: "out_of_range"`), never clamped.
+Spelling is preserved (C#4 ≠ Db4).
+
+**Manual correction** is stored as notehead attributes `pitch_step`,
+`pitch_octave`, `pitch_alter`, `pitch_override` and `pitch_verified`
+(`pitchOverrideAttributes()`). It therefore follows undo/redo, correction
+sets, projects and reprocessing like every other symbol correction.
+Recalculation never overwrites it. If a verified pitch later disagrees with
+the automatic reading, a warning is added and `automatic_name` is reported.
+Manual pitches do not set accidental state for later notes.
+
+Outputs (`recognition/`): `interpreted_notes.json`
+(`navasync.interpreted_notes/1`), `pitch_candidates.json`,
+`pitch_recognition_report.json` and `interpretation_report.json`, plus
+`15_pitch_interpretation.png` with `--debug`/`--overlays`. In the overlay,
+labels are green when resolved, orange "?" when ambiguous, red "?" when
+unresolved, and blue "*" when manual, and are placed so they do not overlap.
+The CLI writes them once the document context is known; `--no-pitch` skips
+the step. Parameters: `pitch.ambiguous_residual`, `pitch.simultaneous_overlap`.
+
 ## Evaluation
 
 See [evaluation.md](evaluation.md) for the held-out evaluation tool and
@@ -678,6 +753,64 @@ Per page, `recognition/` receives:
 
 CLI: `--no-recognition`, `--stages LIST`, `--min-confidence X`,
 `--param NAME=VALUE`, `--list-params`, `--overlays`.
+
+## Augmentation dots and duration (step 16)
+
+**Dots.** `AugmentationDotDetector` (`recognition/dot/`) runs after every
+other recogniser on the staff-removed image. Connected components of dot
+size (0.2–0.7 interline, round, filled) that do not overlap a recognised
+symbol are candidates. Rejected, with a reason kept in
+`recognized_augmentation_dots.json`: parts of symbols (accidental or clef
+dots, flag tips), staccato and fermata dots (centred above or below a head),
+repeat dots (spaces 3 and 5 beside a barline), dots with no note or rest at
+their left, and bad shapes. A dot is linked to the note or rest it follows
+(gap and height; a line note's dot sits half a space higher); a dot right of
+an accepted dot is its second or third dot. Anchors within a margin of the
+best one are all kept as ambiguous links.
+
+**Notes.** `interpretDurations()` (`recognition/duration/`) reads the
+corrected graph: filled head + stem + 0–4 levels → quarter … 64th; hollow
+head + stem → half; whole head without stem → whole. A filled head without
+a stem is unresolved (candidate quarter), never a whole note; an undecided
+hollow head without a stem is an ambiguous whole (candidate half). Stem
+direction is irrelevant. Beam levels are counted per stem (distinct beam
+heights at the stem; split detections at one height count once). Flags that
+overlap one another or a beam are counted once; a separate beam and flag on
+one stem make the reading ambiguous. More than 5 levels or 3 dots are
+unsupported. Heads of one stem share its evidence and its dots. Results:
+base type and value, dots, written duration (× 3/2, 7/4, 15/8) and effective
+duration (tuplet ratio; tuplets are only set by hand), with status
+(resolved, ambiguous, unresolved, unsupported), source (automatic, manual
+override, verified), evidence ids, candidates and warnings. Pitch and
+duration are independent.
+
+**Rests.** The rest class gives the type; dots apply. An undotted whole rest
+alone on its staff in a measure is a full-measure rest whose duration is the
+measure capacity of the effective meter (3/4 → 3, 6/8 → 3); with an unknown
+meter it stays unresolved (never 4/4). Multi-measure rests are a separate
+field, set by hand.
+
+**Measures.** Capacity = numerator × 4 / denominator. Per staff and
+measure, events (rests, stems, stemless heads; a chord is one event) are
+summed only when sequential: horizontally overlapping events, or an
+overfilled measure with stems in both directions, give `not_sequential`
+with no total. Otherwise the status is complete, incomplete (pickup noted),
+overfilled, unknown_meter or unresolved_events. Durations are never adjusted
+to fit.
+
+**Exports.** `interpreted_notes.json` (`duration` object: type, base, dots,
+written, effective, unit `quarter_note`, tuplet, status, source, evidence),
+`interpreted_rests.json`, `duration_candidates.json`,
+`duration_recognition_report.json`, `measure_rhythm_report.json`,
+`musical_data.json` (systems → staves → measures with clef, key and meter,
+notes and rests in graphical order, `voice` and `onset` null) and the
+overlays `16_duration_interpretation.png`, `16_augmentation_dots.png`.
+Parameters: `dot.*`, `duration.simultaneous_overlap`,
+`duration.beam_level_tolerance`.
+
+**Limits.** No tuplet, tie, grace note, tremolo or voice recognition; totals
+are preliminary; dot recall depends on step 6–10 detections (missed heads
+or rests leave dots unanchored).
 
 ## Test data
 

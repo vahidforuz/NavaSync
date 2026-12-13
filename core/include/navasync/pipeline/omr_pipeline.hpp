@@ -14,6 +14,8 @@
 #include "navasync/preprocessing/preprocessing.hpp"
 #include "navasync/recognition/symbol_recognition.hpp"
 #include "navasync/recognition/context/musical_context.hpp"
+#include "navasync/recognition/duration/duration.hpp"
+#include "navasync/recognition/pitch/pitch.hpp"
 #include "navasync/staff/staff_detection.hpp"
 #include "navasync/staff/staff_removal.hpp"
 
@@ -30,6 +32,12 @@ struct PipelineConfig {
   StaffDetectionConfig staff_detection;
   StaffRemovalConfig staff_removal;
   RecognitionConfig recognition;
+  /// Step 15: pitch interpretation after the musical context (needs barlines).
+  bool pitch_enabled = true;
+  PitchInterpretationConfig pitch;
+  /// Step 16: durations of the interpreted notes and of the rests (needs pitch_enabled).
+  bool duration_enabled = true;
+  DurationInterpretationConfig duration;
 
   [[nodiscard]] Status validate() const;
 };
@@ -53,6 +61,10 @@ struct PageResult {
   /// Derived from the corrected graph; may be recalculated without rerunning recognition.
   MeasureStructure measures;
   MusicalContextResolutionResult musical_context;
+  /// Step 15, derived like the context (see interpretPagePitches()).
+  PitchInterpretation pitch;
+  /// Step 16 rests and measure rhythm (note durations are in pitch.notes).
+  DurationInterpretation duration;
   /// Warnings of every stage, prefixed with the stage name.
   std::vector<std::string> warnings;
   double elapsed_ms = 0.0;
@@ -82,6 +94,15 @@ class OmrPipeline {
 /// results and user corrections are read only; pages are processed in order.
 Status recalculateMusicalContexts(std::vector<PageResult>& pages, int first_measure_index = 1);
 Status recalculateMusicalContext(PageResult& page, int first_measure_index = 1);
+
+/// Step 15: interprets the pitches of a page from its corrected graph,
+/// measures and musical context (call after recalculateMusicalContext(s)).
+/// Ledger evidence is expected when the ledger line stage ran.
+Status interpretPagePitches(PageResult& page, const PitchInterpretationConfig& config = {});
+
+/// Step 16: fills the durations of page.pitch.notes and interprets the rests
+/// and measure rhythm (call after interpretPagePitches()).
+Status interpretPageDurations(PageResult& page, const DurationInterpretationConfig& config = {});
 
 /// JSON description of a processed page: page metadata, preprocessing and
 /// deskew summary (with the coordinate transform), staff geometry (every
@@ -116,11 +137,16 @@ std::string documentSummaryToJson(const DocumentMetadata& metadata, const std::v
 /// ledger_line_recognition_report.json (derived from the current graph, so
 /// corrections are reflected), with overlays 14_ledger_lines.png and
 /// 14_extended_staff_geometry.png.
+/// When the musical context is available (step 12 ran) and `pitches` is
+/// set (step 15): interpreted_notes.json, pitch_candidates.json,
+/// pitch_recognition_report.json and interpretation_report.json, with the
+/// overlay 15_pitch_interpretation.png.
 /// Returns the written paths.
 Result<std::vector<std::filesystem::path>> writePageArtifacts(const PageResult& page,
                                                               const std::filesystem::path& directory, bool debug,
                                                               bool overlays = false, int first_measure_index = 1,
-                                                              const MusicalContextResolutionResult* context = nullptr);
+                                                              const MusicalContextResolutionResult* context = nullptr,
+                                                              bool pitches = true, bool durations = true);
 
 /// Builds the recognition input of a processed page (deskewed binary,
 /// staff-removed image, staff mask, staves and deskew transform).

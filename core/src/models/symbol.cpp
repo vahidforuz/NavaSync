@@ -20,6 +20,7 @@ std::string_view toString(SymbolType type) noexcept {
     case SymbolType::kTimeSignature: return "time_signature";
     case SymbolType::kLedgerLine: return "ledger_line";
     case SymbolType::kRepeatDot: return "repeat_dot";
+    case SymbolType::kAugmentationDot: return "augmentation_dot";
     case SymbolType::kUnknown: break;
   }
   return "unknown";
@@ -39,6 +40,7 @@ char idPrefix(SymbolType type) noexcept {
     case SymbolType::kTimeSignature: return 'T';
     case SymbolType::kLedgerLine: return 'G';
     case SymbolType::kRepeatDot: return 'D';
+    case SymbolType::kAugmentationDot: return 'P';
     case SymbolType::kUnknown: break;
   }
   return 'U';
@@ -91,6 +93,8 @@ std::string_view toString(RelationshipKind kind) noexcept {
     case RelationshipKind::kAccidentalNotehead: return "accidental_notehead";
     case RelationshipKind::kRepeatDotBarline: return "repeat_dot_barline";
     case RelationshipKind::kLedgerLineNotehead: return "ledger_line_notehead";
+    case RelationshipKind::kAugmentationDotNotehead: return "augmentation_dot_notehead";
+    case RelationshipKind::kAugmentationDotRest: return "augmentation_dot_rest";
   }
   return "unknown";
 }

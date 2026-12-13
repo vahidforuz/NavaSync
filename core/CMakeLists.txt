@@ -34,6 +34,13 @@ add_library(navasync_core
   src/recognition/ledger/ledger_lines.cpp
   src/recognition/ledger/ledger_export.cpp
   src/recognition/ledger/ledger_overlay.cpp
+  src/recognition/pitch/pitch.cpp
+  src/recognition/pitch/pitch_export.cpp
+  src/recognition/pitch/pitch_overlay.cpp
+  src/recognition/dot/augmentation_dots.cpp
+  src/recognition/duration/duration.cpp
+  src/recognition/duration/duration_export.cpp
+  src/notation/musicxml.cpp
   src/recognition/symbol_recognition.cpp
   src/recognition/recognition_json.cpp
   src/recognition/recognition_overlay.cpp

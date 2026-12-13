@@ -31,6 +31,11 @@ class OverlayControls extends StatelessWidget {
         OverlayLayer.ledgerLines => symbolColor(SymbolKind.ledgerLine),
         OverlayLayer.ledgerGeometry => inferredLedgerColor,
         OverlayLayer.staffAmbiguity => ambiguousStaffColor,
+        OverlayLayer.pitch => pitchAmbiguousColor,
+        OverlayLayer.pitchLabels => pitchResolvedColor,
+        OverlayLayer.duration => durationAmbiguousColor,
+        OverlayLayer.durationLabels => durationResolvedColor,
+        OverlayLayer.augmentationDots => symbolColor(SymbolKind.augmentationDot),
         _ => null,
       };
 

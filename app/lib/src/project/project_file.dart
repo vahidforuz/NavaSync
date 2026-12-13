@@ -77,6 +77,7 @@ class ProjectPage {
       this.measures,
       this.signatures,
       this.ledger,
+      this.pitch,
       this.corrections});
 
   factory ProjectPage.fromJson(Map<String, dynamic> j) => ProjectPage(
@@ -89,6 +90,7 @@ class ProjectPage {
         measures: j['measures'] as Map<String, dynamic>?,
         signatures: j['signatures'] as Map<String, dynamic>?,
         ledger: j['ledger'] as Map<String, dynamic>?,
+        pitch: j['pitch'] as Map<String, dynamic>?,
         corrections: j['corrections'] as Map<String, dynamic>?,
       );
 
@@ -107,6 +109,11 @@ class ProjectPage {
   /// Step 14 results (extended staff geometry, staff assignment, ledger
   /// lines), as in PageRecognition.ledgerJson. Absent in older projects.
   final Map<String, dynamic>? ledger;
+
+  /// Step 15 results (interpreted notes, pitch candidates, report), as in
+  /// PageRecognition.pitchJson. Absent in older projects. Manual pitch
+  /// overrides themselves are notehead attributes in [corrections].
+  final Map<String, dynamic>? pitch;
   /// Manual corrections relative to the automatic result (version 2;
   /// navasync.correction_set/1). [symbols] and [relationships] already
   /// include them.
@@ -122,6 +129,7 @@ class ProjectPage {
         if (measures != null) 'measures': measures,
         if (signatures != null) 'signatures': signatures,
         if (ledger != null) 'ledger': ledger,
+        if (pitch != null) 'pitch': pitch,
         if (corrections != null) 'corrections': corrections,
       };
 }

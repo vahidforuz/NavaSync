@@ -40,9 +40,12 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 5  /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 8  /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
-                             5: ledger lines and extended staff geometry (stage 13) */
+                             5: ledger lines and extended staff geometry (stage 13);
+                             6: pitch and octave interpretation (stage 14);
+                             7: augmentation dots and durations (stage 15);
+                             8: MusicXML preview (step 16.5; additive) */
 
 typedef int32_t ns_status;
 enum {
@@ -71,7 +74,12 @@ enum {
   NS_STAGE_ACCIDENTALS = 11, /* accidentals, notehead association, key signature context */
   NS_STAGE_BARLINES = 12,    /* barlines, repeat dots, measure reconstruction */
   NS_STAGE_LEDGER_LINES = 13, /* step 14: ledger lines, notehead associations, staff assignment */
-  NS_STAGE_COUNT = 13
+  NS_STAGE_PITCH = 14,       /* step 15: pitch, octave, alteration, MIDI of every notehead (derived
+                                from the corrected symbols and the musical context; no detection) */
+  NS_STAGE_DURATION = 15,    /* step 16: augmentation dot detection (a recognition stage: reruns the
+                                recognizer, keeps corrections) and the written duration of every
+                                note and rest (derived like pitch) */
+  NS_STAGE_COUNT = 15
 };
 
 /* Execution state of a stage on one page. */
@@ -117,7 +125,10 @@ enum {
   NS_VIEW_LEDGER_LINES = 19,     /* ledger lines (detected/manual/ambiguous), notehead links,
                                     inferred-only ledger positions */
   NS_VIEW_EXTENDED_STAFF = 20,   /* ledger positions per staff and notehead positions */
-  NS_VIEW_COUNT = 21
+  NS_VIEW_PITCH = 21,            /* step 15: pitch names by status (needs NS_STAGE_PITCH) */
+  NS_VIEW_DURATION = 22,         /* step 16: "C4 Dotted quarter" / "rest Half" by status (NS_STAGE_DURATION) */
+  NS_VIEW_AUGMENTATION_DOTS = 23, /* step 16: dots, note links, rejected candidates (NS_STAGE_DURATION) */
+  NS_VIEW_COUNT = 24
 };
 
 /* JSON documents that ns_session_json can return. */
@@ -156,7 +167,23 @@ enum {
                                           (bottom line 0, top line 8, ledger lines 10, 12, ... / -2, -4, ...),
                                           residuals, uncertainty, required ledgers (detected|manual|inferred) */
   NS_JSON_STAFF_ASSIGNMENT = 24,       /* navasync.staff_assignment/1: staff candidates per notehead */
-  NS_JSON_LEDGER_REPORT = 25           /* navasync.ledger_line_report/1 */
+  NS_JSON_LEDGER_REPORT = 25,          /* navasync.ledger_line_report/1 */
+  /* Step 15 (need NS_STAGE_PITCH; derived from the corrected symbols and
+     the document's musical context at every call): */
+  NS_JSON_INTERPRETED_NOTES = 26,      /* navasync.interpreted_notes/1 */
+  NS_JSON_PITCH_CANDIDATES = 27,       /* navasync.pitch_candidates/1: alternatives of uncertain notes */
+  NS_JSON_PITCH_REPORT = 28,           /* navasync.pitch_report/1 */
+  NS_JSON_INTERPRETATION_REPORT = 29,  /* navasync.interpretation_report/1 */
+  /* Step 16 (need NS_STAGE_DURATION; durations are derived from the
+     corrected symbols and context at every call; interpreted notes then
+     carry a "duration" object): */
+  NS_JSON_AUGMENTATION_DOTS = 30,      /* navasync.augmentation_dots/1: dots, targets, rejected candidates */
+  NS_JSON_INTERPRETED_RESTS = 31,      /* navasync.interpreted_rests/1 */
+  NS_JSON_DURATION_CANDIDATES = 32,    /* navasync.duration_candidates/1: uncertain notes and rests */
+  NS_JSON_DURATION_REPORT = 33,        /* navasync.duration_report/1 */
+  NS_JSON_MEASURE_RHYTHM = 34,         /* navasync.measure_rhythm_report/1: capacity and preliminary totals */
+  NS_JSON_MUSICAL_DATA = 35            /* navasync.musical_data/1: systems, staves, measures, contexts,
+                                          notes and rests in graphical order (for MusicXML preparation) */
 };
 
 /* RGBA image, 8 bits per channel, rows of `stride` bytes. */
@@ -334,6 +361,91 @@ NS_API char* ns_session_assist(ns_session* session, int32_t page, const char* re
    frees). */
 NS_API ns_status ns_session_recalculate_ledger_lines(ns_session* session, int32_t page, int32_t redetect,
                                                      char** result_json);
+
+/* Step 15: the interpreted note of one notehead ("N12") or note
+   ("note_N12"): {"format": "navasync.note_pitch/1", "interpreted":
+   navasync.interpreted_notes/1 with that note, "candidates":
+   navasync.pitch_candidates/1 with its alternatives}. Free with
+   ns_string_free; NULL on error (ns_last_error). Needs NS_STAGE_PITCH. */
+NS_API char* ns_session_note_pitch(ns_session* session, int32_t page, const char* id);
+
+/* Step 15: manual pitch correction as one undoable correction transaction.
+   `request_json`:
+     {"notehead": "N12", "action": "set", "step": "F", "octave": 4, "alter": 1}
+         explicit override (alter -2..2);
+     {"notehead": "N12", "action": "verify"}
+         confirms the current pitch (kept even if the interpretation changes);
+     {"notehead": "N12", "action": "clear"}
+         removes override / verification (automatic interpretation again).
+   On success *result_json (may be NULL) receives the navasync.edit_result/1
+   document; free it with ns_string_free. Refused (nothing changed): an
+   unknown notehead, an invalid pitch, "verify" on an unresolved pitch. */
+NS_API ns_status ns_session_pitch_correction(ns_session* session, int32_t page, const char* request_json,
+                                             char** result_json);
+
+/* Step 15: recalculates the page's pitch interpretation from the current
+   corrected inputs (the JSON documents always reflect them; this refreshes
+   the stage summary). *result_json (may be NULL): {"resolved", "ambiguous",
+   "unresolved", "manual"} counts. */
+NS_API ns_status ns_session_recalculate_pitches(ns_session* session, int32_t page, char** result_json);
+
+/* Step 16: the duration of one note ("N12", "note_N12") or rest ("R3",
+   "rest_R3"): {"format": "navasync.event_duration/1", "kind": "note"|"rest",
+   "id", "duration": the duration object of interpreted_notes / rests}. Free
+   with ns_string_free; NULL on error (ns_last_error). Needs NS_STAGE_DURATION. */
+NS_API char* ns_session_event_duration(ns_session* session, int32_t page, const char* id);
+
+/* Step 16: manual duration correction as one undoable correction transaction.
+   `request_json` ("symbol" is a notehead "N12" or a rest "R3"):
+     {"symbol": "N12", "action": "set", "type": "quarter", "dots": 1,
+      "tuplet": {"actual": 3, "normal": 2}, "full_measure": false, "multi_measure": 0}
+         explicit override (type breve, whole, half, quarter, eighth, 16th,
+         32nd, 64th, 128th; dots 0..3; tuplet, full_measure and, for a
+         rest, multi_measure (2..999 measures) optional);
+     {"symbol": "N12", "action": "verify"}   confirms the current duration;
+     {"symbol": "N12", "action": "clear"}    automatic interpretation again;
+     {"symbol": "N12", "action": "add_dot"}  adds an augmentation dot after
+         the note or rest (after its last dot), linked to it;
+     {"dot": "P3", "action": "delete_dot"}   deletes a dot;
+     {"dot": "P3", "symbol": "N12", "action": "associate_dot"}  links a dot
+         to that note or rest only.
+   On success *result_json (may be NULL) receives navasync.edit_result/1;
+   free it with ns_string_free. Invalid requests change nothing. */
+NS_API ns_status ns_session_duration_correction(ns_session* session, int32_t page, const char* request_json,
+                                                char** result_json);
+
+/* Step 16: recalculates the page's durations from the current corrected
+   inputs. *result_json (may be NULL): {"notes": {"resolved", "ambiguous",
+   "unresolved", "unsupported"}, "rests": {...}, "manual", "measures":
+   {status: count}}. */
+NS_API ns_status ns_session_recalculate_durations(ns_session* session, int32_t page, char** result_json);
+
+/* Step 16.5: basic MusicXML 4.0 preview generated from the corrected data
+   (notes with pitch and duration, rests, clefs, keys, meters, barlines).
+   page >= 0: that page; page == -1: every page whose 'duration' stage
+   completed, in order (other pages are listed in the report's warnings).
+   request_json (may be NULL): {"policy": "draft" | "strict", "title": "..."}.
+     draft  — every event with a known pitch and duration; measures whose
+              rhythm is not complete (incomplete, overfilled, not_sequential,
+              unknown meter) or that lost events are marked provisional and
+              their notes coloured;
+     strict — only complete staff-measures whose events are all resolved.
+   Nothing is invented (no default clef, key or meter; no placeholder notes);
+   omitted events and missing contexts are listed in the report. The
+   recognition state is never modified.
+   *result_json receives {"format": "navasync.preview/1", "status":
+   "complete" | "partial" | "empty", "musicxml": "<?xml ...", "source_map":
+   navasync.preview_source_map/1 (MusicXML id → note / rest / notehead,
+   page, system, staff, measure ids), "report": navasync.preview_export_report/1};
+   free it with ns_string_free. */
+NS_API ns_status ns_session_preview_musicxml(ns_session* session, int32_t page, const char* request_json,
+                                             char** result_json);
+
+/* Step 16.5: writes preview_score.musicxml, preview_source_map.json and
+   preview_export_report.json (UTF-8) into directory (created if needed).
+   Same page and request as ns_session_preview_musicxml. */
+NS_API ns_status ns_session_export_preview(ns_session* session, int32_t page, const char* request_json,
+                                           const char* directory);
 
 #ifdef __cplusplus
 }

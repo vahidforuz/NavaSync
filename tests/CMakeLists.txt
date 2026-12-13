@@ -39,6 +39,9 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_time_signature.cpp
   unit/test_musical_context.cpp
   unit/test_ledger_lines.cpp
+  unit/test_pitch.cpp
+  unit/test_duration.cpp
+  unit/test_musicxml.cpp
 )
 
 navasync_add_test_suite(navasync_integration_tests

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "navasync/pipeline/omr_pipeline.hpp"
 
 #include <chrono>
@@ -13,6 +14,8 @@ Status PipelineConfig::validate() const {
   if (auto st = staff_detection.validate(); !st) return st;
   if (auto st = staff_removal.validate(); !st) return st;
   if (auto st = recognition.validate(); !st) return st;
+  if (auto st = pitch.validate(); !st) return st;
+  if (auto st = duration.validate(); !st) return st;
   return okStatus();
 }
 
@@ -72,6 +75,13 @@ Result<PageResult> OmrPipeline::processPage(const Page& page) const {
   out.recognition.page_index = out.page_index;
   if (out.recognition.performed && config_.recognition.barlines) {
     if (auto context = recalculateMusicalContext(out); !context) return prefix("musical context", context.error());
+    if (config_.pitch_enabled) {
+      if (auto st = interpretPagePitches(out, config_.pitch); !st) return prefix("pitch", st.error());
+      if (config_.duration_enabled) {
+        if (auto st = interpretPageDurations(out, config_.duration); !st) return prefix("duration", st.error());
+        for (const auto& w : out.duration.warnings) out.warnings.push_back("duration: " + w);
+      }
+    }
   }
 
   out.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -111,6 +121,16 @@ Result<std::vector<PageResult>> OmrPipeline::processDocument(const Document& doc
     results.push_back(std::move(r).value());
   }
   if (auto context = recalculateMusicalContexts(results); !context) return context.error();
+  // Contexts now continue across pages: interpret again with them.
+  if (config_.pitch_enabled && config_.recognition.barlines) {
+    for (auto& r : results) {
+      if (!r.recognition.performed) continue;
+      if (auto st = interpretPagePitches(r, config_.pitch); !st) return st.error();
+      if (config_.duration_enabled) {
+        if (auto st = interpretPageDurations(r, config_.duration); !st) return st.error();
+      }
+    }
+  }
   return results;
 }
 
@@ -149,6 +169,32 @@ Status recalculateMusicalContext(PageResult& page, int first_measure_index) {
   auto result = MusicalContextResolver().resolve({{&page.staves, &page.measures, &page.recognition}});
   if (!result) return result.error();
   page.musical_context = std::move(result).value();
+  return okStatus();
+}
+
+Status interpretPagePitches(PageResult& page, const PitchInterpretationConfig& config) {
+  page.pitch = {};
+  page.pitch.page_index = page.page_index;
+  if (!page.recognition.performed) return okStatus();
+  PitchInterpretationConfig cfg = config;
+  const auto& run = page.recognition.stages_run;
+  cfg.ledger_evidence_expected = std::find(run.begin(), run.end(), RecognitionStage::kLedgerLines) != run.end();
+  auto r = interpretPitches(page.recognition.graph, page.staves, page.deskew.transform, page.page_index, page.measures,
+                            &page.musical_context, cfg);
+  if (!r) return r.error();
+  page.pitch = std::move(r).value();
+  return okStatus();
+}
+
+Status interpretPageDurations(PageResult& page, const DurationInterpretationConfig& config) {
+  page.duration = {};
+  page.duration.page_index = page.page_index;
+  for (auto& n : page.pitch.notes) n.duration.reset();
+  if (!page.recognition.performed) return okStatus();
+  auto r = interpretDurations(page.recognition.graph, page.staves, page.page_index, page.measures,
+                              &page.musical_context, page.pitch, config);
+  if (!r) return r.error();
+  page.duration = std::move(r).value();
   return okStatus();
 }
 

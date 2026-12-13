@@ -413,6 +413,13 @@ const derivedAttributes = {
   'thickness_px',
   'between_staves',
   'alternative_staff',
+  // Step 15 manual pitch (bound to this notehead's position: never copied
+  // to another symbol; edited through the pitch inspector).
+  'pitch_step',
+  'pitch_octave',
+  'pitch_alter',
+  'pitch_override',
+  'pitch_verified',
 };
 
 /// A symbol being added: proposed by the engine (assisted detection) or
@@ -553,5 +560,6 @@ List<String> subtypesOf(SymbolKind kind) => switch (kind) {
       SymbolKind.barline => barlineTypes,
       SymbolKind.repeatDot => const ['dot'],
       SymbolKind.ledgerLine => const ['above', 'below'],
+      SymbolKind.augmentationDot => const ['augmentation'],
       SymbolKind.other => const [],
     };

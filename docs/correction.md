@@ -576,6 +576,55 @@ returns to the automatic result).
 Undo is Ctrl/Cmd+Z; redo is Ctrl/Cmd+Shift+Z or Ctrl+Y (correction mode
 only, not in text fields).
 
+## Pitch (step 15)
+
+The inspector of a notehead shows its interpreted pitch: name, status,
+MIDI number (or why it is unavailable), source, staff position and
+evidence, clef, key, accidental (or the note it is carried from),
+alternatives and warnings. In correction mode:
+
+* **Set** step, alteration and octave as an explicit override, or use one of
+  the listed alternatives.
+* **Verify** confirms the current pitch. It is kept if the interpretation
+  later changes, with a warning.
+* **Remove override / Restore automatic** clears the manual pitch.
+* **Position +1 / −1** moves the notehead one staff position. This is a
+  graphical correction, not an override: the pitch follows from the new
+  position.
+
+All of these are single undoable edits. The engine validates them
+(`ns_session_pitch_correction`), and they are stored as notehead attributes
+`pitch_*`. They are never copied to other symbols, are kept through
+recalculation, saving, loading and reprocessing, and there is no global
+transposition. The pipeline panel (step 15) lists ambiguous, unresolved and
+manual pitches and has a *Recalculate* button.
+
+## Duration (step 16)
+
+The inspector of a notehead or rest shows its duration: pitch and duration
+label ("F#4 — Dotted quarter", "Rest — Half"), base type and value, dots,
+written and effective duration as exact fractions, tuplet, stem, beams,
+flags and dot symbols, measure, time signature and measure rhythm, source,
+candidates and warnings. In correction mode:
+
+* **Set duration**: type, dots (0–3), optional tuplet ratio, and for rests
+  *full measure* or a multi-measure count. The selector shows the rule the
+  engine applies (base × dot factor × tuplet ratio); the engine computes the
+  result. Candidates can be applied directly.
+* **Verify** keeps the current duration even if the evidence later changes
+  (with a warning). **Remove override / Restore automatic** clears it.
+* **Add dot / Delete dot** are graphical corrections (an `augmentation_dot`
+  symbol and its link), not overrides. Selecting a dot shows its notes; an
+  ambiguous dot can be resolved with **Keep …**.
+
+Each action is one undoable edit, validated by the engine
+(`ns_session_duration_correction`) and stored as `duration_*` attributes or
+symbol corrections, so it survives recalculation, saving, loading and
+reprocessing; deleted dots do not come back. Corrections of noteheads,
+stems, beams, flags, rests, dots, barlines or time signatures change the
+durations on the next read. The pipeline panel (step 16) lists uncertain and
+manual durations and measure diagnostics, and has *Recalculate*.
+
 ## Persistence and reprocessing
 
 ### Correction sets

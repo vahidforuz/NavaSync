@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import '../models/recognition.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
+import 'duration_inspector.dart';
+import 'pitch_inspector.dart';
 import 'right_sidebar.dart';
 import 'signature_inspector.dart';
 import 'symbol_editor.dart';
@@ -183,6 +185,21 @@ class _SelectionList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (state.correcting) SelectionActions(symbols: symbols, state: state),
+        // Step 16: one augmentation dot + one note or rest → link them
+        // (replaces the dot's previous association).
+        if (state.correcting && symbols.length == 2)
+          if (symbols.where((x) => x.kind == SymbolKind.augmentationDot).toList() case [final dot])
+            if (symbols.firstWhere((x) => x != dot) case final t
+                when t.kind == SymbolKind.notehead || t.kind == SymbolKind.rest)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                child: ActionChip(
+                  key: const ValueKey('selection-link-dot'),
+                  avatar: const Icon(Icons.link, size: 16),
+                  label: Text('Link dot ${dot.id} to ${t.id}'),
+                  onPressed: () => state.associateAugmentationDot(dot.id, t.id),
+                ),
+              ),
         PropertyTable(title: '${symbols.length} symbols selected', [
           for (final e in byKind.entries) (e.key.label, '${e.value}'),
           if (symbols.where((x) => x.hasConfidence).toList() case final scored when scored.isNotEmpty)
@@ -613,6 +630,10 @@ class SymbolDetails extends StatelessWidget {
         if (x.kind == SymbolKind.barline) _barlineTableFor(page, x, link, s),
         if (x.kind == SymbolKind.ledgerLine) _ledgerTableFor(page, x, link),
         if (x.kind == SymbolKind.notehead) _staffPositionTableFor(page, x, link, s),
+        if (x.kind == SymbolKind.notehead) PitchInspector(page: page, notehead: x, link: link, state: s),
+        if (x.kind == SymbolKind.notehead || x.kind == SymbolKind.rest)
+          DurationInspector(page: page, symbol: x, link: link, state: s),
+        if (x.kind == SymbolKind.augmentationDot) AugmentationDotInspector(page: page, dot: x, link: link, state: s),
         PropertyTable(
           title: 'Alternative classifications',
           x.alternatives.isEmpty

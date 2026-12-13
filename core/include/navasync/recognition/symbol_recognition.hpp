@@ -16,6 +16,7 @@
 #include "navasync/recognition/time/time_signature.hpp"
 #include "navasync/recognition/beam/beam_flag_detection.hpp"
 #include "navasync/recognition/clef/clef_recognition.hpp"
+#include "navasync/recognition/dot/augmentation_dots.hpp"
 #include "navasync/recognition/rest/rest_recognition.hpp"
 #include "navasync/recognition/notehead/notehead_detection.hpp"
 #include "navasync/recognition/recognition_input.hpp"
@@ -33,10 +34,11 @@ enum class RecognitionStage : int {
   kAccidentals = 5,  // requires noteheads and stems (association, ignored ink)
   kBarlines = 6,     // uses noteheads and stems (stem/barline discrimination); repeat dots
   kLedgerLines = 7,  // step 14: requires noteheads (and stems for staff assignment)
+  kAugmentationDots = 8,  // step 16: requires noteheads (rests used when recognised)
 };
 std::string_view toString(RecognitionStage stage) noexcept;
 /// Parse "noteheads", "stems", "beams_flags", "clefs", "rests", "accidentals",
-/// "barlines", "ledger_lines";
+/// "barlines", "ledger_lines", "augmentation_dots";
 /// false if unknown.
 bool parseRecognitionStage(std::string_view name, RecognitionStage& stage);
 /// All stages in pipeline order.
@@ -55,6 +57,7 @@ struct RecognitionConfig {
   bool accidentals = true;
   bool barlines = true;
   bool ledger_lines = true;
+  bool augmentation_dots = true;
 
   NoteheadDetectionConfig notehead;
   StemDetectionConfig stem;
@@ -71,6 +74,8 @@ struct RecognitionConfig {
   TimeSignatureConfig time_signature;
   /// Ledger lines and staff assignment (step 14): run last, on the final graph.
   LedgerLineDetectionConfig ledger;
+  /// Augmentation dots (step 16): run last, on the final graph.
+  AugmentationDotConfig dot;
 
   [[nodiscard]] Status validate() const;
   [[nodiscard]] bool stageEnabled(RecognitionStage stage) const;
@@ -121,6 +126,9 @@ struct SymbolRecognitionResult {
   /// Ledger lines (step 14) with candidates and staff reassignments; the
   /// accepted lines and their notehead relationships are in the graph.
   LedgerLineDetectionResult ledger_lines;
+  /// Augmentation dots (step 16) with rejected candidates; the accepted dots
+  /// and their note/rest relationships are in the graph.
+  AugmentationDotResult augmentation_dots;
   /// Noteheads re-classified from stem evidence.
   std::size_t noteheads_retyped = 0;
   /// Noteheads removed because they lie inside a recognised clef (with the

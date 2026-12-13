@@ -93,9 +93,12 @@ class PipelinePanel extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 4),
             children: [
               for (final stage in Stage.values)
-                if (stage != Stage.ledgerLines) _StageTile(stage: stage, state: s, page: pr, selected: stage == sel),
+                if (stage != Stage.ledgerLines && stage != Stage.pitch && stage != Stage.duration)
+                  _StageTile(stage: stage, state: s, page: pr, selected: stage == sel),
               _SignatureStepTile(state: s, page: pr),
               _StageTile(stage: Stage.ledgerLines, state: s, page: pr, selected: sel == Stage.ledgerLines),
+              _StageTile(stage: Stage.pitch, state: s, page: pr, selected: sel == Stage.pitch),
+              _StageTile(stage: Stage.duration, state: s, page: pr, selected: sel == Stage.duration),
             ],
           ),
         ),
@@ -217,6 +220,8 @@ class _StageTile extends StatelessWidget {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: details),
                 ),
               if (selected && stage == Stage.ledgerLines) _LedgerStepDetails(state: s, page: page),
+              if (selected && stage == Stage.pitch) _PitchStepDetails(state: s, page: page),
+              if (selected && stage == Stage.duration) _DurationStepDetails(state: s, page: page),
               if (selected && stage.isRecognition)
                 Padding(
                   padding: const EdgeInsets.only(left: 24, top: 4),
@@ -316,6 +321,160 @@ class _SignatureStepTileState extends State<_SignatureStepTile> {
 /// Step 14 summary and controls: ledger lines found, noteheads with an
 /// ambiguous staff or a needed ledger line that was not found, and the
 /// recalculation on the corrected symbols (undoable).
+/// Step 15 summary: pitch counts by status, jumps to uncertain notes and
+/// manual corrections, and recalculation.
+class _PitchStepDetails extends StatelessWidget {
+  const _PitchStepDetails({required this.state, required this.page});
+  final AppState state;
+  final PageRecognition? page;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final theme = Theme.of(context);
+    final p = page?.pitch;
+    final completed = page?.state(Stage.pitch) == StageState.completed;
+    Widget jump(InterpretedNote n, Color color) => ActionChip(
+          key: ValueKey('pitch-issue-${n.noteheadId}'),
+          label: Text('${n.noteheadId} ${n.label}'),
+          labelStyle: theme.textTheme.labelSmall?.copyWith(color: color),
+          visualDensity: VisualDensity.compact,
+          onPressed: () {
+            s.select(n.noteheadId);
+            final x = page?.symbol(n.noteheadId);
+            if (x != null) s.centerOn(x.boundsIn(s.primaryView.space));
+          },
+        );
+    final ambiguous = [for (final n in p?.notes ?? const <InterpretedNote>[]) if (n.status == PitchStatus.ambiguous) n];
+    final unresolved = [for (final n in p?.notes ?? const <InterpretedNote>[]) if (n.status == PitchStatus.unresolved) n];
+    final manual = [for (final n in p?.notes ?? const <InterpretedNote>[]) if (n.isManual) n];
+    return Padding(
+      key: const ValueKey('pitch-step-details'),
+      padding: const EdgeInsets.only(left: 24, top: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (p == null)
+          Text(completed ? 'No interpretation available.' : 'Not executed (needs barlines and measures).',
+              style: theme.textTheme.bodySmall)
+        else ...[
+          Text('${p.notes.length} note(s): ${p.count(PitchStatus.resolved)} resolved, '
+              '${ambiguous.length} ambiguous, ${unresolved.length} unresolved, ${manual.length} manual',
+              key: const ValueKey('pitch-counts'), style: theme.textTheme.bodySmall),
+          if (unresolved.isNotEmpty)
+            Text('⚠ ${unresolved.length} pitch(es) without clef or staff: no pitch given',
+                style: theme.textTheme.bodySmall?.copyWith(color: pitchUnresolvedColor)),
+          if (ambiguous.isNotEmpty)
+            Text('⚠ ${ambiguous.length} pitch(es) with alternatives (position, staff, key or accidental)',
+                style: theme.textTheme.bodySmall?.copyWith(color: pitchAmbiguousColor)),
+          if (unresolved.isNotEmpty || ambiguous.isNotEmpty || manual.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Wrap(spacing: 4, runSpacing: 4, children: [
+                for (final n in unresolved.take(12)) jump(n, pitchUnresolvedColor),
+                for (final n in ambiguous.take(12)) jump(n, pitchAmbiguousColor),
+                for (final n in manual.take(12)) jump(n, pitchManualColor),
+              ]),
+            ),
+        ],
+        const SizedBox(height: 4),
+        _SmallButton('Recalculate', Icons.refresh, completed ? s.recalculatePitches : null,
+            key: const ValueKey('pitch-recalculate')),
+        Text('Derived from the corrected noteheads, staves, ledger lines, clefs, keys, accidentals and measures; '
+            'manual pitches are kept. Durations: step 16.',
+            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
+      ]),
+    );
+  }
+}
+
+/// Step 16 summary: durations by status, dots, measure rhythm diagnostics
+/// (with jumps), and recalculation.
+class _DurationStepDetails extends StatelessWidget {
+  const _DurationStepDetails({required this.state, required this.page});
+  final AppState state;
+  final PageRecognition? page;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final theme = Theme.of(context);
+    final completed = page?.state(Stage.duration) == StageState.completed;
+    final notes = [for (final n in page?.pitch?.notes ?? const <InterpretedNote>[]) if (n.duration != null) n];
+    final rests = page?.duration?.rests ?? const <InterpretedRest>[];
+    final all = <(String, NoteDuration, String)>[
+      for (final n in notes) (n.noteheadId, n.duration!, n.pitchDurationLabel),
+      for (final r in rests) if (r.duration != null) (r.restId, r.duration!, r.label),
+    ];
+    int count(bool Function(NoteDuration) f) => all.where((e) => f(e.$2)).length;
+    final uncertain = [for (final e in all) if (e.$2.status != DurationStatus.resolved && !e.$2.isManual) e];
+    final manual = [for (final e in all) if (e.$2.isManual) e];
+    final issues = page?.duration?.issues ?? const <MeasureRhythm>[];
+    Widget jump(String id, String label, Color color) => ActionChip(
+          key: ValueKey('duration-issue-$id'),
+          label: Text('$id $label'),
+          labelStyle: theme.textTheme.labelSmall?.copyWith(color: color),
+          visualDensity: VisualDensity.compact,
+          onPressed: () {
+            s.select(id);
+            final x = page?.symbol(id);
+            if (x != null) s.centerOn(x.boundsIn(s.primaryView.space));
+          },
+        );
+    final dots = page?.duration?.dotTargets ?? const <String, List<String>>{};
+    // Polyphonic (non-sequential) measures are listed apart, never as overfilled.
+    int measureCount(String status) =>
+        (page?.duration?.measures ?? const <MeasureRhythm>[]).where((m) => m.status == status).length;
+    return Padding(
+      key: const ValueKey('duration-step-details'),
+      padding: const EdgeInsets.only(left: 24, top: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (!completed || page?.duration == null)
+          Text(completed ? 'No interpretation available.' : 'Not executed (needs the pitch step).',
+              style: theme.textTheme.bodySmall)
+        else ...[
+          Text('Notes: ${notes.where((n) => n.duration!.status == DurationStatus.resolved).length} of ${notes.length} '
+              'resolved · rests: ${rests.where((r) => r.duration?.status == DurationStatus.resolved).length} of '
+              '${rests.length} resolved',
+              key: const ValueKey('duration-counts'), style: theme.textTheme.bodySmall),
+          Text('${count((d) => d.status == DurationStatus.ambiguous)} ambiguous, '
+              '${count((d) => d.status == DurationStatus.unresolved)} unresolved, '
+              '${count((d) => d.status == DurationStatus.unsupported)} unsupported, ${manual.length} manual',
+              style: theme.textTheme.bodySmall),
+          Text('${dots.length} augmentation dot(s), '
+              '${dots.values.where((t) => t.length > 1).length} ambiguous',
+              style: theme.textTheme.bodySmall),
+          Text(
+              'Measures: ${[
+                for (final st in const ['complete', 'incomplete', 'overfilled', 'not_sequential', 'unknown_meter', 'unresolved_events'])
+                  if (measureCount(st) > 0) '${measureCount(st)} ${st.replaceAll('_', ' ')}',
+              ].join(', ')}',
+              key: const ValueKey('duration-measure-counts'),
+              style: theme.textTheme.bodySmall),
+          for (final m in issues.take(8))
+            Text('⚠ measure ${m.logicalIndex}, staff ${m.staffIndex}: ${m.warnings.isEmpty ? m.status : m.warnings.first}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: m.status == 'overfilled' ? durationUnresolvedColor : durationAmbiguousColor)),
+          if (issues.length > 8)
+            Text('… ${issues.length - 8} more measure(s) to check', style: theme.textTheme.bodySmall),
+          if (uncertain.isNotEmpty || manual.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Wrap(spacing: 4, runSpacing: 4, children: [
+                for (final e in uncertain.take(12)) jump(e.$1, e.$3, (e.$2.status == DurationStatus.ambiguous ? durationAmbiguousColor : durationUnresolvedColor)),
+                for (final e in manual.take(12)) jump(e.$1, e.$3, durationManualColor),
+              ]),
+            ),
+        ],
+        const SizedBox(height: 4),
+        _SmallButton('Recalculate', Icons.refresh, completed ? s.recalculateDurations : null,
+            key: const ValueKey('duration-recalculate')),
+        Text('Derived from the corrected noteheads, stems, beams, flags, rests, dots, measures and time '
+            'signatures; manual durations are kept. Totals are preliminary (no voices; tuplets only by hand).',
+            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
+      ]),
+    );
+  }
+}
+
 class _LedgerStepDetails extends StatelessWidget {
   const _LedgerStepDetails({required this.state, required this.page});
   final AppState state;

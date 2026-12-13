@@ -20,6 +20,7 @@ std::string_view toString(RecognitionStage stage) noexcept {
     case RecognitionStage::kAccidentals: return "accidentals";
     case RecognitionStage::kBarlines: return "barlines";
     case RecognitionStage::kLedgerLines: return "ledger_lines";
+    case RecognitionStage::kAugmentationDots: return "augmentation_dots";
   }
   return "unknown";
 }
@@ -37,7 +38,7 @@ bool parseRecognitionStage(std::string_view name, RecognitionStage& stage) {
 std::vector<RecognitionStage> allRecognitionStages() {
   return {RecognitionStage::kNoteheads, RecognitionStage::kStems, RecognitionStage::kBeamsFlags,
           RecognitionStage::kClefs, RecognitionStage::kRests, RecognitionStage::kAccidentals,
-          RecognitionStage::kBarlines, RecognitionStage::kLedgerLines};
+          RecognitionStage::kBarlines, RecognitionStage::kLedgerLines, RecognitionStage::kAugmentationDots};
 }
 
 // --- configuration --------------------------------------------------------------
@@ -53,6 +54,7 @@ Status RecognitionConfig::validate() const {
   if (auto st = key_signature.validate(); !st) return st;
   if (auto st = time_signature.validate(); !st) return st;
   if (auto st = ledger.validate(); !st) return st;
+  if (auto st = dot.validate(); !st) return st;
   return okStatus();
 }
 
@@ -67,12 +69,13 @@ bool RecognitionConfig::stageEnabled(RecognitionStage stage) const {
     case RecognitionStage::kAccidentals: return accidentals;
     case RecognitionStage::kBarlines: return barlines;
     case RecognitionStage::kLedgerLines: return ledger_lines && noteheads;
+    case RecognitionStage::kAugmentationDots: return augmentation_dots && noteheads;
   }
   return false;
 }
 
 void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) {
-  noteheads = stems = beams_flags = clefs = rests = accidentals = barlines = ledger_lines = false;
+  noteheads = stems = beams_flags = clefs = rests = accidentals = barlines = ledger_lines = augmentation_dots = false;
   for (RecognitionStage s : stages) {
     switch (s) {
       case RecognitionStage::kNoteheads: noteheads = true; break;
@@ -83,6 +86,7 @@ void RecognitionConfig::enableOnly(const std::vector<RecognitionStage>& stages) 
       case RecognitionStage::kAccidentals: accidentals = stems = noteheads = true; break;
       case RecognitionStage::kBarlines: barlines = stems = noteheads = true; break;
       case RecognitionStage::kLedgerLines: ledger_lines = stems = noteheads = true; break;
+      case RecognitionStage::kAugmentationDots: augmentation_dots = noteheads = true; break;
     }
   }
 }
@@ -231,6 +235,16 @@ const std::vector<Parameter>& parameters() {
       NAVASYNC_NUM("ledger.min_confidence", ledger.min_confidence),
       NAVASYNC_FLAG("ledger.keep_unassociated_with_blob", ledger.keep_unassociated_with_blob),
       NAVASYNC_FLAG("ledger.keep_rejected", ledger.keep_rejected),
+      NAVASYNC_NUM("dot.min_size", dot.min_size),
+      NAVASYNC_NUM("dot.max_size", dot.max_size),
+      NAVASYNC_NUM("dot.max_aspect", dot.max_aspect),
+      NAVASYNC_NUM("dot.min_fill", dot.min_fill),
+      NAVASYNC_NUM("dot.min_gap", dot.min_gap),
+      NAVASYNC_NUM("dot.max_gap", dot.max_gap),
+      NAVASYNC_NUM("dot.max_vertical", dot.max_vertical),
+      NAVASYNC_NUM("dot.chain_gap", dot.chain_gap),
+      NAVASYNC_NUM("dot.chain_vertical", dot.chain_vertical),
+      NAVASYNC_NUM("dot.ambiguity_margin", dot.ambiguity_margin),
   };
   return table;
 }
@@ -689,6 +703,15 @@ Result<SymbolRecognitionResult> SymbolRecognizer::recognize(const RecognitionInp
       }
     }
     collectWarnings(r, RecognitionStage::kLedgerLines, r.ledger_lines.warnings);
+  }
+  if (config_.stageEnabled(RecognitionStage::kAugmentationDots)) {
+    // Dots after every other symbol, so their ink is never mistaken for one.
+    auto dots = timed(r, RecognitionStage::kAugmentationDots,
+                      [&] { return AugmentationDotDetector(config_.dot).detect(input, r.graph); });
+    if (!dots) return prefix(RecognitionStage::kAugmentationDots, dots.error());
+    r.augmentation_dots = std::move(dots).value();
+    applyAugmentationDots(r.graph, r.augmentation_dots, input.transform);
+    collectWarnings(r, RecognitionStage::kAugmentationDots, r.augmentation_dots.warnings);
   }
   r.elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   NAVASYNC_LOG(kInfo, "recognition", "page " << r.page_index << ": " << r.graph.symbols().size() << " symbols, "

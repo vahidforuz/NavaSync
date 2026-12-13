@@ -7,7 +7,12 @@
 import 'dart:ui';
 
 import 'pipeline.dart';
+import 'duration.dart';
+import 'pitch.dart';
 import 'signatures.dart';
+
+export 'duration.dart';
+export 'pitch.dart';
 
 Rect _rect(Map<String, dynamic>? m) => m == null
     ? Rect.zero
@@ -32,6 +37,7 @@ enum SymbolKind {
   barline('barline', 'Barline'),
   repeatDot('repeat_dot', 'Repeat dot'),
   ledgerLine('ledger_line', 'Ledger line'),
+  augmentationDot('augmentation_dot', 'Augmentation dot'),
   other('unknown', 'Other');
 
   const SymbolKind(this.engineName, this.label);
@@ -51,6 +57,7 @@ enum SymbolKind {
         SymbolKind.accidental => Stage.accidentals,
         SymbolKind.barline || SymbolKind.repeatDot => Stage.barlines,
         SymbolKind.ledgerLine => Stage.ledgerLines,
+        SymbolKind.augmentationDot => Stage.duration,
         SymbolKind.other => null,
       };
 }
@@ -846,10 +853,13 @@ class PageRecognition {
     this.measuresJson,
     this.signaturesJson,
     this.ledgerJson,
+    this.pitchJson,
     this.restored = false,
   })  : measures = measuresJson == null ? null : MeasureSet.fromJson(measuresJson),
         signatures = signaturesJson == null ? null : signaturesFromBundle(signaturesJson),
-        ledgerGeometry = ledgerJson == null ? null : LedgerGeometry.fromBundle(ledgerJson) {
+        ledgerGeometry = ledgerJson == null ? null : LedgerGeometry.fromBundle(ledgerJson),
+        pitch = pitchJson == null ? null : PitchInterpretation.fromBundle(pitchJson),
+        duration = pitchJson == null ? null : DurationInterpretation.fromBundle(pitchJson) {
     for (final s in symbols) {
       _byId[s.id] = s;
     }
@@ -879,6 +889,15 @@ class PageRecognition {
   /// geometry, staff assignment and ledger line descriptions.
   final Map<String, dynamic>? ledgerJson;
   final LedgerGeometry? ledgerGeometry;
+
+  /// Step 15 results (see [PitchInterpretation.fromBundle]): interpreted
+  /// notes, their alternatives and the pitch report.
+  final Map<String, dynamic>? pitchJson;
+  final PitchInterpretation? pitch;
+
+  /// Step 16 rests, measure rhythm and dot links (same bundle as [pitch];
+  /// note durations are in [pitch]'s notes). Null before the duration stage.
+  final DurationInterpretation? duration;
 
   /// True when this data comes from a project file rather than the engine.
   final bool restored;

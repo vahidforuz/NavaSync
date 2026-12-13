@@ -36,6 +36,7 @@ Color symbolColor(SymbolKind k) => switch (k) {
       SymbolKind.barline => const Color(0xFF1565C0), // blue
       SymbolKind.repeatDot => const Color(0xFF00ACC1), // cyan
       SymbolKind.ledgerLine => const Color(0xFF6D4C41), // brown
+      SymbolKind.augmentationDot => const Color(0xFFC8143C), // crimson
       SymbolKind.other => const Color(0xFF757575),
     };
 
@@ -90,3 +91,19 @@ Color stageStateColor(StageState s, ColorScheme c) => switch (s) {
 const Color inferredLedgerColor = Color(0xFFEF6C00); // orange, dashed: needed but not found
 const Color ambiguousStaffColor = Color(0xFFC62828); // red: staff assignment ambiguous
 const Color staffPositionColor = Color(0xFF4E342E); // dark brown: position labels
+
+// Step 15 pitch overlay (as 15_pitch_interpretation.png): resolved green,
+// ambiguous orange (dashed, "?"), unresolved red ("?"), manual blue ("*").
+// Never colour-only: every label carries the name and its markers.
+const Color pitchResolvedColor = Color(0xFF2E7D32);
+const Color pitchAmbiguousColor = Color(0xFFEF6C00);
+const Color pitchUnresolvedColor = Color(0xFFC62828);
+const Color pitchManualColor = Color(0xFF1565C0);
+
+// Step 16 duration overlay (as 16_duration_interpretation.png): resolved
+// green, ambiguous orange, unresolved red, unsupported purple, manual blue.
+const Color durationResolvedColor = Color(0xFF2E7D32);
+const Color durationAmbiguousColor = Color(0xFFEF6C00);
+const Color durationUnresolvedColor = Color(0xFFC62828);
+const Color durationUnsupportedColor = Color(0xFF8E24AA);
+const Color durationManualColor = Color(0xFF1565C0);

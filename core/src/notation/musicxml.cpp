@@ -1,0 +1,687 @@
+#include "navasync/notation/musicxml.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <set>
+#include <sstream>
+
+#include "navasync/io/json_writer.hpp"
+
+namespace navasync {
+
+std::string_view toString(MusicXmlPolicy p) noexcept { return p == MusicXmlPolicy::kStrict ? "strict" : "draft"; }
+
+std::optional<std::int64_t> divisionsFor(const std::vector<Rational>& durations, std::int64_t limit) {
+  std::int64_t l = 1;
+  for (const auto& d : durations) {
+    if (d.den <= 0) return std::nullopt;
+    const std::int64_t g = std::gcd(l, d.den);
+    const std::int64_t f = d.den / g;
+    if (l > limit / f) return std::nullopt;
+    l *= f;
+  }
+  return l <= limit ? std::optional<std::int64_t>(l) : std::nullopt;
+}
+
+std::optional<std::int64_t> toDivisions(const Rational& q, std::int64_t divisions) {
+  if (q.num <= 0 || q.den <= 0 || divisions <= 0 || divisions % q.den != 0) return std::nullopt;
+  const std::int64_t f = divisions / q.den;
+  if (q.num > std::numeric_limits<std::int32_t>::max() / f) return std::nullopt;  // MusicXML readers use 32 bits
+  return q.num * f;
+}
+
+namespace {
+
+// --- minimal XML writer (output only) ---------------------------------------------------
+
+std::string escape(std::string_view s) {
+  std::string o;
+  o.reserve(s.size());
+  for (char c : s) {
+    switch (c) {
+      case '&': o += "&amp;"; break;
+      case '<': o += "&lt;"; break;
+      case '>': o += "&gt;"; break;
+      case '"': o += "&quot;"; break;
+      case '\'': o += "&apos;"; break;
+      default: o += c;
+    }
+  }
+  return o;
+}
+
+using Attrs = std::vector<std::pair<std::string, std::string>>;
+
+class Xml {
+ public:
+  void open(const std::string& tag, const Attrs& a = {}) {
+    line("<" + tag + attrs(a) + ">");
+    stack_.push_back(tag);
+  }
+  void close() {
+    const std::string t = stack_.back();
+    stack_.pop_back();
+    line("</" + t + ">");
+  }
+  void leaf(const std::string& tag, const std::string& text, const Attrs& a = {}) {
+    line("<" + tag + attrs(a) + ">" + escape(text) + "</" + tag + ">");
+  }
+  void empty(const std::string& tag, const Attrs& a = {}) { line("<" + tag + attrs(a) + "/>"); }
+  void raw(const std::string& s) { out_ << s << '\n'; }
+  std::string str() const { return out_.str(); }
+
+ private:
+  static std::string attrs(const Attrs& a) {
+    std::string s;
+    for (const auto& [k, v] : a) s += " " + k + "=\"" + escape(v) + "\"";
+    return s;
+  }
+  void line(const std::string& s) { out_ << std::string(stack_.size() * 2, ' ') << s << '\n'; }
+  std::ostringstream out_;
+  std::vector<std::string> stack_;
+};
+
+/// XML ID (NCName): letters, digits, '_', '-', '.'.
+std::string xmlId(std::string s) {
+  for (char& c : s) {
+    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-' && c != '.') c = '_';
+  }
+  return s;
+}
+
+bool alive(const MusicalSymbol* s) { return s != nullptr; }
+
+// --- plan -----------------------------------------------------------------------------
+
+struct Event {
+  double x = 0;
+  std::vector<const InterpretedNote*> notes;  // chord: several
+  const InterpretedRest* rest = nullptr;
+  Rational duration;
+  const NoteDuration* d = nullptr;
+  bool provisional = false;
+};
+
+struct PlanMeasure {
+  const MusicXmlPageInput* page = nullptr;
+  const Measure* m = nullptr;  // null: padding
+  int staff = -1;
+  int system = -1;
+  bool new_system = false, new_page = false;
+  std::string rhythm = "unknown";
+  bool pickup = false;
+  bool provisional = false;
+  int omitted = 0;
+  std::vector<Event> events;
+  std::vector<const MusicalContext*> contexts;  // of this staff-measure, by x
+};
+
+struct ContextState {
+  std::optional<std::string> clef;
+  std::optional<int> fifths;
+  std::optional<Meter> meter;
+  std::optional<TimeSignatureDisplay> display;
+};
+
+std::optional<std::pair<std::string, int>> clefSign(const std::string& c) {
+  if (c == "treble") return std::pair<std::string, int>{"G", 2};
+  if (c == "bass") return std::pair<std::string, int>{"F", 4};
+  if (c == "alto") return std::pair<std::string, int>{"C", 3};
+  if (c == "tenor") return std::pair<std::string, int>{"C", 4};
+  return std::nullopt;
+}
+
+std::string accidentalName(int alter) {
+  switch (alter) {
+    case -2: return "flat-flat";
+    case -1: return "flat";
+    case 0: return "natural";
+    case 1: return "sharp";
+    case 2: return "double-sharp";
+    default: return "";
+  }
+}
+
+std::string pitchText(const InterpretedNote& n) { return n.name.empty() ? "unknown" : n.name; }
+
+}  // namespace
+
+Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& pages, const MusicXmlOptions& options) {
+  for (const auto& p : pages) {
+    if (!p.staves || !p.measures || !p.context || !p.notes || !p.durations) {
+      return makeError(ErrorCode::kInvalidArgument, "musicxml: incomplete page input");
+    }
+  }
+  if (options.max_divisions < 1) return makeError(ErrorCode::kInvalidArgument, "musicxml: max_divisions must be >= 1");
+  const bool strict = options.policy == MusicXmlPolicy::kStrict;
+  MusicXmlExport out;
+  out.policy = options.policy;
+
+  // Staff position of every staff within its system; parts = positions.
+  std::vector<std::map<int, std::pair<int, int>>> position(pages.size());  // staff → (system, position)
+  int partCount = 0, staffCount = 0;
+  for (std::size_t pi = 0; pi < pages.size(); ++pi) {
+    std::map<int, std::vector<int>> bySystem;
+    for (const auto& st : pages[pi].staves->staves) bySystem[st.system_index].push_back(st.index);
+    for (auto& [sys, ids] : bySystem) {
+      std::sort(ids.begin(), ids.end());
+      for (std::size_t k = 0; k < ids.size(); ++k) position[pi][ids[k]] = {sys, static_cast<int>(k)};
+      partCount = std::max(partCount, static_cast<int>(ids.size()));
+      staffCount += static_cast<int>(ids.size());
+    }
+  }
+  out.parts = partCount;
+
+  // Measures of each part in document order.
+  std::vector<std::vector<PlanMeasure>> parts(static_cast<std::size_t>(partCount));
+  for (std::size_t pi = 0; pi < pages.size(); ++pi) {
+    const auto& page = pages[pi];
+    std::set<int> systems;
+    for (const auto& [staff, sp] : position[pi]) systems.insert(sp.first);
+    bool firstOfPage = true;
+    for (int sys : systems) {
+      for (const auto& [staff, sp] : position[pi]) {
+        if (sp.first != sys) continue;
+        std::vector<const Measure*> ms;
+        for (const auto& m : page.measures->measures) {
+          if (m.system_index == sys && std::find(m.staves.begin(), m.staves.end(), staff) != m.staves.end()) {
+            ms.push_back(&m);
+          }
+        }
+        std::sort(ms.begin(), ms.end(), [](const Measure* a, const Measure* b) { return a->left.right < b->left.right; });
+        for (std::size_t i = 0; i < ms.size(); ++i) {
+          PlanMeasure pm;
+          pm.page = &page;
+          pm.m = ms[i];
+          pm.staff = staff;
+          pm.system = sys;
+          pm.new_system = i == 0;
+          pm.new_page = i == 0 && firstOfPage && pi > 0;
+          parts[static_cast<std::size_t>(sp.second)].push_back(std::move(pm));
+        }
+      }
+      firstOfPage = false;
+    }
+  }
+  std::size_t longest = 0;
+  for (const auto& p : parts) longest = std::max(longest, p.size());
+  for (std::size_t k = 0; k < parts.size(); ++k) {
+    if (parts[k].size() < longest) {
+      out.warnings.push_back("part P" + std::to_string(k + 1) + " has " + std::to_string(parts[k].size()) + " of " +
+                             std::to_string(longest) + " measures (barlines not aligned across staves or a staff "
+                             "missing in some systems): padded with empty measures at the end");
+      parts[k].resize(longest);
+    }
+  }
+  out.measures = static_cast<int>(longest);
+
+  auto omit = [&](const std::string& id, const char* kind, const PlanMeasure& pm, std::string reason) {
+    out.omitted.push_back({id, kind, pm.page ? pm.page->page_index : 0, pm.staff, pm.m ? pm.m->id : "",
+                           std::move(reason)});
+  };
+
+  // Events of each staff-measure.
+  std::int64_t divisions = 1;
+  for (auto& part : parts) {
+    for (auto& pm : part) {
+      if (!pm.m) continue;
+      const auto& page = *pm.page;
+      for (const auto& c : page.context->contexts) {
+        if (c.page_index == page.page_index && c.staff_index == pm.staff && c.measure_id == pm.m->id) {
+          pm.contexts.push_back(&c);
+        }
+      }
+      std::stable_sort(pm.contexts.begin(), pm.contexts.end(),
+                       [](const MusicalContext* a, const MusicalContext* b) { return a->x < b->x; });
+      std::optional<Rational> capacity;
+      for (const auto& r : page.durations->measures) {
+        if (r.measure_id == pm.m->id && r.staff_index == pm.staff) {
+          pm.rhythm = r.status;
+          capacity = r.capacity;
+          pm.pickup = r.possible_pickup && r.status == "incomplete";
+        }
+      }
+      // Firm shared stems (chords).
+      std::map<SymbolId, int> heads;
+      if (page.graph) {
+        for (const auto& r : page.graph->relationships()) {
+          if (r.kind == RelationshipKind::kNoteheadStem && !r.ambiguous && alive(page.graph->find(r.from)) &&
+              alive(page.graph->find(r.to))) {
+            ++heads[r.to];
+          }
+        }
+      }
+      std::vector<Event> evs;
+      std::map<SymbolId, std::size_t> chordOf;
+      bool measureBad = false;  // strict: something not exportable
+      for (const auto& n : page.notes->notes) {
+        if (n.staff_index != pm.staff || n.measure_id != pm.m->id) continue;
+        const NoteDuration* d = n.duration ? &*n.duration : nullptr;
+        std::string why;
+        if (!n.step || !n.octave || !n.alter || n.status == PitchStatus::kUnresolved) why = "pitch unknown (" + pitchText(n) + ")";
+        else if (!d || !d->type || !d->effective) why = "duration unknown";
+        else if (d->status == DurationStatus::kUnresolved || d->status == DurationStatus::kUnsupported)
+          why = std::string("duration ") + std::string(toString(d->status));
+        else if (strict && (n.status != PitchStatus::kResolved || d->status != DurationStatus::kResolved))
+          why = "uncertain pitch or duration (strict)";
+        else if (strict && n.staff_assignment == StaffAssignmentStatus::kAmbiguous) why = "ambiguous staff (strict)";
+        if (!why.empty()) {
+          omit(n.id, "note", pm, why);
+          ++pm.omitted;
+          measureBad = true;
+          continue;
+        }
+        const bool prov = n.status != PitchStatus::kResolved || d->status != DurationStatus::kResolved ||
+                          n.staff_assignment == StaffAssignmentStatus::kAmbiguous;
+        if (d->stem && heads[*d->stem] >= 2) {
+          if (auto it = chordOf.find(*d->stem); it != chordOf.end()) {
+            Event& e = evs[it->second];
+            if (e.duration != *d->effective) {
+              omit(n.id, "note", pm, "duration differs from the other notes of its stem");
+              ++pm.omitted;
+              measureBad = true;
+              continue;
+            }
+            e.notes.push_back(&n);
+            e.x = std::min(e.x, n.center.x);
+            e.provisional = e.provisional || prov;
+            continue;
+          }
+          chordOf[*d->stem] = evs.size();
+        }
+        Event e;
+        e.x = n.center.x;
+        e.notes.push_back(&n);
+        e.duration = *d->effective;
+        e.d = d;
+        e.provisional = prov;
+        evs.push_back(std::move(e));
+      }
+      for (const auto& r : page.durations->rests) {
+        if (r.staff_index != pm.staff || r.measure_id != pm.m->id) continue;
+        const NoteDuration& d = r.duration;
+        std::optional<Rational> dur = d.effective;
+        std::string why;
+        if (d.multi_measure_count) {
+          dur = capacity;
+          if (!dur) why = "multi-measure rest without a known meter";
+          else if (strict) why = "multi-measure rest (not exported in strict mode)";
+          else out.warnings.push_back(r.id + ": multi-measure rest (" + std::to_string(*d.multi_measure_count) +
+                                      " measures) exported as one measure rest");
+        }
+        if (why.empty() && (!dur || d.status == DurationStatus::kUnresolved || d.status == DurationStatus::kUnsupported)) {
+          why = "rest duration unknown";
+        } else if (why.empty() && strict && d.status != DurationStatus::kResolved) {
+          why = "uncertain rest duration (strict)";
+        }
+        if (!why.empty()) {
+          omit(r.id, "rest", pm, why);
+          ++pm.omitted;
+          measureBad = true;
+          continue;
+        }
+        Event e;
+        e.x = r.center.x;
+        e.rest = &r;
+        e.duration = *dur;
+        e.d = &d;
+        e.provisional = d.status != DurationStatus::kResolved || d.multi_measure_count.has_value();
+        evs.push_back(std::move(e));
+      }
+      std::stable_sort(evs.begin(), evs.end(), [](const Event& a, const Event& b) { return a.x < b.x; });
+      for (auto& e : evs) {
+        std::sort(e.notes.begin(), e.notes.end(), [](const InterpretedNote* a, const InterpretedNote* b) {
+          return a->midi.value_or(0) < b->midi.value_or(0);
+        });
+      }
+
+      const bool sequentialOk = pm.rhythm == "complete" || pm.rhythm == "empty";
+      if (strict && (!sequentialOk || measureBad)) {
+        if (!evs.empty() || measureBad) {
+          omit(pm.m->id, "measure", pm,
+               measureBad ? "contains events that cannot be exported reliably" : "measure rhythm " + pm.rhythm);
+          for (const auto& e : evs) {
+            if (e.rest) omit(e.rest->id, "rest", pm, "measure not exported (strict)");
+            for (const auto* n : e.notes) omit(n->id, "note", pm, "measure not exported (strict)");
+          }
+        }
+        continue;
+      }
+      // Integer divisions: events needing too fine a grid are omitted.
+      for (auto& e : evs) {
+        const auto dv = divisionsFor({Rational{1, divisions}, e.duration}, options.max_divisions);
+        if (!dv || !toDivisions(e.duration, *dv)) {
+          for (const auto* n : e.notes) omit(n->id, "note", pm, "duration " + e.duration.str() + " not representable");
+          if (e.rest) omit(e.rest->id, "rest", pm, "duration " + e.duration.str() + " not representable");
+          ++pm.omitted;
+          e.d = nullptr;  // marks dropped
+          continue;
+        }
+        divisions = *dv;
+      }
+      std::erase_if(evs, [](const Event& e) { return e.d == nullptr; });
+      pm.events = std::move(evs);
+      pm.provisional = !strict && (!sequentialOk || pm.omitted > 0 ||
+                                   std::any_of(pm.events.begin(), pm.events.end(),
+                                               [](const Event& e) { return e.provisional; }));
+      if (pm.provisional) {
+        out.provisional_measures.push_back(std::to_string(pm.page->page_index) + ":" + std::to_string(pm.staff) + ":" +
+                                           pm.m->id + " (" + pm.rhythm +
+                                           (pm.omitted ? ", " + std::to_string(pm.omitted) + " omitted" : "") + ")");
+      }
+    }
+  }
+  out.divisions = divisions;
+
+  // --- write ---------------------------------------------------------------------------
+  Xml x;
+  x.raw(R"(<?xml version="1.0" encoding="UTF-8" standalone="no"?>)");
+  x.raw(R"(<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" )"
+        R"("http://www.musicxml.org/dtds/partwise.dtd">)");
+  x.open("score-partwise", {{"version", "4.0"}});
+  x.open("work");
+  x.leaf("work-title", options.title);
+  x.close();
+  x.open("identification");
+  x.open("encoding");
+  x.leaf("software", "NavaSync OMR (early preview; graphical order, provisional sequence)");
+  x.empty("supports", {{"element", "accidental"}, {"type", "yes"}});
+  x.close();
+  x.open("miscellaneous");
+  x.leaf("miscellaneous-field", std::string(toString(options.policy)), {{"name", "navasync-export-policy"}});
+  x.close();
+  x.close();
+  x.open("part-list");
+  for (int k = 0; k < partCount; ++k) {
+    x.open("score-part", {{"id", "P" + std::to_string(k + 1)}});
+    x.leaf("part-name", "Staff " + std::to_string(k + 1));
+    x.close();
+  }
+  x.close();
+
+  JsonWriter map(2);
+  map.beginObject();
+  map.field("format", "navasync.preview_source_map/1");
+  map.field("policy", std::string(toString(options.policy)));
+  map.field("divisions", divisions);
+  map.key("parts").beginArray();
+  for (int k = 0; k < partCount; ++k) {
+    map.beginObject().field("id", "P" + std::to_string(k + 1)).field("staff_position", k).endObject();
+  }
+  map.endArray();
+  JsonWriter mapMeasures(2), mapEvents(2);
+  std::vector<std::string> measureEntries, eventEntries;
+
+  for (int k = 0; k < partCount; ++k) {
+    const std::string pid = "P" + std::to_string(k + 1);
+    x.open("part", {{"id", pid}});
+    ContextState state;
+    std::set<std::string> reported;
+    const bool startsWithPickup = !parts[static_cast<std::size_t>(k)].empty() && parts[static_cast<std::size_t>(k)][0].pickup;
+    for (std::size_t i = 0; i < parts[static_cast<std::size_t>(k)].size(); ++i) {
+      const PlanMeasure& pm = parts[static_cast<std::size_t>(k)][i];
+      const int number = static_cast<int>(i) + (startsWithPickup ? 0 : 1);
+      const std::string mid = pid + "-m" + std::to_string(i + 1);
+      Attrs ma{{"number", std::to_string(number)}, {"id", mid}};
+      if (i == 0 && pm.pickup) ma.emplace_back("implicit", "yes");
+      x.open("measure", ma);
+      {
+        JsonWriter e(0);
+        e.beginObject();
+        e.field("musicxml_id", mid).field("part", pid).field("number", number);
+        if (pm.m) {
+          e.field("page_index", static_cast<std::uint64_t>(pm.page->page_index));
+          e.field("system_index", pm.system).field("staff_index", pm.staff);
+          e.field("measure_id", pm.m->id).field("logical_index", pm.m->logical_index);
+          e.field("rhythm_status", pm.rhythm);
+        } else {
+          e.field("padding", true);
+        }
+        e.field("provisional", pm.provisional);
+        e.endObject();
+        measureEntries.push_back(e.str());
+      }
+      if (pm.new_system || pm.new_page) {
+        Attrs pa;
+        if (pm.new_page) pa.emplace_back("new-page", "yes");
+        else if (i > 0) pa.emplace_back("new-system", "yes");
+        if (!pa.empty()) x.empty("print", pa);
+      }
+      if (pm.m && (pm.m->left.type == BarlineType::kStartRepeat || pm.m->left.type == BarlineType::kEndStartRepeat)) {
+        x.open("barline", {{"location", "left"}});
+        x.leaf("bar-style", "heavy-light");
+        x.empty("repeat", {{"direction", "forward"}});
+        x.close();
+      }
+      // Context changes: emits the elements whose effective value changed.
+      auto applyContext = [&](const MusicalContext* c, bool first) {
+        ContextState next = state;
+        if (c) {
+          if (c->clef) next.clef = c->clef;
+          if (c->fifths) next.fifths = c->fifths;
+          if (c->meter) {
+            next.meter = c->meter;
+            next.display = c->display;
+          }
+        }
+        auto missing = [&](const std::string& what) {
+          const std::string key = pid + ":" + what;
+          if (reported.insert(key).second) {
+            out.missing_context.push_back(pid + " from measure " + std::to_string(number) + ": " + what +
+                                          " unknown (not assumed)");
+          }
+        };
+        if (pm.m) {
+          if (!next.clef) missing("clef");
+          if (!next.fifths) missing("key signature");
+          if (!next.meter) missing("time signature");
+        }
+        const bool divisionsNow = first && i == 0;
+        const bool keyChanged = next.fifths && next.fifths != state.fifths;
+        const bool timeChanged = next.meter && (next.meter != state.meter || next.display != state.display);
+        std::optional<std::pair<std::string, int>> sign;
+        if (next.clef && next.clef != state.clef) {
+          sign = clefSign(*next.clef);
+          if (!sign && reported.insert(pid + ":clef:" + *next.clef).second) {
+            out.missing_context.push_back(pid + ": clef '" + *next.clef + "' not supported in the preview");
+          }
+        }
+        if (divisionsNow || keyChanged || timeChanged || sign) {
+          x.open("attributes");
+          if (divisionsNow) x.leaf("divisions", std::to_string(divisions));
+          if (keyChanged) {
+            x.open("key");
+            if (state.fifths && *state.fifths != 0 && *next.fifths == 0) x.leaf("cancel", std::to_string(*state.fifths));
+            x.leaf("fifths", std::to_string(*next.fifths));
+            x.close();
+          }
+          if (timeChanged) {
+            Attrs ta;
+            if (next.display == TimeSignatureDisplay::kCommon) ta.emplace_back("symbol", "common");
+            if (next.display == TimeSignatureDisplay::kCut) ta.emplace_back("symbol", "cut");
+            x.open("time", ta);
+            x.leaf("beats", std::to_string(next.meter->numerator));
+            x.leaf("beat-type", std::to_string(next.meter->denominator));
+            x.close();
+          }
+          if (sign) {
+            x.open("clef");
+            x.leaf("sign", sign->first);
+            x.leaf("line", std::to_string(sign->second));
+            x.close();
+          }
+          x.close();
+        }
+        state = next;
+      };
+      applyContext(pm.contexts.empty() ? nullptr : pm.contexts.front(), true);
+      std::size_t nextContext = 1;
+      if (pm.omitted > 0 && !strict) {
+        x.open("direction", {{"placement", "above"}});
+        x.open("direction-type");
+        x.leaf("words", std::to_string(pm.omitted) + " omitted");
+        x.close();
+        x.close();
+      }
+      for (const Event& e : pm.events) {
+        while (nextContext < pm.contexts.size() && pm.contexts[nextContext]->x <= e.x) {
+          applyContext(pm.contexts[nextContext++], false);
+        }
+        const auto dur = toDivisions(e.duration, divisions);
+        const std::string color = !strict && (e.provisional || pm.provisional) ? options.provisional_color : "";
+        auto common = [&](bool fullMeasure) {
+          x.leaf("duration", std::to_string(dur.value_or(0)));
+          x.leaf("voice", "1");
+          if (!fullMeasure && e.d->type) x.leaf("type", std::string(toString(*e.d->type)));
+          if (!fullMeasure) {
+            for (int dd = 0; dd < e.d->dots; ++dd) x.empty("dot");
+          }
+        };
+        auto source = [&](const std::string& xid, const char* kind, const std::string& nid, const std::string& src,
+                          bool chord, const std::string& label) {
+          JsonWriter j(0);
+          j.beginObject();
+          j.field("musicxml_id", xid).field("kind", kind).field("id", nid).field("source_symbol_id", src);
+          j.field("page_index", static_cast<std::uint64_t>(pm.page->page_index));
+          j.field("system_index", pm.system).field("staff_index", pm.staff);
+          j.field("measure_id", pm.m->id).field("part", pid).field("measure_number", number);
+          j.field("measure_musicxml_id", mid).field("chord", chord).field("provisional", !color.empty());
+          j.field("label", label);
+          j.endObject();
+          eventEntries.push_back(j.str());
+        };
+        if (e.rest) {
+          const std::string xid = xmlId("p" + std::to_string(pm.page->page_index + 1) + "_" + e.rest->id);
+          Attrs na{{"id", xid}};
+          if (!color.empty()) na.emplace_back("color", color);
+          x.open("note", na);
+          const bool full = e.d->full_measure || e.d->multi_measure_count.has_value();
+          x.empty("rest", full ? Attrs{{"measure", "yes"}} : Attrs{});
+          common(full);
+          x.close();
+          ++out.rests;
+          source(xid, "rest", e.rest->id, e.rest->rest.str(), false, "Rest — " + e.d->label());
+          continue;
+        }
+        for (std::size_t ni = 0; ni < e.notes.size(); ++ni) {
+          const InterpretedNote& n = *e.notes[ni];
+          const std::string xid = xmlId("p" + std::to_string(pm.page->page_index + 1) + "_" + n.id);
+          Attrs na{{"id", xid}};
+          if (!color.empty()) na.emplace_back("color", color);
+          x.open("note", na);
+          if (ni > 0) x.empty("chord");
+          x.open("pitch");
+          x.leaf("step", std::string(1, stepLetter(*n.step)));
+          if (*n.alter != 0) x.leaf("alter", std::to_string(*n.alter));
+          x.leaf("octave", std::to_string(*n.octave));
+          x.close();
+          const NoteDuration& d = *n.duration;
+          x.leaf("duration", std::to_string(dur.value_or(0)));
+          x.leaf("voice", "1");
+          x.leaf("type", std::string(toString(*d.type)));
+          for (int dd = 0; dd < d.dots; ++dd) x.empty("dot");
+          if (n.accidental) {
+            const std::string acc = accidentalName(*n.alter);
+            if (!acc.empty()) {
+              x.leaf("accidental", acc, n.courtesy_accidental ? Attrs{{"cautionary", "yes"}} : Attrs{});
+            }
+          }
+          if (d.tuplet) {
+            x.open("time-modification");
+            x.leaf("actual-notes", std::to_string(d.tuplet->actual));
+            x.leaf("normal-notes", std::to_string(d.tuplet->normal));
+            x.close();
+          }
+          x.close();
+          ++out.notes;
+          source(xid, "note", n.id, n.notehead.str(), ni > 0, pitchText(n) + " — " + d.label());
+        }
+      }
+      if (pm.m) {
+        const BarlineType t = pm.m->right.type;
+        if (t == BarlineType::kDouble || t == BarlineType::kFinal || t == BarlineType::kEndRepeat ||
+            t == BarlineType::kEndStartRepeat) {
+          x.open("barline", {{"location", "right"}});
+          x.leaf("bar-style", t == BarlineType::kDouble ? "light-light" : "light-heavy");
+          if (t == BarlineType::kEndRepeat || t == BarlineType::kEndStartRepeat) {
+            x.empty("repeat", {{"direction", "backward"}});
+          }
+          x.close();
+        }
+      }
+      x.close();  // measure
+    }
+    x.close();  // part
+  }
+  x.close();
+  out.musicxml = x.str();
+
+  map.key("measures").beginArray();
+  map.endArray();
+  map.key("events").beginArray();
+  map.endArray();
+  map.endObject();
+  // Splice the pre-rendered entries (compact objects) into the arrays.
+  std::string m = map.str();
+  auto splice = [&](const std::string& key, const std::vector<std::string>& items) {
+    const std::string marker = "\"" + key + "\": [";
+    const auto pos = m.find(marker);
+    if (pos == std::string::npos) return;
+    const auto close = m.find(']', pos + marker.size());
+    std::string body = "\n";
+    for (std::size_t i = 0; i < items.size(); ++i) body += "    " + items[i] + (i + 1 < items.size() ? ",\n" : "\n");
+    m.replace(pos + marker.size(), close - (pos + marker.size()), items.empty() ? "" : body + "  ");
+  };
+  splice("measures", measureEntries);
+  splice("events", eventEntries);
+  out.source_map_json = m;
+
+  if (out.notes + out.rests == 0) out.status = "empty";
+  else if (out.omitted.empty() && out.provisional_measures.empty() && out.missing_context.empty()) out.status = "complete";
+  else out.status = "partial";
+
+  JsonWriter r(2);
+  r.beginObject();
+  r.field("format", "navasync.preview_export_report/1");
+  r.field("policy", std::string(toString(options.policy)));
+  r.field("status", out.status);
+  r.field("divisions", divisions);
+  r.key("counts").beginObject();
+  r.field("pages", static_cast<std::uint64_t>(pages.size()));
+  r.field("parts", out.parts).field("staves", staffCount).field("measures_per_part", out.measures);
+  r.field("notes", out.notes).field("rests", out.rests);
+  r.field("omitted", static_cast<std::uint64_t>(out.omitted.size()));
+  r.field("provisional_measures", static_cast<std::uint64_t>(out.provisional_measures.size()));
+  r.endObject();
+  r.key("omitted").beginArray();
+  for (const auto& o : out.omitted) {
+    r.beginObject();
+    r.field("id", o.id).field("kind", o.kind).field("page_index", static_cast<std::uint64_t>(o.page_index));
+    r.field("staff_index", o.staff_index).field("measure_id", o.measure_id).field("reason", o.reason);
+    r.endObject();
+  }
+  r.endArray();
+  for (const auto& [key, list] : {std::pair{"provisional_measures", &out.provisional_measures},
+                                  std::pair{"missing_context", &out.missing_context},
+                                  std::pair{"warnings", &out.warnings}}) {
+    r.key(key).beginArray();
+    for (const auto& s : *list) r.value(s);
+    r.endArray();
+  }
+  r.key("limitations").beginArray();
+  for (const char* s : {"one part per staff position; staff grouping and instruments are not recognised",
+                        "events in graphical order with voice 1: a provisional sequence, not verified onsets",
+                        "no voices, ties, slurs, beams, stems directions, tuplet recognition or lyrics",
+                        "chords only from noteheads on one firm stem"}) {
+    r.value(s);
+  }
+  r.endArray();
+  r.endObject();
+  out.report_json = r.str();
+  return out;
+}
+
+}  // namespace navasync

@@ -275,6 +275,53 @@ consistent source. C ABI version 5 adds:
 
 The Dart bindings check `kExpectedAbiVersion = 5`.
 
+### Augmentation dots and durations (step 16)
+
+Dots are recognition (`RecognitionStage::kAugmentationDots`, run last by
+`SymbolRecognizer`, symbol type `augmentation_dot`, relationships
+`augmentation_dot_notehead` / `augmentation_dot_rest`). Durations are derived
+like pitch: `interpretDurations()` (`recognition/duration/`) fills
+`InterpretedNote::duration` (no second note representation) and returns the
+rests and measure rhythm (`DurationInterpretation`, `PageResult::duration`,
+`interpretPageDurations()`). Exact arithmetic uses `Rational` (normalised,
+overflow reported as `nullopt`). Manual durations are notehead / rest
+attributes `duration_*` in the generic correction set. C ABI version 7 adds
+stage 15 (`NS_STAGE_DURATION`, a recognition stage: it reruns the recognizer
+with the dots and carries corrections; durations are recomputed on every
+read), views 22–23, JSON kinds 30–35, `ns_session_event_duration()`,
+`ns_session_duration_correction()` (set / verify / clear / add_dot /
+delete_dot / associate_dot, one undoable edit each),
+`ns_session_recalculate_durations()` and parameters `duration.*`, `dot.*`.
+Interpreted notes carry durations once stage 15 has run. Dart only parses
+(`models/duration.dart`, including `MusicalData` for `musical_data.json`);
+the duration data travels in the existing page
+`pitch` bundle, so projects stay backward compatible.
+
+### Pitch interpretation (step 15)
+
+Pitch is a derived interpretation, not recognition. `interpretPitches()`
+reads the corrected graph, staves, measures, document context and extended
+staff geometry, and returns `PitchInterpretation`. It is recomputed on every
+read, so it follows every correction of noteheads, staves, ledger lines,
+clefs, keys, accidentals and measures (also on earlier pages), with no stale
+or duplicate notes. `PageResult::pitch` is filled by `interpretPagePitches()`
+after `recalculateMusicalContext(s)`. Manual pitches are notehead attributes
+handled by the generic correction set. C ABI version 6 adds:
+
+* stage 14 (`NS_STAGE_PITCH`; it stores no recognition result and carries
+  no corrections);
+* view 21 (`NS_VIEW_PITCH`);
+* JSON kinds 26–29 (interpreted notes, pitch candidates, pitch report,
+  interpretation report);
+* `ns_session_note_pitch()`;
+* `ns_session_pitch_correction()` (set / verify / clear as one undoable
+  edit);
+* `ns_session_recalculate_pitches()`;
+* parameters `pitch.*`.
+
+The Dart side only parses the results (`models/pitch.dart`); it does not
+compute pitches. The bindings check `kExpectedAbiVersion = 6`.
+
 ## Testing strategy
 
 Fixtures are generated at test time by `tests/support` (a minimal PDF writer,
@@ -299,3 +346,18 @@ one-to-one matching (TP/FP/FN, precision, recall, F1, accuracy, IoU).
 Audiveris (AGPL-3.0) is used only as an architectural and algorithmic
 reference (e.g. its sheet → staff → symbol pipeline). No Audiveris source code
 is copied or translated into NavaSync.
+
+## MusicXML preview (step 16.5.1)
+
+`core/src/notation/musicxml.cpp` turns the corrected native data of one or
+more pages (staves, measures, effective context, notes with durations,
+rests, the graph for shared-stem chords) into MusicXML 4.0, a source map and
+an export report, without a JSON round trip. Callers:
+
+* the CLI, with `--musicxml`;
+* the C ABI, with `ns_session_preview_musicxml` and
+  `ns_session_export_preview` (ABI 8), and document export;
+* Dart, with `Engine.previewMusicXml` and `models/preview.dart`.
+
+Progress and limitations: `docs/STEP_16_5_PROGRESS.md`.
+

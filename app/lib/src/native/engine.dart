@@ -347,6 +347,138 @@ class NativeEngine {
     }
   }
 
+  /// Step 15: the interpreted note of one notehead ("N12") or note
+  /// ("note_N12"): {interpreted: navasync.interpreted_notes/1, candidates:
+  /// navasync.pitch_candidates/1}.
+  Map<String, dynamic> notePitch(int page, String id) {
+    final q = id.toNativeUtf8();
+    try {
+      final text = _b.sessionNotePitch(_s, page, q);
+      if (text == nullptr) {
+        throw EngineException(NsStatus.invalidArgument, _b.takeLastError());
+      }
+      return jsonDecode(_b.takeString(text)!) as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+    }
+  }
+
+  /// Step 15 manual pitch correction as one undoable transaction:
+  /// {"notehead": "N12", "action": "set", "step": "F", "octave": 4,
+  /// "alter": 1} | {"action": "verify"} | {"action": "clear"}. Returns the
+  /// navasync.edit_result/1 document; throws (nothing changed) when refused.
+  Map<String, dynamic> pitchCorrection(int page, Map<String, dynamic> request) {
+    final q = jsonEncode(request).toNativeUtf8();
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionPitchCorrection(_s, page, q, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+      calloc.free(out);
+    }
+  }
+
+  /// Step 15 recalculation from the current corrected inputs: returns
+  /// {resolved, ambiguous, unresolved, manual}.
+  Map<String, dynamic> recalculatePitches(int page) {
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionRecalculatePitches(_s, page, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
+    } finally {
+      calloc.free(out);
+    }
+  }
+
+  /// Step 16: the duration of one note ("N12") or rest ("R3"):
+  /// navasync.event_duration/1.
+  Map<String, dynamic> eventDuration(int page, String id) {
+    final q = id.toNativeUtf8();
+    try {
+      final text = _b.sessionEventDuration(_s, page, q);
+      if (text == nullptr) {
+        throw EngineException(NsStatus.invalidArgument, _b.takeLastError());
+      }
+      return jsonDecode(_b.takeString(text)!) as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+    }
+  }
+
+  /// Step 16 manual duration correction as one undoable transaction:
+  /// {"symbol": "N12", "action": "set", "type": "quarter", "dots": 1,
+  /// "tuplet": {"actual": 3, "normal": 2}, "full_measure": false,
+  /// "multi_measure": 0} | verify | clear | add_dot |
+  /// {"dot": "P3", "action": "delete_dot"} |
+  /// {"dot": "P3", "symbol": "N12", "action": "associate_dot"}.
+  Map<String, dynamic> durationCorrection(
+    int page,
+    Map<String, dynamic> request,
+  ) {
+    final q = jsonEncode(request).toNativeUtf8();
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionDurationCorrection(_s, page, q, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+      calloc.free(out);
+    }
+  }
+
+  /// Step 16.5 MusicXML preview of [page] (or of every page with durations
+  /// when page is -1). [policy] is "draft" or "strict". Returns
+  /// navasync.preview/1: {status, musicxml, source_map, report}.
+  Map<String, dynamic> previewMusicXml(
+    int page, {
+    String policy = 'draft',
+    String? title,
+  }) {
+    final q = jsonEncode({
+      'policy': policy,
+      'title': ?title,
+    }).toNativeUtf8();
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionPreviewMusicXml(_s, page, q, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+      calloc.free(out);
+    }
+  }
+
+  /// Writes preview_score.musicxml, preview_source_map.json and
+  /// preview_export_report.json into [directory].
+  void exportPreview(int page, String directory, {String policy = 'draft'}) {
+    final q = jsonEncode({'policy': policy}).toNativeUtf8();
+    final d = directory.toNativeUtf8();
+    try {
+      _check(_b, _b.sessionExportPreview(_s, page, q, d));
+    } finally {
+      calloc.free(q);
+      calloc.free(d);
+    }
+  }
+
+  /// Step 16 recalculation: {notes: {status: n}, rests: {...}, manual,
+  /// measures: {status: n}}.
+  Map<String, dynamic> recalculateDurations(int page) {
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionRecalculateDurations(_s, page, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}')
+          as Map<String, dynamic>;
+    } finally {
+      calloc.free(out);
+    }
+  }
+
   /// A JSON document, or null when the engine has none (e.g. stage not run).
   // --- manual correction -------------------------------------------------------
 

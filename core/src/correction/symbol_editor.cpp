@@ -93,6 +93,8 @@ std::optional<RelationshipKind> relationshipKindFor(SymbolType from, SymbolType 
   if (from == SymbolType::kAccidental && to == SymbolType::kNotehead) return RelationshipKind::kAccidentalNotehead;
   if (from == SymbolType::kRepeatDot && to == SymbolType::kBarline) return RelationshipKind::kRepeatDotBarline;
   if (from == SymbolType::kLedgerLine && to == SymbolType::kNotehead) return RelationshipKind::kLedgerLineNotehead;
+  if (from == SymbolType::kAugmentationDot && to == SymbolType::kNotehead) return RelationshipKind::kAugmentationDotNotehead;
+  if (from == SymbolType::kAugmentationDot && to == SymbolType::kRest) return RelationshipKind::kAugmentationDotRest;
   if (to != SymbolType::kStem) return std::nullopt;
   switch (from) {
     case SymbolType::kNotehead: return RelationshipKind::kNoteheadStem;
@@ -114,7 +116,8 @@ constexpr auto kWarning = GraphIssue::Severity::kWarning;
 bool isSymbolKind(SymbolType t) {
   return t == SymbolType::kNotehead || t == SymbolType::kStem || t == SymbolType::kBeam || t == SymbolType::kFlag ||
          t == SymbolType::kClef || t == SymbolType::kRest || t == SymbolType::kAccidental || t == SymbolType::kBarline ||
-         t == SymbolType::kRepeatDot || t == SymbolType::kLedgerLine || isSignatureCorrection(t);
+         t == SymbolType::kRepeatDot || t == SymbolType::kLedgerLine || t == SymbolType::kAugmentationDot ||
+         isSignatureCorrection(t);
 }
 
 /// Identity of an issue, to tell new errors from existing ones.
@@ -354,6 +357,12 @@ std::vector<GraphIssue> validateGraph(const SymbolGraph& graph, int staff_count)
         if (stems == 0) {
           out.push_back(issue(kWarning, "repeat_dot_unattached",
                               "repeat dot " + s.id.str() + " is not associated with a barline", {s.id}));
+        }
+        break;
+      case SymbolType::kAugmentationDot:
+        if (stems == 0) {
+          out.push_back(issue(kWarning, "augmentation_dot_unattached",
+                              "augmentation dot " + s.id.str() + " is not associated with a note or rest", {s.id}));
         }
         break;
       case SymbolType::kLedgerLine:

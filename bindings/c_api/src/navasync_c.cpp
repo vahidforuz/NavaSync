@@ -404,6 +404,70 @@ ns_status ns_session_recalculate_ledger_lines(ns_session* session, int32_t page,
   return stringResult(result_json, [&] { return session->impl.recalculateLedgerLines(page, redetect != 0); });
 }
 
+char* ns_session_note_pitch(ns_session* session, int32_t page, const char* id) {
+  if (!session || !id) {
+    fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+    return nullptr;
+  }
+  char* out = nullptr;
+  (void)stringResult(&out, [&] { return session->impl.notePitch(page, id); });
+  return out;
+}
+
+ns_status ns_session_pitch_correction(ns_session* session, int32_t page, const char* request_json,
+                                      char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session || !request_json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(result_json, [&] { return session->impl.pitchCorrection(page, request_json); });
+}
+
+char* ns_session_event_duration(ns_session* session, int32_t page, const char* id) {
+  if (!session || !id) {
+    fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+    return nullptr;
+  }
+  char* out = nullptr;
+  (void)stringResult(&out, [&] { return session->impl.eventDuration(page, id); });
+  return out;
+}
+
+ns_status ns_session_duration_correction(ns_session* session, int32_t page, const char* request_json,
+                                         char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session || !request_json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(result_json, [&] { return session->impl.durationCorrection(page, request_json); });
+}
+
+ns_status ns_session_recalculate_durations(ns_session* session, int32_t page, char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(result_json, [&] { return session->impl.recalculateDurations(page); });
+}
+
+ns_status ns_session_preview_musicxml(ns_session* session, int32_t page, const char* request_json,
+                                     char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session || !result_json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  const std::string request = request_json ? request_json : "";
+  return stringResult(result_json, [&] { return session->impl.previewMusicXml(page, request); });
+}
+
+ns_status ns_session_export_preview(ns_session* session, int32_t page, const char* request_json,
+                                   const char* directory) {
+  if (!session || !directory) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  const std::string request = request_json ? request_json : "";
+  return guarded([&] {
+    auto st = session->impl.exportPreview(page, request, directory);
+    return st ? ok() : mapError(st.error());
+  });
+}
+
+ns_status ns_session_recalculate_pitches(ns_session* session, int32_t page, char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return stringResult(result_json, [&] { return session->impl.recalculatePitches(page); });
+}
+
 char* ns_session_assist(ns_session* session, int32_t page, const char* request_json) {
   if (!session || !request_json) {
     g_last_error = "null argument";

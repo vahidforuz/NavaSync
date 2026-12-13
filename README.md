@@ -19,8 +19,21 @@ application through a C ABI and Dart FFI.
 > to their noteheads. It derives an extended staff geometry (positions
 > beyond the staff, with detected, manual or inferred evidence) and staff
 > assignments with alternatives. All of it can be corrected in the GUI.
-> Pitch/duration semantics, MusicXML export, editing and audio
-> synchronisation are out of scope so far.
+> Step 15 interprets the written pitch of every notehead: step, octave,
+> alteration, MIDI number. It uses the clef, key signature and measure
+> accidental state, keeps alternatives for uncertain cases, and supports
+> manual override and verification.
+> Step 16 detects augmentation dots and computes the written duration of
+> every note and rest as an exact fraction of a quarter note (base type,
+> dots, written and effective duration, manual tuplets), with per-measure
+> capacity diagnostics and a unified `musical_data.json` for MusicXML
+> preparation (GUI: duration overlays, inspector and corrections, not yet
+> verified at application level).
+> Step 16.5.1 exports a basic MusicXML 4.0 preview (`--musicxml[=draft|strict]`,
+> `ns_session_preview_musicxml`) with a source map back to the recognised
+> notes and an export report; rendering and the Flutter score view
+> (16.5.2–16.5.4) are not done yet (see `docs/STEP_16_5_PROGRESS.md`). Voices,
+> ties, tuplet recognition, editing and audio synchronisation are out of scope so far.
 
 ## Status
 
@@ -39,6 +52,7 @@ application through a C ABI and Dart FFI.
 | 11 | Accidental recognition and interactive notehead association | `feature/11-accidental-recognition` |
 | 12 | Barline detection and musical measure reconstruction | `feature/12-barline-measure-detection` |
 | 14 | Ledger line detection and extended staff geometry | `feature/14-ledger-line-detection` |
+| 15 | Musical pitch and octave calculation | `feature/15-pitch-octave-calculation` |
 
 See [docs/architecture.md](docs/architecture.md) for the design,
 [docs/recognition.md](docs/recognition.md) for symbol recognition,
@@ -149,8 +163,16 @@ out/page-001/recognition/recognized_barlines.json, recognized_measures.json,
 out/page-001/recognition/recognized_ledger_lines.json, ledger_line_associations.json,
                          extended_staff_geometry.json, staff_assignment_report.json,
                          ledger_line_recognition_report.json  (when step 14 ran)
+out/page-001/recognition/interpreted_notes.json, pitch_candidates.json,
+                         pitch_recognition_report.json,
+                         interpretation_report.json  (step 15, with barlines)
+out/page-001/recognition/recognized_augmentation_dots.json, interpreted_rests.json,
+                         duration_candidates.json, duration_recognition_report.json,
+                         measure_rhythm_report.json, musical_data.json  (step 16;
+                         interpreted_notes.json then carries each note's duration)
 out/page-001/recognition/06_noteheads.png … 12_measures.png, 14_ledger_lines.png,
-                         14_extended_staff_geometry.png,
+                         14_extended_staff_geometry.png, 15_pitch_interpretation.png,
+                         16_duration_interpretation.png, 16_augmentation_dots.png,
                          all_detected_symbols.png  (--debug/--overlays)
 ```
 

@@ -26,6 +26,7 @@ bool stageWanted(const std::vector<RecognitionStage>& stages, SymbolType t) {
     case SymbolType::kBarline:
     case SymbolType::kRepeatDot: return has(RecognitionStage::kBarlines);
     case SymbolType::kLedgerLine: return has(RecognitionStage::kLedgerLines);
+    case SymbolType::kAugmentationDot: return has(RecognitionStage::kAugmentationDots);
     default: return false;
   }
 }

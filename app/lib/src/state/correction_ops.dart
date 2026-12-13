@@ -595,6 +595,154 @@ extension CorrectionOps on AppState {
     }
   }
 
+  // --- step 15: pitch ---------------------------------------------------------
+
+  /// Manual pitch correction of notehead [id] through the engine (one
+  /// undoable transaction; the engine validates). [request] is "set" with
+  /// step/octave/alter, "verify" or "clear".
+  bool _pitchCorrection(String id, Map<String, dynamic> request, String done) {
+    final e = _engine;
+    if (e == null || !canCorrect || correctionBusy) return false;
+    final page = currentPage;
+    try {
+      e.pitchCorrection(page, {'notehead': id, ...request});
+      _afterCorrection(page);
+      _feedback(done);
+      return true;
+    } on EngineException catch (ex) {
+      _feedback(ex.message, error: true);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// Explicit pitch override (written pitch: [step] letter, [octave], [alter]
+  /// −2..2). Kept through recalculation and reprocessing until cleared.
+  bool setPitch(String id, String step, int octave, int alter) => _pitchCorrection(
+      id,
+      {'action': 'set', 'step': step, 'octave': octave, 'alter': alter},
+      'Pitch of $id set to $step${alterationSymbol(alter)}$octave.');
+
+  /// Confirms the current pitch of [id] as correct.
+  bool verifyPitch(String id) => _pitchCorrection(id, {'action': 'verify'}, 'Pitch of $id verified.');
+
+  /// Removes a manual override or verification: the automatic
+  /// interpretation applies again.
+  bool clearPitch(String id) =>
+      _pitchCorrection(id, {'action': 'clear'}, 'Pitch of $id is automatic again.');
+
+  /// Graphical correction (not an override): moves notehead [id] by [steps]
+  /// staff positions (half interlines; positive is up). The pitch then
+  /// follows from the new position.
+  bool moveNoteheadPosition(String id, int steps) {
+    final pr = current;
+    final h = pr?.symbol(id);
+    if (pr == null || h == null || steps == 0) return false;
+    final staff = pr.pitch?.ofNotehead(id)?.staffIndex ?? h.staffIndex;
+    final staves = pr.geometry?.staves ?? const [];
+    final il = staff >= 0 && staff < staves.length && staves[staff].interline > 0
+        ? staves[staff].interline
+        : (pr.geometry?.globalInterline ?? h.bounds.height);
+    final r = h.bounds.shift(Offset(0, -steps * il / 2));
+    return applyCorrection('Move $id ${steps > 0 ? 'up' : 'down'} ${steps.abs()} position(s)', [
+          {'op': 'update', 'id': id, 'bounds': _box(r), 'space': 'processed'}
+        ], selectAdded: false) !=
+        null;
+  }
+
+  /// Step 15 recalculation from the current corrected inputs (pitches are
+  /// derived on every read; this refreshes the stage summary).
+  void recalculatePitches() {
+    final e = _engine;
+    if (e == null || !hasDocument) return;
+    final page = currentPage;
+    try {
+      final r = e.recalculatePitches(page);
+      _afterCorrection(page);
+      _feedback('Pitches recalculated: ${r['resolved'] ?? 0} resolved, ${r['ambiguous'] ?? 0} ambiguous, '
+          '${r['unresolved'] ?? 0} unresolved, ${r['manual'] ?? 0} manual.');
+    } on EngineException catch (ex) {
+      _feedback(ex.message, error: true);
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  // --- step 16: duration ------------------------------------------------------
+
+  /// Manual duration correction through the engine (one undoable
+  /// transaction; the engine validates and computes the result).
+  bool _durationCorrection(Map<String, dynamic> request, String done) {
+    final e = _engine;
+    if (e == null || !canCorrect || correctionBusy) return false;
+    final page = currentPage;
+    try {
+      e.durationCorrection(page, request);
+      _afterCorrection(page);
+      _feedback(done);
+      return true;
+    } on EngineException catch (ex) {
+      _feedback(ex.message, error: true);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// Explicit duration of notehead or rest [id]: engine note [type]
+  /// ("quarter", "16th", ...), [dots] 0..3, optional tuplet
+  /// [tupletActual]:[tupletNormal], [fullMeasure] / [multiMeasure] for rests.
+  bool setDuration(String id, String type, int dots,
+          {int? tupletActual, int? tupletNormal, bool fullMeasure = false, int multiMeasure = 0}) =>
+      _durationCorrection({
+        'symbol': id,
+        'action': 'set',
+        'type': type,
+        'dots': dots,
+        if (tupletActual != null && tupletNormal != null) 'tuplet': {'actual': tupletActual, 'normal': tupletNormal},
+        if (fullMeasure) 'full_measure': true,
+        if (multiMeasure >= 2) 'multi_measure': multiMeasure,
+      }, 'Duration of $id set.');
+
+  /// Confirms the current duration of [id].
+  bool verifyDuration(String id) =>
+      _durationCorrection({'symbol': id, 'action': 'verify'}, 'Duration of $id verified.');
+
+  /// Removes a manual duration: the automatic interpretation applies again.
+  bool clearDuration(String id) =>
+      _durationCorrection({'symbol': id, 'action': 'clear'}, 'Duration of $id is automatic again.');
+
+  /// Adds an augmentation dot after note or rest [id] (graphical correction).
+  bool addAugmentationDot(String id) =>
+      _durationCorrection({'symbol': id, 'action': 'add_dot'}, 'Augmentation dot added to $id.');
+
+  /// Deletes augmentation dot [dot] (a "P.." id).
+  bool deleteAugmentationDot(String dot) =>
+      _durationCorrection({'dot': dot, 'action': 'delete_dot'}, 'Augmentation dot $dot deleted.');
+
+  /// Links augmentation dot [dot] to note or rest [id] only.
+  bool associateAugmentationDot(String dot, String id) => _durationCorrection(
+      {'dot': dot, 'symbol': id, 'action': 'associate_dot'}, 'Augmentation dot $dot linked to $id.');
+
+  /// Step 16 recalculation from the current corrected inputs.
+  void recalculateDurations() {
+    final e = _engine;
+    if (e == null || !hasDocument) return;
+    final page = currentPage;
+    try {
+      final r = e.recalculateDurations(page);
+      _afterCorrection(page);
+      final notes = r['notes'] as Map<String, dynamic>? ?? const {};
+      _feedback('Durations recalculated: ${notes['resolved'] ?? 0} resolved, ${notes['ambiguous'] ?? 0} ambiguous, '
+          '${(notes['unresolved'] ?? 0) + (notes['unsupported'] ?? 0)} unresolved, ${r['manual'] ?? 0} manual.');
+    } on EngineException catch (ex) {
+      _feedback(ex.message, error: true);
+    } finally {
+      notifyListeners();
+    }
+  }
+
   /// A stem along the line [a]–[b] (a click when they coincide), snapped to
   /// the ink when [snapToInk].
   Future<void> assistStem(Offset a, Offset b, CoordinateSpace space) => _propose(

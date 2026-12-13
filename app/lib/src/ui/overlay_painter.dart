@@ -202,6 +202,150 @@ class OverlayPainter extends CustomPainter {
 
     _paintSignatures(canvas, px);
     _paintLedgerGeometry(canvas, px, byId);
+    _paintPitch(canvas, px);
+    _paintDuration(canvas, px);
+  }
+
+  static Color pitchColor(InterpretedNote n) => n.isManual
+      ? pitchManualColor
+      : switch (n.status) {
+          PitchStatus.resolved => pitchResolvedColor,
+          PitchStatus.ambiguous => pitchAmbiguousColor,
+          PitchStatus.unresolved => pitchUnresolvedColor,
+        };
+
+  /// Step 15: a status frame around ambiguous, unresolved and manual
+  /// pitches, and the pitch name of every notehead. Labels are placed at the
+  /// first free spot around the head (right, above, below, left, ...) so
+  /// they do not overlap each other.
+  void _paintPitch(Canvas canvas, double px) {
+    final p = page.pitch;
+    if (p == null) return;
+    final showMarks = _on(OverlayLayer.pitch);
+    final showLabels = _on(OverlayLayer.pitchLabels);
+    if (!showMarks && !showLabels) return;
+    final placed = <Rect>[];
+    for (final n in p.notes) {
+      final h = page.symbol(n.noteheadId);
+      if (h == null) continue;
+      final selected = selection.contains(h.id) || hovered == h.id;
+      final color = pitchColor(n);
+      final r = h.boundsIn(space);
+      if (showMarks && (n.status != PitchStatus.resolved || n.isManual || selected)) {
+        final paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, (selected ? 2.5 : 1.8) * px)
+          ..color = color.withValues(alpha: opacity);
+        final frame = r.inflate(3 * px);
+        n.status == PitchStatus.ambiguous ? _dashedRect(canvas, frame, paint, 3 * px) : canvas.drawRect(frame, paint);
+      }
+      if (!showLabels || !(scale > 0.35 || selected)) continue;
+      final tp = _labelPainter(n.label, color, px);
+      final w = tp.width, ht = tp.height, gap = 3 * px;
+      final spots = [
+        Offset(r.right + gap, r.center.dy - ht / 2),
+        Offset(r.left, r.top - gap - ht),
+        Offset(r.left, r.bottom + gap),
+        Offset(r.left - gap - w, r.center.dy - ht / 2),
+        Offset(r.right + gap, r.top - gap - ht),
+        Offset(r.right + gap, r.bottom + gap),
+      ];
+      var at = spots.first;
+      for (final s in spots) {
+        final box = Rect.fromLTWH(s.dx, s.dy, w, ht);
+        if (!placed.any((o) => o.overlaps(box))) {
+          at = s;
+          break;
+        }
+      }
+      placed.add(Rect.fromLTWH(at.dx, at.dy, w, ht));
+      tp.paint(canvas, at);
+    }
+  }
+
+  static Color durationColor(NoteDuration d) => d.isManual
+      ? durationManualColor
+      : switch (d.status) {
+          DurationStatus.resolved => durationResolvedColor,
+          DurationStatus.ambiguous => durationAmbiguousColor,
+          DurationStatus.unresolved => durationUnresolvedColor,
+          DurationStatus.unsupported => durationUnsupportedColor,
+        };
+
+  /// Step 16: a status frame around uncertain and manual durations, and
+  /// "C4 — Quarter" / "Rest — Half" labels (pitch and duration together),
+  /// placed below the symbol where free so they do not cover pitch labels.
+  /// Augmentation dot → note links of the selection are drawn dashed.
+  void _paintDuration(Canvas canvas, double px) {
+    final notes = page.pitch?.notes ?? const <InterpretedNote>[];
+    final rests = page.duration?.rests ?? const <InterpretedRest>[];
+    final showMarks = _on(OverlayLayer.duration);
+    final showLabels = _on(OverlayLayer.durationLabels);
+    if (showMarks || showLabels) {
+      final placed = <Rect>[];
+      void one(String symbolId, NoteDuration? d, String text) {
+        final h = page.symbol(symbolId);
+        if (h == null || d == null) return;
+        final selected = selection.contains(h.id) || hovered == h.id;
+        final color = durationColor(d);
+        final r = h.boundsIn(space);
+        if (showMarks && (d.status != DurationStatus.resolved || d.isManual || selected)) {
+          final paint = Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = math.max(1.5, (selected ? 2.5 : 1.8) * px)
+            ..color = color.withValues(alpha: opacity);
+          final frame = r.inflate(5 * px);
+          d.status == DurationStatus.resolved || d.isManual
+              ? canvas.drawRect(frame, paint)
+              : _dashedRect(canvas, frame, paint, 3 * px);
+        }
+        if (!showLabels || !(scale > 0.35 || selected)) return;
+        final tp = _labelPainter(text, color, px);
+        final w = tp.width, ht = tp.height, gap = 4 * px;
+        final spots = [
+          Offset(r.left, r.bottom + gap),
+          Offset(r.left, r.bottom + 2 * gap + ht),
+          Offset(r.right + gap, r.bottom + gap),
+          Offset(r.left, r.top - gap - ht),
+          Offset(r.left - gap - w, r.bottom + gap),
+        ];
+        var at = spots.first;
+        for (final s in spots) {
+          final box = Rect.fromLTWH(s.dx, s.dy, w, ht);
+          if (!placed.any((o) => o.overlaps(box))) {
+            at = s;
+            break;
+          }
+        }
+        placed.add(Rect.fromLTWH(at.dx, at.dy, w, ht));
+        tp.paint(canvas, at);
+      }
+
+      for (final n in notes) {
+        one(n.noteheadId, n.duration, n.pitchDurationLabel);
+      }
+      for (final r in rests) {
+        one(r.restId, r.duration, r.label);
+      }
+    }
+    // Dot links of selected dots / notes.
+    final links = page.duration?.dotTargets ?? const <String, List<String>>{};
+    if (!_on(OverlayLayer.augmentationDots)) return;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, 1.5 * px)
+      ..color = symbolColor(SymbolKind.augmentationDot).withValues(alpha: opacity);
+    for (final e in links.entries) {
+      final dot = page.symbol(e.key);
+      if (dot == null) continue;
+      final active = selection.contains(e.key) || e.value.any(selection.contains);
+      if (!active) continue;
+      for (final t in e.value) {
+        final target = page.symbol(t);
+        if (target == null) continue;
+        _dashed(canvas, dot.boundsIn(space).center, target.boundsIn(space).center, paint, 3 * px);
+      }
+    }
   }
 
   /// The fitted centre line of a ledger line (its endpoints, processed
@@ -528,8 +672,11 @@ class OverlayPainter extends CustomPainter {
           ..color = CorrectionStatus.verified.color.withValues(alpha: opacity));
   }
 
-  void _label(Canvas canvas, String text, Offset at, Color color, double px) {
-    final tp = TextPainter(
+  void _label(Canvas canvas, String text, Offset at, Color color, double px) =>
+      _labelPainter(text, color, px).paint(canvas, at);
+
+  TextPainter _labelPainter(String text, Color color, double px) {
+    return TextPainter(
       text: TextSpan(
         text: text,
         style: TextStyle(
@@ -541,7 +688,6 @@ class OverlayPainter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(canvas, at);
   }
 
   void _dashed(Canvas canvas, Offset a, Offset b, Paint paint, double dash) {

@@ -213,14 +213,19 @@ TEST(EndToEnd, ArtifactsAreWrittenForDebugAndNormalMode) {
   // processed.png, staff_geometry.json and (symbol recognition is enabled by
   // default) the three recognition JSON files, the three accidental JSON
   // files, four barline/measure and four signature/context JSON files, five
-  // ledger line / extended staff geometry JSON files (step 14); overlays
-  // only in debug mode.
-  EXPECT_EQ(normal->size(), 21u);
+  // ledger line / extended staff geometry JSON files (step 14), four pitch
+  // interpretation JSON files (step 15), six augmentation dot / duration /
+  // rhythm / musical data JSON files (step 16); overlays only in debug mode.
+  EXPECT_EQ(normal->size(), 31u);
   for (const char* name : {"recognized_barlines.json", "recognized_measures.json", "symbol_measure_associations.json",
                            "barline_recognition_report.json", "recognized_key_signatures.json",
                            "recognized_time_signatures.json", "musical_context.json", "signature_recognition_report.json",
                            "recognized_ledger_lines.json", "ledger_line_associations.json", "extended_staff_geometry.json",
-                           "staff_assignment_report.json", "ledger_line_recognition_report.json"}) {
+                           "staff_assignment_report.json", "ledger_line_recognition_report.json",
+                           "interpreted_notes.json", "pitch_candidates.json", "pitch_recognition_report.json",
+                           "interpretation_report.json", "recognized_augmentation_dots.json",
+                           "interpreted_rests.json", "duration_candidates.json", "duration_recognition_report.json",
+                           "measure_rhythm_report.json", "musical_data.json"}) {
     EXPECT_TRUE(fs::exists(dir.path() / "normal" / "recognition" / name)) << name;
   }
   EXPECT_TRUE(fs::exists(dir.path() / "normal" / "recognition" / "recognized_accidentals.json"));

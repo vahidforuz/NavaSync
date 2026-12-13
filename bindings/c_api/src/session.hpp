@@ -22,12 +22,13 @@
 #include "navasync/correction/correction_persistence.hpp"
 #include "navasync/correction/symbol_editor.hpp"
 #include "navasync/document/document.hpp"
+#include "navasync/notation/musicxml.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "navasync/recognition/measure/measure.hpp"
 
 namespace navasync::capi {
 
-constexpr int kStageCount = 13;
+constexpr int kStageCount = 15;
 
 struct StageRecord {
   int state = 0;  // NS_STATE_*
@@ -38,7 +39,7 @@ struct StageRecord {
 };
 
 struct PageData {
-  std::array<StageRecord, kStageCount + 1> stages{};  // index 1..13
+  std::array<StageRecord, kStageCount + 1> stages{};  // index 1..15
   std::uint64_t generation = 0;
   // Stage outputs (valid when the stage is COMPLETED).
   std::optional<Page> page;
@@ -118,6 +119,18 @@ class Session {
   /// Step 14: ledger lines recalculated on the corrected graph as one
   /// undoable transaction (see ns_session_recalculate_ledger_lines).
   Result<std::string> recalculateLedgerLines(int page, bool redetect);
+  // Step 15.
+  Result<std::string> notePitch(int page, const std::string& id) const;
+  Result<std::string> pitchCorrection(int page, const std::string& request);
+  Result<std::string> recalculatePitches(int page);
+  Result<std::string> eventDuration(int page, const std::string& id) const;
+  Result<std::string> durationCorrection(int page, const std::string& request);
+  Result<std::string> recalculateDurations(int page);
+  // Step 16.5: MusicXML preview of one page (page >= 0) or of every page
+  // whose 'duration' stage completed (page == -1). Request: {"policy":
+  // "draft"|"strict", "title": "..."} (both optional).
+  Result<std::string> previewMusicXml(int page, const std::string& request) const;
+  Status exportPreview(int page, const std::string& request, const std::string& directory) const;
   Status importCorrections(int page, const std::string& json);
   Status discardCorrections(int page);
 
@@ -129,6 +142,14 @@ class Session {
   /// Measures of the page (with its corrections), numbered after those of
   /// the earlier pages. Caller holds mutex_.
   MeasureStructure measuresLocked(int page) const;
+  /// Pitch interpretation of a page from its corrected graph and the
+  /// document context (contexts continue from earlier pages).
+  Result<PitchInterpretation> pitchesLocked(int page) const;
+  /// Pitches with their durations (step 16), the rests and the measure rhythm.
+  Result<std::pair<PitchInterpretation, DurationInterpretation>> durationsLocked(int page) const;
+  /// Step 16.5 export of the given pages (see previewMusicXml); caller holds mutex_.
+  Result<MusicXmlExport> previewLocked(const std::vector<int>& pages, const MusicXmlOptions& options) const;
+  Result<std::pair<std::vector<int>, MusicXmlOptions>> previewRequest(int page, const std::string& request) const;
   /// Resolves a contiguous run of completed pages ending at page; caller holds mutex_.
   Result<MusicalContextResolutionResult> contextLocked(int page) const;
   /// The page's correction editor, created from its current recognition

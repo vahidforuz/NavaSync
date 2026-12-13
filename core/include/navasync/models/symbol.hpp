@@ -31,9 +31,10 @@ enum class SymbolType : int {
   kTimeSignature = 10,
   kLedgerLine = 11,  // step 14: a ledger line ("G" ids), linked to the noteheads it supports
   kRepeatDot = 12,  // step 12: a dot of a repeat sign, linked to its barline
+  kAugmentationDot = 13,  // step 16: a dot lengthening a note or rest ("P" ids)
 };
 /// Highest SymbolType value (for iteration over every kind).
-inline constexpr SymbolType kLastSymbolType = SymbolType::kRepeatDot;
+inline constexpr SymbolType kLastSymbolType = SymbolType::kAugmentationDot;
 
 /// "notehead", "stem", ... (stable, used in JSON).
 std::string_view toString(SymbolType type) noexcept;
@@ -143,9 +144,11 @@ enum class RelationshipKind : int {
   kAccidentalNotehead = 4,  // from accidental to the notehead it alters
   kRepeatDotBarline = 5,    // from a repeat dot to the barline whose repeat sign it completes
   kLedgerLineNotehead = 6,  // step 14: from a ledger line to a notehead it supports (many-to-many)
+  kAugmentationDotNotehead = 7,  // step 16: from an augmentation dot to the notehead it lengthens
+  kAugmentationDotRest = 8,      // step 16: from an augmentation dot to the rest it lengthens
 };
 /// Highest RelationshipKind value (for iteration over every kind).
-inline constexpr RelationshipKind kLastRelationshipKind = RelationshipKind::kLedgerLineNotehead;
+inline constexpr RelationshipKind kLastRelationshipKind = RelationshipKind::kAugmentationDotRest;
 std::string_view toString(RelationshipKind kind) noexcept;
 
 /// A directed relationship ("from" belongs to / attaches to "to").

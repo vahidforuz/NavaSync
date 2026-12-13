@@ -94,7 +94,12 @@ written to a temporary file in the same folder, then renamed.
                "page" (geometry), "symbols", "relationships", "report",
                "corrections" (navasync.correction_set/1, version 2),
                "ledger" (optional, step 14: extended_staff_geometry,
-                         staff_assignment, ledger_lines) } ],
+                         staff_assignment, ledger_lines),
+               "pitch" (optional, step 15: interpreted_notes,
+                        pitch_candidates, pitch_report; step 16 adds
+                        interpreted_rests, duration_candidates,
+                        duration_report, measure_rhythm,
+                        augmentation_dots) } ],
   "workspace": { theme, primary_view, secondary_view, side_by_side, overlays,
                  overlay_opacity, visible_kinds, min_confidence,
                  low_confidence_threshold, panel sizes and visibility,
@@ -120,6 +125,53 @@ When a project is opened:
 
 The parsing, the atomic save and the error handling are tested in
 `app/test/project_test.dart`.
+
+## Durations (step 16)
+
+The pipeline panel has a *Duration* tile (step 16, engine stage 15). Running
+it reruns recognition with the augmentation dot detector, keeping the
+corrections. When selected, the tile shows:
+
+* resolved notes and resolved rests, separately;
+* ambiguous, unresolved, unsupported and manual durations;
+* the number of dots, and how many of them are ambiguous;
+* measure diagnostics by status. Measures marked `not_sequential` (likely
+  several voices) are never shown as overfilled;
+* chips that jump to uncertain or manual events;
+* a *Recalculate* button.
+
+Overlay layers, each with its own toggle:
+
+* *Duration status*: a frame around uncertain or manual durations. Dashed
+  means ambiguous or unresolved; colour encodes the status (blue for manual).
+* *Duration labels*: "C4 — Quarter", "F#4 — Dotted eighth", "Rest — Half".
+  A trailing `*` means manual and `?` means uncertain.
+* *Augmentation dots*: the dot boxes, with dashed links to their notes when
+  a dot or a note is selected.
+
+These layers can be shown together with the pitch layers.
+
+The inspector:
+
+* **Note or rest selected:** shows the duration, with exact fractions from
+  the engine, the evidence ids, the measure, the time signature and the
+  measure rhythm, the candidates and the warnings. In correction mode, it
+  has the type, dots and tuplet selectors (full measure and multi-measure
+  for rests), *Set*, *Verify* and *Restore*, *Add dot* and *Delete dot*.
+* **Dot selected:** shows the notes or rests it belongs to, with *Keep …*
+  when the association is ambiguous, and *Delete dot*.
+* **Dot and note or rest selected together** (Shift+click): offers
+  *Link dot … to …*.
+
+All of these call `ns_session_duration_correction`. The Dart models in
+`models/duration.dart` (`NoteDuration`, `InterpretedRest`, `MeasureRhythm`,
+`DurationInterpretation`, `MusicalData`) only parse engine JSON, and
+durations are never computed in Dart. Older projects without duration data
+still load.
+
+Not verified at application level: the overlays, the inspector, the
+correction controls and the tile were checked only by `flutter analyze` and
+by the pure model tests (`test/duration_model_test.dart`).
 
 ## Export
 

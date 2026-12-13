@@ -30,6 +30,16 @@ enum Stage {
     13,
     'Ledger lines',
     'Ledger line detection, notehead association and extended staff geometry',
+  ),
+  pitch(
+    14,
+    'Pitch and octave',
+    'Pitch, octave, alteration and MIDI number of every notehead',
+  ),
+  duration(
+    15,
+    'Duration',
+    'Augmentation dots and the written duration of every note and rest',
   );
 
   const Stage(this.id, this.label, this.description);
@@ -63,14 +73,19 @@ enum Stage {
     Stage.accidentals => 'accidentals',
     Stage.barlines => 'barlines',
     Stage.ledgerLines => 'ledger_lines',
+    Stage.pitch => 'pitch',
+    Stage.duration => 'duration',
   };
 
-  bool get isRecognition => id >= Stage.noteheads.id;
+  /// Symbol recognition stages (pitch is an interpretation of their results;
+  /// the duration stage detects augmentation dots, so it reruns recognition).
+  bool get isRecognition => id >= Stage.noteheads.id && this != Stage.pitch;
 
   /// Number of the processing step shown to the user. Step 13 (key and time
   /// signatures) has no engine stage of its own (it is computed with
-  /// barlines), so ledger lines, engine stage 13, are Step 14.
-  int get step => this == Stage.ledgerLines ? 14 : id;
+  /// barlines), so ledger lines, engine stage 13, are Step 14 and pitch,
+  /// engine stage 14, is Step 15 and duration, engine stage 15, is Step 16.
+  int get step => id >= Stage.ledgerLines.id ? id + 1 : id;
 }
 
 enum StageState {
@@ -199,6 +214,19 @@ enum ScoreView {
     'Extended staff geometry',
     Stage.ledgerLines,
     CoordinateSpace.processed,
+  ),
+  pitch(21, 'Pitch interpretation', Stage.pitch, CoordinateSpace.processed),
+  duration(
+    22,
+    'Duration interpretation',
+    Stage.duration,
+    CoordinateSpace.processed,
+  ),
+  augmentationDots(
+    23,
+    'Augmentation dots',
+    Stage.duration,
+    CoordinateSpace.processed,
   );
 
   const ScoreView(this.code, this.label, this.requires, this.space);
@@ -244,4 +272,14 @@ abstract final class JsonKind {
   static const extendedStaffGeometry = 23; // navasync.extended_staff_geometry/1
   static const staffAssignment = 24; // navasync.staff_assignment/1
   static const ledgerReport = 25; // navasync.ledger_line_report/1
+  static const interpretedNotes = 26; // navasync.interpreted_notes/1
+  static const pitchCandidates = 27; // navasync.pitch_candidates/1
+  static const pitchReport = 28; // navasync.pitch_report/1
+  static const interpretationReport = 29; // navasync.interpretation_report/1
+  static const augmentationDots = 30; // navasync.augmentation_dots/1
+  static const interpretedRests = 31; // navasync.interpreted_rests/1
+  static const durationCandidates = 32; // navasync.duration_candidates/1
+  static const durationReport = 33; // navasync.duration_report/1
+  static const measureRhythm = 34; // navasync.measure_rhythm_report/1
+  static const musicalData = 35; // navasync.musical_data/1
 }

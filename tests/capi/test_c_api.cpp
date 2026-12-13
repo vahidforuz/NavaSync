@@ -19,6 +19,7 @@
 #include "navasync/io/json_reader.hpp"
 #include "navasync/navasync_c.h"
 #include "labeled_score.hpp"
+#include "recognition_fixture.hpp"
 #include "synthetic_score.hpp"
 
 namespace fs = std::filesystem;
@@ -106,8 +107,8 @@ TEST_F(CApi, RunAllStagesAndReadResults) {
   openScore();
   ASSERT_EQ(ns_session_page_count(s_), 1);
   EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_IMPORT), NS_STATE_NOT_STARTED);
-  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_LEDGER_LINES, NS_RUN_UP_TO), NS_OK) << lastError();
-  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_LEDGER_LINES; ++st) {
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  for (int st = NS_STAGE_IMPORT; st <= NS_STAGE_DURATION; ++st) {
     EXPECT_EQ(ns_session_stage_state(s_, 0, st), NS_STATE_COMPLETED) << st;
   }
   EXPECT_NE(takeString(ns_session_json(s_, 0, NS_JSON_BARLINES)).find("navasync.barlines/1"), std::string::npos);
@@ -1173,6 +1174,361 @@ TEST_F(CApi, LedgerLineStageGeometryAssistRecalculationAndCorrections) {
                            "extended_staff_geometry.json", "staff_assignment_report.json",
                            "ledger_line_recognition_report.json", "14_ledger_lines.png",
                            "14_extended_staff_geometry.png"}) {
+    EXPECT_TRUE(fs::exists(out / "recognition" / name)) << name;
+  }
+}
+
+TEST_F(CApi, DurationStageDotsCorrectionsAndRecalculation) {
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 20;
+  LabeledScoreBuilder b(navasync::test::pageOptions(d, 1));
+  b.clef(0, 110, "treble");
+  b.timeSignature(0, 110 + 3 * d, 4, 4);
+  b.note(0, 110 + 8 * d, 5, "filled", 1);  // dotted quarter
+  b.augmentationDot(0, 110 + 8 * d, 5);
+  b.note(0, 110 + 13 * d, 6, "filled", 1, 1);  // eighth
+  b.note(0, 110 + 17 * d, 5, "half", 1);       // half
+  b.barline(0, 110 + 22 * d);
+  b.rest(0, 110 + 26 * d, "quarter");
+  const auto page = b.finish();
+  const fs::path file = dir_ / "duration.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_PITCH, NS_RUN_UP_TO), NS_OK) << lastError();
+
+  auto json = [&](int kind) {
+    auto v = navasync::parseJson(takeString(ns_session_json(s_, 0, kind)));
+    EXPECT_TRUE(static_cast<bool>(v)) << lastError();
+    return v ? *v : navasync::JsonValue{};
+  };
+  // A pitch correction before the duration stage survives its recognition rerun.
+  const std::string head = json(NS_JSON_INTERPRETED_NOTES)["notes"].items().front()["source_notehead_id"].asString();
+  const std::string pitchSet = R"({"notehead":")" + head + R"(","action":"set","step":"D","octave":5,"alter":-1})";
+  ASSERT_EQ(ns_session_pitch_correction(s_, 0, pitchSet.c_str(), nullptr), NS_OK) << lastError();
+  // Duration results need stage 15.
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_INTERPRETED_RESTS), nullptr);
+  char* result = nullptr;
+  EXPECT_EQ(ns_session_recalculate_durations(s_, 0, &result), NS_ERR_STATE);
+  EXPECT_EQ(ns_session_duration_correction(s_, 0, R"({"symbol":"N1","action":"verify"})", nullptr), NS_ERR_STATE);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_DURATION), NS_STATE_COMPLETED);
+  for (int view : {NS_VIEW_DURATION, NS_VIEW_AUGMENTATION_DOTS}) {
+    ns_image img{};
+    ASSERT_EQ(ns_session_image(s_, 0, view, 400, &img), NS_OK) << lastError();
+    EXPECT_GT(img.width, 0);
+    ns_image_free(&img);
+  }
+  auto labels = [&]() {
+    std::vector<std::string> out;
+    const auto doc = json(NS_JSON_INTERPRETED_NOTES);
+    for (const auto& n : doc["notes"].items()) out.push_back(n["duration"]["label"].asString());
+    return out;
+  };
+  const auto notes = json(NS_JSON_INTERPRETED_NOTES);
+  ASSERT_EQ(notes["notes"].items().size(), 3u);
+  EXPECT_EQ(notes["notes"].items().front()["display_name"].asString(), "Db5");  // pitch override kept
+  EXPECT_EQ(labels(), (std::vector<std::string>{"Dotted quarter", "Eighth", "Half"}));
+  const auto& first = notes["notes"].items().front()["duration"];
+  EXPECT_EQ(first["written"]["numerator"].asInt(), 3);
+  EXPECT_EQ(first["written"]["denominator"].asInt(), 2);
+  EXPECT_EQ(first["unit"].asString(), "quarter_note");
+  const auto dots = json(NS_JSON_AUGMENTATION_DOTS);
+  ASSERT_EQ(dots["dots"].items().size(), 1u);
+  const std::string dotId = dots["dots"].items().front()["id"].asString();
+  EXPECT_EQ(dots["dots"].items().front()["targets"].items().front()["id"].asString(), head);
+  const auto rests = json(NS_JSON_INTERPRETED_RESTS);
+  ASSERT_EQ(rests["rests"].items().size(), 1u);
+  const std::string rest = rests["rests"].items().front()["source_rest_id"].asString();
+  EXPECT_EQ(json(NS_JSON_DURATION_REPORT)["format"].asString(), "navasync.duration_report/1");
+  EXPECT_EQ(json(NS_JSON_DURATION_CANDIDATES)["format"].asString(), "navasync.duration_candidates/1");
+  const auto rhythm = json(NS_JSON_MEASURE_RHYTHM);
+  ASSERT_FALSE(rhythm["measures"].items().empty());
+  EXPECT_EQ(rhythm["measures"].items().front()["capacity"]["numerator"].asInt(), 4);
+  EXPECT_EQ(rhythm["measures"].items().front()["status"].asString(), "complete");  // 3/2 + 1/2 + 2
+  EXPECT_EQ(json(NS_JSON_MUSICAL_DATA)["format"].asString(), "navasync.musical_data/1");
+
+  // One event.
+  auto one = navasync::parseJson(takeString(ns_session_event_duration(s_, 0, rest.c_str())));
+  ASSERT_TRUE(static_cast<bool>(one)) << lastError();
+  {
+    const navasync::JsonValue doc = *one;
+    EXPECT_EQ(doc["kind"].asString(), "rest");
+  }
+  EXPECT_EQ(ns_session_event_duration(s_, 0, "N9999"), nullptr);
+
+  // Override with tuplet, undo/redo, clear, verify.
+  const std::string second = notes["notes"].items()[1]["source_notehead_id"].asString();
+  const std::string set = R"({"symbol":")" + second +
+                          R"(","action":"set","type":"eighth","dots":0,"tuplet":{"actual":3,"normal":2}})";
+  ASSERT_EQ(ns_session_duration_correction(s_, 0, set.c_str(), &result), NS_OK) << lastError();
+  ns_string_free(result);
+  {
+    const auto n = json(NS_JSON_INTERPRETED_NOTES)["notes"].items()[1]["duration"];
+    EXPECT_EQ(n["source"].asString(), "manual_override");
+    EXPECT_EQ(n["effective"]["denominator"].asInt(), 3);
+    EXPECT_EQ(n["tuplet"]["actual_notes"].asInt(), 3);
+  }
+  char* label = nullptr;
+  ASSERT_EQ(ns_session_undo(s_, 0, &label), NS_OK) << lastError();
+  ns_string_free(label);
+  EXPECT_TRUE(json(NS_JSON_INTERPRETED_NOTES)["notes"].items()[1]["duration"]["tuplet"].isNull());
+  ASSERT_EQ(ns_session_redo(s_, 0, &label), NS_OK) << lastError();
+  ns_string_free(label);
+  const std::string clear = R"({"symbol":")" + second + R"(","action":"clear"})";
+  ASSERT_EQ(ns_session_duration_correction(s_, 0, clear.c_str(), nullptr), NS_OK) << lastError();
+  EXPECT_EQ(json(NS_JSON_INTERPRETED_NOTES)["notes"].items()[1]["duration"]["source"].asString(), "automatic");
+  const std::string verifyRest = R"({"symbol":")" + rest + R"(","action":"verify"})";
+  ASSERT_EQ(ns_session_duration_correction(s_, 0, verifyRest.c_str(), nullptr), NS_OK) << lastError();
+  EXPECT_EQ(json(NS_JSON_INTERPRETED_RESTS)["rests"].items().front()["duration"]["source"].asString(), "verified");
+
+  // Dots: delete the detected one, add one to the rest, re-associate.
+  const std::string del = R"({"dot":")" + dotId + R"(","action":"delete_dot"})";
+  ASSERT_EQ(ns_session_duration_correction(s_, 0, del.c_str(), nullptr), NS_OK) << lastError();
+  EXPECT_EQ(labels().front(), "Quarter");
+  const std::string add = R"({"symbol":")" + head + R"(","action":"add_dot"})";
+  ASSERT_EQ(ns_session_duration_correction(s_, 0, add.c_str(), nullptr), NS_OK) << lastError();
+  EXPECT_EQ(labels().front(), "Dotted quarter");
+  const auto newDots = json(NS_JSON_AUGMENTATION_DOTS)["dots"].items();
+  ASSERT_EQ(newDots.size(), 1u);
+  const std::string manualDot = newDots.front()["id"].asString();
+  const std::string assoc = R"({"dot":")" + manualDot + R"(","symbol":")" + second + R"(","action":"associate_dot"})";
+  ASSERT_EQ(ns_session_duration_correction(s_, 0, assoc.c_str(), nullptr), NS_OK) << lastError();
+  EXPECT_EQ(labels(), (std::vector<std::string>{"Quarter", "Dotted eighth", "Half"}));
+  ASSERT_EQ(ns_session_undo(s_, 0, &label), NS_OK) << lastError();
+  ns_string_free(label);
+  EXPECT_EQ(labels().front(), "Dotted quarter");
+
+  for (const char* bad : {R"({"symbol":"N1","action":"set","type":"crotchet"})",
+                          R"({"symbol":"N1","action":"set","type":"quarter","dots":4})",
+                          R"({"symbol":"N1","action":"set","type":"quarter","tuplet":{"actual":0,"normal":2}})",
+                          R"({"symbol":"N1","action":"set","type":"whole","full_measure":true})",
+                          R"({"symbol":"N1","action":"set","type":"whole","multi_measure":4})",
+                          R"({"symbol":"S1","action":"verify"})", R"({"dot":"N1","action":"delete_dot"})",
+                          R"({"symbol":"N1","action":"stretch"})", "not json"}) {
+    EXPECT_EQ(ns_session_duration_correction(s_, 0, bad, nullptr), NS_ERR_INVALID_ARGUMENT) << bad;
+  }
+  EXPECT_EQ(ns_session_duration_correction(s_, 0, nullptr, nullptr), NS_ERR_INVALID_ARGUMENT);
+
+  // Recalculation summary; a duration parameter invalidates only stage 15,
+  // and the rerun keeps the manual dot and the verification.
+  ASSERT_EQ(ns_session_recalculate_durations(s_, 0, &result), NS_OK) << lastError();
+  {
+    auto summary = navasync::parseJson(takeString(result));
+    ASSERT_TRUE(static_cast<bool>(summary));
+    const navasync::JsonValue doc = *summary;
+    EXPECT_EQ(doc["notes"]["resolved"].asInt(-1), 3);
+    EXPECT_EQ(doc["manual"].asInt(-1), 1);
+  }
+  ASSERT_EQ(ns_session_set_parameter(s_, "duration.beam_level_tolerance", "0.5"), NS_OK) << lastError();
+  EXPECT_NE(ns_session_stage_state(s_, 0, NS_STAGE_DURATION), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_PITCH), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_set_parameter(s_, "duration.beam_level_tolerance", "9"), NS_ERR_INVALID_ARGUMENT);
+  ASSERT_EQ(ns_session_set_parameter(s_, "dot.max_gap", "2.5"), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(labels().front(), "Dotted quarter");
+  EXPECT_EQ(json(NS_JSON_AUGMENTATION_DOTS)["dots"].items().size(), 1u);  // deleted dot not back, no duplicate
+  EXPECT_EQ(json(NS_JSON_INTERPRETED_RESTS)["rests"].items().front()["duration"]["source"].asString(), "verified");
+  EXPECT_EQ(json(NS_JSON_INTERPRETED_NOTES)["notes"].items().front()["display_name"].asString(), "Db5");
+
+  // Export: the step 16 files and overlays.
+  const fs::path out = dir_ / "duration_export";
+  ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 0, 1), NS_OK) << lastError();
+  for (const char* name : {"recognized_augmentation_dots.json", "interpreted_notes.json", "interpreted_rests.json",
+                           "duration_candidates.json", "duration_recognition_report.json",
+                           "measure_rhythm_report.json", "musical_data.json", "16_duration_interpretation.png",
+                           "16_augmentation_dots.png"}) {
+    EXPECT_TRUE(fs::exists(out / "recognition" / name)) << name;
+  }
+}
+
+std::size_t countText(const std::string& s, const std::string& what) {
+  std::size_t n = 0;
+  for (auto p = s.find(what); p != std::string::npos; p = s.find(what, p + what.size())) ++n;
+  return n;
+}
+
+TEST_F(CApi, MusicXmlPreviewFollowsCorrections) {
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 20;
+  LabeledScoreBuilder b(navasync::test::pageOptions(d, 1));
+  b.clef(0, 110, "treble");
+  b.timeSignature(0, 110 + 3 * d, 4, 4);
+  b.note(0, 110 + 8 * d, 5, "filled", 1);  // dotted quarter
+  b.augmentationDot(0, 110 + 8 * d, 5);
+  b.note(0, 110 + 13 * d, 6, "filled", 1, 1);  // eighth
+  b.note(0, 110 + 17 * d, 5, "half", 1);       // half
+  b.barline(0, 110 + 22 * d);
+  b.rest(0, 110 + 26 * d, "quarter");
+  const auto page = b.finish();
+  const fs::path file = dir_ / "preview.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_PITCH, NS_RUN_UP_TO), NS_OK) << lastError();
+  char* out = nullptr;
+  EXPECT_EQ(ns_session_preview_musicxml(s_, 0, nullptr, &out), NS_ERR_STATE);
+  EXPECT_EQ(ns_session_preview_musicxml(s_, -1, nullptr, &out), NS_ERR_STATE);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_preview_musicxml(nullptr, 0, nullptr, &out), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_preview_musicxml(s_, 0, nullptr, nullptr), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(ns_session_preview_musicxml(s_, 0, R"({"policy":"loose"})", &out), NS_ERR_INVALID_ARGUMENT);
+  EXPECT_EQ(out, nullptr);
+
+  auto preview = [&](const char* request) {
+    char* r = nullptr;
+    EXPECT_EQ(ns_session_preview_musicxml(s_, -1, request, &r), NS_OK) << lastError();
+    auto v = navasync::parseJson(takeString(r));
+    EXPECT_TRUE(static_cast<bool>(v));
+    return v ? *v : navasync::JsonValue{};
+  };
+  const auto draft = preview(nullptr);
+  EXPECT_EQ(draft["format"].asString(), "navasync.preview/1");
+  const std::string xml = draft["musicxml"].asString();
+  EXPECT_EQ(xml.rfind("<?xml", 0), 0u);
+  EXPECT_NE(xml.find("<sign>G</sign>"), std::string::npos);
+  EXPECT_NE(xml.find("<beats>4</beats>"), std::string::npos);
+  EXPECT_NE(xml.find("<dot/>"), std::string::npos);
+  EXPECT_EQ(draft["report"]["format"].asString(), "navasync.preview_export_report/1");
+  const auto& events = draft["source_map"]["events"].items();
+  ASSERT_EQ(static_cast<int>(events.size()),
+            draft["report"]["counts"]["notes"].asInt() + draft["report"]["counts"]["rests"].asInt());
+  ASSERT_FALSE(events.empty());
+  // Every mapped id is present in the MusicXML and names a native note or rest.
+  std::string head;
+  for (const auto& e : events) {
+    EXPECT_NE(xml.find("id=\"" + e["musicxml_id"].asString() + "\""), std::string::npos);
+    if (e["kind"].asString() == "note" && head.empty()) head = e["source_symbol_id"].asString();
+  }
+  ASSERT_FALSE(head.empty());
+  const auto strict = preview(R"({"policy":"strict","title":"T"})");
+  EXPECT_EQ(strict["report"]["policy"].asString(), "strict");
+  EXPECT_NE(strict["musicxml"].asString().find("<work-title>T</work-title>"), std::string::npos);
+
+  // A duration correction is reflected by the next preview (no rerun).
+  const int before = static_cast<int>(countText(xml, "<type>whole</type>"));
+  const std::string set = R"({"symbol":")" + head + R"(","action":"set","type":"whole","dots":0})";
+  ASSERT_EQ(ns_session_duration_correction(s_, 0, set.c_str(), nullptr), NS_OK) << lastError();
+  const auto after = preview(nullptr);
+  EXPECT_EQ(static_cast<int>(countText(after["musicxml"].asString(), "<type>whole</type>")), before + 1);
+
+  const fs::path outDir = dir_ / "preview-out";
+  EXPECT_EQ(ns_session_export_preview(s_, 0, nullptr, nullptr), NS_ERR_INVALID_ARGUMENT);
+  ASSERT_EQ(ns_session_export_preview(s_, 0, R"({"policy":"draft"})", outDir.string().c_str()), NS_OK) << lastError();
+  for (const char* f : {"preview_score.musicxml", "preview_source_map.json", "preview_export_report.json"}) {
+    EXPECT_TRUE(fs::exists(outDir / f)) << f;
+  }
+}
+
+TEST_F(CApi, PitchStageNotesCorrectionsAndRecalculation) {
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 20;
+  LabeledScoreBuilder b(navasync::test::pageOptions(d, 1));
+  b.clef(0, 110, "treble");
+  b.sharp(0, 110 + 8 * d, 7);
+  b.note(0, 110 + 10 * d, 7, "filled", 1);  // F#4
+  b.note(0, 110 + 14 * d, 6, "filled", 1);  // G4
+  b.note(0, 110 + 18 * d, 7, "filled", 1);  // F#4 (measure accidental)
+  b.barline(0, 110 + 22 * d);
+  b.note(0, 110 + 26 * d, 7, "filled", 1);  // F4
+  const auto page = b.finish();
+  const fs::path file = dir_ / "pitch.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_LEDGER_LINES, NS_RUN_UP_TO), NS_OK) << lastError();
+  // Pitch results need stage 14.
+  EXPECT_EQ(ns_session_json(s_, 0, NS_JSON_INTERPRETED_NOTES), nullptr);
+  EXPECT_NE(lastError().find("pitch"), std::string::npos);
+  char* result = nullptr;
+  EXPECT_EQ(ns_session_recalculate_pitches(s_, 0, &result), NS_ERR_STATE);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_PITCH, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_PITCH), NS_STATE_COMPLETED);
+  ns_image img{};
+  ASSERT_EQ(ns_session_image(s_, 0, NS_VIEW_PITCH, 400, &img), NS_OK) << lastError();
+  EXPECT_GT(img.width, 0);
+  ns_image_free(&img);
+
+  auto json = [&](int kind) {
+    auto v = navasync::parseJson(takeString(ns_session_json(s_, 0, kind)));
+    EXPECT_TRUE(static_cast<bool>(v)) << lastError();
+    return v ? *v : navasync::JsonValue{};
+  };
+  auto names = [&]() {
+    std::vector<std::string> out;
+    const auto notes = json(NS_JSON_INTERPRETED_NOTES);
+    for (const auto& n : notes["notes"].items()) out.push_back(n["display_name"].asString());
+    return out;
+  };
+  const auto notes = json(NS_JSON_INTERPRETED_NOTES);
+  ASSERT_EQ(notes["format"].asString(), "navasync.interpreted_notes/1");
+  ASSERT_EQ(notes["notes"].items().size(), 4u);
+  EXPECT_EQ(names(), (std::vector<std::string>{"F#4", "G4", "F#4", "F4"}));
+  const std::string last = notes["notes"].items().back()["source_notehead_id"].asString();
+  EXPECT_EQ(json(NS_JSON_PITCH_CANDIDATES)["format"].asString(), "navasync.pitch_candidates/1");
+  EXPECT_EQ(json(NS_JSON_PITCH_REPORT)["by_status"]["resolved"].asInt(0), 4);
+  EXPECT_EQ(json(NS_JSON_INTERPRETATION_REPORT)["format"].asString(), "navasync.interpretation_report/1");
+
+  // One note.
+  auto one = navasync::parseJson(takeString(ns_session_note_pitch(s_, 0, last.c_str())));
+  ASSERT_TRUE(static_cast<bool>(one)) << lastError();
+  {
+    const navasync::JsonValue doc = *one;
+    EXPECT_EQ(doc["format"].asString(), "navasync.note_pitch/1");
+    EXPECT_EQ(doc["interpreted"]["notes"].items().size(), 1u);
+  }
+  EXPECT_EQ(ns_session_note_pitch(s_, 0, "N9999"), nullptr);
+
+  // Manual override, undo/redo, verify, clear; invalid requests change nothing.
+  const std::string set = R"({"notehead":")" + last + R"(","action":"set","step":"E","octave":4,"alter":1})";
+  ASSERT_EQ(ns_session_pitch_correction(s_, 0, set.c_str(), &result), NS_OK) << lastError();
+  ns_string_free(result);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_PITCH), NS_STATE_COMPLETED);
+  EXPECT_EQ(names().back(), "E#4");
+  {
+    const auto n = json(NS_JSON_INTERPRETED_NOTES)["notes"].items().back();
+    EXPECT_EQ(n["pitch_source"].asString(), "manual_override");
+    EXPECT_EQ(n["automatic_display_name"].asString(), "F4");
+  }
+  char* label = nullptr;
+  ASSERT_EQ(ns_session_undo(s_, 0, &label), NS_OK) << lastError();
+  ns_string_free(label);
+  EXPECT_EQ(names().back(), "F4");
+  ASSERT_EQ(ns_session_redo(s_, 0, &label), NS_OK) << lastError();
+  ns_string_free(label);
+  EXPECT_EQ(names().back(), "E#4");
+  const std::string clear = R"({"notehead":")" + last + R"(","action":"clear"})";
+  ASSERT_EQ(ns_session_pitch_correction(s_, 0, clear.c_str(), nullptr), NS_OK) << lastError();
+  EXPECT_EQ(names().back(), "F4");
+  const std::string verify = R"({"notehead":")" + last + R"(","action":"verify"})";
+  ASSERT_EQ(ns_session_pitch_correction(s_, 0, verify.c_str(), nullptr), NS_OK) << lastError();
+  EXPECT_EQ(json(NS_JSON_INTERPRETED_NOTES)["notes"].items().back()["pitch_source"].asString(), "verified");
+  for (const char* bad : {R"({"notehead":"N1","action":"set","step":"H","octave":4,"alter":0})",
+                          R"({"notehead":"N1","action":"set","step":"C","octave":4,"alter":3})",
+                          R"({"notehead":"S1","action":"verify"})", R"({"notehead":"N1","action":"transpose"})",
+                          "not json"}) {
+    EXPECT_EQ(ns_session_pitch_correction(s_, 0, bad, nullptr), NS_ERR_INVALID_ARGUMENT) << bad;
+  }
+  EXPECT_EQ(ns_session_pitch_correction(s_, 0, nullptr, nullptr), NS_ERR_INVALID_ARGUMENT);
+
+  // Recalculation summary; a pitch parameter invalidates only stage 14.
+  ASSERT_EQ(ns_session_recalculate_pitches(s_, 0, &result), NS_OK) << lastError();
+  {
+    auto summary = navasync::parseJson(takeString(result));
+    ASSERT_TRUE(static_cast<bool>(summary));
+    const navasync::JsonValue doc = *summary;
+    EXPECT_EQ(doc["resolved"].asInt(-1), 4);
+    EXPECT_EQ(doc["manual"].asInt(-1), 1);
+  }
+  ASSERT_EQ(ns_session_set_parameter(s_, "pitch.ambiguous_residual", "0.25"), NS_OK) << lastError();
+  EXPECT_NE(ns_session_stage_state(s_, 0, NS_STAGE_PITCH), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_stage_state(s_, 0, NS_STAGE_LEDGER_LINES), NS_STATE_COMPLETED);
+  EXPECT_EQ(ns_session_set_parameter(s_, "pitch.ambiguous_residual", "0.9"), NS_ERR_INVALID_ARGUMENT);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_PITCH, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(json(NS_JSON_INTERPRETED_NOTES)["notes"].items().back()["pitch_source"].asString(), "verified");
+
+  // Export: the four pitch files and the overlay.
+  const fs::path out = dir_ / "pitch_export";
+  ASSERT_EQ(ns_session_export(s_, 0, out.string().c_str(), 0, 1), NS_OK) << lastError();
+  for (const char* name : {"interpreted_notes.json", "pitch_candidates.json", "pitch_recognition_report.json",
+                           "interpretation_report.json", "15_pitch_interpretation.png"}) {
     EXPECT_TRUE(fs::exists(out / "recognition" / name)) << name;
   }
 }

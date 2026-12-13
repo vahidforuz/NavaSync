@@ -119,7 +119,7 @@ void main() {
       expect(Stage.barlines.step, 12);
       expect(Stage.ledgerLines.engineName, 'ledger_lines');
       expect(Stage.byName('ledger_lines'), Stage.ledgerLines);
-      expect(Stage.last, Stage.ledgerLines);
+      expect(Stage.last, Stage.duration);
       expect(Stage.ledgerLines.isRecognition, isTrue);
       expect(ScoreView.ledgerLines.code, 19);
       expect(ScoreView.extendedStaff.code, 20);

@@ -112,6 +112,7 @@ int recognitionStage(const std::string& name) {
   if (name.rfind("accidental.", 0) == 0) return NS_STAGE_ACCIDENTALS;
   if (name.rfind("barline.", 0) == 0) return NS_STAGE_BARLINES;
   if (name.rfind("ledger.", 0) == 0) return NS_STAGE_LEDGER_LINES;
+  if (name.rfind("dot.", 0) == 0) return NS_STAGE_DURATION;
   return NS_STAGE_RESTS;
 }
 
@@ -227,6 +228,21 @@ const std::vector<Def>& definitions() {
     d.push_back(integer("ledger.max_ledger_count", NS_STAGE_LEDGER_LINES, 1, 12,
                         "Ledger lines searched on each side of a staff",
                         [](PipelineConfig& c) -> int& { return c.recognition.ledger.max_ledger_count; }));
+    d.push_back(num("pitch.ambiguous_residual", NS_STAGE_PITCH, 0.05, 0.5,
+                    "Distance from a staff position (in positions) beyond which the neighbouring pitch is kept "
+                    "as an alternative",
+                    [](PipelineConfig& c) -> double& { return c.pitch.ambiguous_residual; }));
+    d.push_back(num("pitch.simultaneous_overlap", NS_STAGE_PITCH, 0.05, 1.0,
+                    "Horizontal overlap of two noteheads (fraction of the narrower) making them simultaneous "
+                    "for accidental ordering",
+                    [](PipelineConfig& c) -> double& { return c.pitch.simultaneous_overlap; }));
+    d.push_back(num("duration.simultaneous_overlap", NS_STAGE_DURATION, 0.05, 1.0,
+                    "Horizontal overlap of two events (fraction of the narrower) making a measure non-sequential "
+                    "(no rhythm total)",
+                    [](PipelineConfig& c) -> double& { return c.duration.simultaneous_overlap; }));
+    d.push_back(num("duration.beam_level_tolerance", NS_STAGE_DURATION, 0.1, 1.5,
+                    "Beams closer than this at a stem (interlines) count as one rhythmic level",
+                    [](PipelineConfig& c) -> double& { return c.duration.beam_level_tolerance; }));
     return d;
   }();
   return defs;

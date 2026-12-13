@@ -233,3 +233,16 @@
   dataset is included).
 * One evaluated page in 72 was turned upside down by the phase-1
   orientation check (confidence 0.63), which makes every symbol on it wrong.
+
+## Durations (step 16)
+
+* Some noteheads and rests are missed by steps 6 and 10. Their dots then
+  have no anchor, and measures look incomplete.
+* There is no voice reconstruction. Measures with simultaneous events, or
+  overfilled with stems in both directions, get no total
+  (`not_sequential`).
+* Tuplets, ties, grace notes and tremolos are not recognised. Tuplet ratios
+  can only be set by hand.
+* Multi-measure rests can only be set by hand.
+* The duration GUI (overlays, inspector, corrections, pipeline tile) has
+  not been verified at application level.

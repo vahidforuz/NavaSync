@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "navasync/common/logging.hpp"
+#include "navasync/notation/musicxml.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "navasync/recognition/measure/measure.hpp"
 
@@ -63,6 +64,11 @@ Staff lines:
 
 Symbol recognition:
       --no-recognition      stop after staff removal
+      --no-pitch            skip step 15 (pitch interpretation; runs with barlines) and 16
+      --no-duration         skip step 16 (duration interpretation; runs with pitch)
+      --musicxml[=POLICY]   step 16.5 preview: write preview_score.musicxml,
+                            preview_source_map.json and preview_export_report.json
+                            (POLICY draft (default) or strict; needs durations)
       --stages LIST         stages to run, comma separated: noteheads, stems,
                             beams_flags, clefs, rests, accidentals, barlines,
                             ledger_lines | all
@@ -112,6 +118,7 @@ struct Options {
   std::vector<std::size_t> pages;
   bool debug = false;
   bool overlays = false;
+  std::optional<MusicXmlPolicy> musicxml;
   PipelineConfig config;
 };
 
@@ -225,6 +232,16 @@ std::optional<int> parseArgs(int argc, char** argv, Options& opt) {
       opt.overlays = true;
     } else if (a == "--no-recognition") {
       opt.config.recognition.enabled = false;
+    } else if (a == "--no-pitch") {
+      opt.config.pitch_enabled = false;
+    } else if (a == "--no-duration") {
+      opt.config.duration_enabled = false;
+    } else if (a == "--musicxml" || a == "--musicxml=draft") {
+      opt.musicxml = MusicXmlPolicy::kDraft;
+    } else if (a == "--musicxml=strict") {
+      opt.musicxml = MusicXmlPolicy::kStrict;
+    } else if (a.rfind("--musicxml=", 0) == 0) {
+      return fail("--musicxml policy must be draft or strict");
     } else if (a == "--stages") {
       if (!next(v)) return fail("missing value for --stages");
       if (v == "all") {
@@ -325,7 +342,8 @@ int main(int argc, char** argv) {
     std::ostringstream dirName;
     dirName << "page-" << std::setw(3) << std::setfill('0') << index + 1;
     // Measures are numbered over the whole document.
-    auto written = writePageArtifacts(*result, opt.output / dirName.str(), opt.debug, opt.overlays, nextMeasure);
+    auto written = writePageArtifacts(*result, opt.output / dirName.str(), opt.debug, opt.overlays, nextMeasure, nullptr,
+                                      opt.config.pitch_enabled, opt.config.duration_enabled);
     std::size_t measureCount = 0;
     if (result->recognition.performed && result->recognition.graph.count(SymbolType::kBarline) > 0) {
       measureCount = buildMeasures(result->recognition.graph, result->staves, result->deskew.transform, index,
@@ -377,6 +395,24 @@ int main(int argc, char** argv) {
                       << r.recognition.ledger_lines.reassignments.size() << " staff reassignments, "
                       << r.recognition.ledger_lines.ambiguous_noteheads.size() << " ambiguous)";
             break;
+          case RecognitionStage::kAugmentationDots:
+            std::cout << ", augmentation dots " << r.recognition.augmentation_dots.dots.size() << " ("
+                      << r.recognition.augmentation_dots.rejected.size() << " rejected)";
+            break;
+        }
+      }
+      if (!r.pitch.notes.empty()) {
+        std::cout << ", pitches " << r.pitch.count(PitchStatus::kResolved) << " resolved / "
+                  << r.pitch.count(PitchStatus::kAmbiguous) << " ambiguous / "
+                  << r.pitch.count(PitchStatus::kUnresolved) << " unresolved";
+        int resolved = 0, other = 0;
+        for (const auto& n : r.pitch.notes) {
+          if (!n.duration) continue;
+          (n.duration->status == DurationStatus::kResolved ? resolved : other)++;
+        }
+        if (resolved + other > 0) {
+          std::cout << ", durations " << resolved << " resolved / " << other << " uncertain, rests "
+                    << r.duration.rests.size();
         }
       }
       std::cout << ", relationships " << r.recognition.graph.relationships().size() << std::setprecision(0) << ", "
@@ -401,10 +437,41 @@ int main(int argc, char** argv) {
     }
     std::vector<std::string> keys, times, reports;
     MusicalContextResolutionResult all;
-    for (const auto& p : results) {
+    for (auto& p : results) {
       std::ostringstream name;
       name << "page-" << std::setw(3) << std::setfill('0') << p.page_index + 1;
       const auto dir = opt.output / name.str() / "recognition";
+      // Step 15 with the document context (clefs and keys from earlier pages).
+      if (opt.config.pitch_enabled) {
+        if (auto st = interpretPagePitches(p, opt.config.pitch); !st) {
+          std::cerr << "navasync-cli: " << st.error().describe() << '\n';
+          return kExitProcessing;
+        }
+        std::vector<std::pair<std::string, std::string>> pitchFiles{
+            {"interpreted_notes.json", interpretedNotesToJson(p.pitch)},
+            {"pitch_candidates.json", pitchCandidatesToJson(p.pitch)},
+            {"pitch_recognition_report.json", pitchReportToJson(p.pitch)},
+            {"interpretation_report.json", interpretationReportToJson(p.pitch, &p.musical_context)},
+        };
+        if (opt.config.duration_enabled) {
+          if (auto st = interpretPageDurations(p, opt.config.duration); !st) {
+            std::cerr << "navasync-cli: " << st.error().describe() << '\n';
+            return kExitProcessing;
+          }
+          pitchFiles[0].second = interpretedNotesToJson(p.pitch);
+          pitchFiles.emplace_back("interpreted_rests.json", interpretedRestsToJson(p.duration));
+          pitchFiles.emplace_back("duration_candidates.json", durationCandidatesToJson(p.pitch, p.duration));
+          pitchFiles.emplace_back("duration_recognition_report.json", durationReportToJson(p.pitch, p.duration));
+          pitchFiles.emplace_back("measure_rhythm_report.json", measureRhythmReportToJson(p.duration));
+          pitchFiles.emplace_back("musical_data.json", musicalDataToJson(p.staves, p.measures, &p.musical_context,
+                                                                         p.pitch, p.duration));
+        }
+        for (const auto& [file, text] : pitchFiles) {
+          std::ofstream out(dir / file, std::ios::binary);
+          out << text << '\n';
+          if (!out) return kExitProcessing;
+        }
+      }
       const MusicalContextPage input{&p.staves, &p.measures, &p.recognition, &p.deskew.transform};
       std::ofstream localContext(dir / "musical_context.json", std::ios::binary);
       localContext << musicalContextToJson(p.musical_context) << '\n';
@@ -432,6 +499,27 @@ int main(int argc, char** argv) {
         !write("musical_context.json", musicalContextToJson(all)) ||
         !write("signature_recognition_report.json", combined("navasync.document_signature_report/1", reports))) {
       return kExitProcessing;
+    }
+    // Step 16.5: MusicXML preview of the whole document.
+    if (opt.musicxml && opt.config.pitch_enabled && opt.config.duration_enabled) {
+      std::vector<MusicXmlPageInput> inputs;
+      for (const auto& p : results) {
+        inputs.push_back({p.page_index, &p.staves, &p.measures, &p.musical_context, &p.pitch, &p.duration,
+                          &p.recognition.graph});
+      }
+      MusicXmlOptions xo;
+      xo.policy = *opt.musicxml;
+      xo.title = opt.input.stem().string();
+      auto preview = exportMusicXml(inputs, xo);
+      if (!preview) {
+        std::cerr << "navasync-cli: " << preview.error().describe() << '\n';
+        return kExitProcessing;
+      }
+      if (!write("preview_score.musicxml", preview->musicxml) ||
+          !write("preview_source_map.json", preview->source_map_json) ||
+          !write("preview_export_report.json", preview->report_json)) {
+        return kExitProcessing;
+      }
     }
   }
   std::ofstream summary(opt.output / "document.json", std::ios::binary);

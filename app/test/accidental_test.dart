@@ -48,7 +48,7 @@ void main() {
       expect(accidentalSemitones('unknown'), isNull);
       expect(subtypesOf(SymbolKind.accidental), accidentalTypes);
       expect(SymbolKind.accidental.stage, Stage.accidentals);
-      expect(Stage.last, Stage.ledgerLines);
+      expect(Stage.last, Stage.duration);
       expect(OverlayLayer.forKind(SymbolKind.accidental), OverlayLayer.accidentals);
     });
 
