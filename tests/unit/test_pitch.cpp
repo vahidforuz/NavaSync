@@ -568,6 +568,27 @@ TEST(Pitch, UnknownKeyIsNotAssumedToBeC) {
   EXPECT_EQ(note(t.interpret(), g).status, PitchStatus::kResolved);
 }
 
+// Step 13 context fix: a key the context marks as conflicting (grouped
+// staves disagree) does not give resolved alterations; a written accidental
+// still does.
+TEST(Pitch, ConflictingKeyContextLeavesKeyAlterationsAmbiguous) {
+  Score s = treble(-1);
+  const auto b = s.head(0, 60, 4);  // B4: flat from the key
+  const auto f = s.head(0, 90, 1);  // F4: natural from the key
+  const auto g = s.head(0, 120, 2);  // G4 with a written sharp
+  s.accidental(g, "sharp");
+  auto ctx = s.context();
+  EXPECT_EQ(note(s.interpret({}, nullptr, &ctx), b).status, PitchStatus::kResolved);
+  for (auto& c : ctx.contexts) c.key_status = ContextStatus::kConflicting;
+  const auto p = s.interpret({}, nullptr, &ctx);
+  EXPECT_EQ(note(p, b).status, PitchStatus::kAmbiguous);
+  EXPECT_EQ(note(p, b).name, "Bb4");  // the reading is kept, flagged
+  EXPECT_TRUE(hasWarning(note(p, b), "key signature conflicting"));
+  EXPECT_EQ(note(p, f).status, PitchStatus::kAmbiguous);
+  EXPECT_EQ(note(p, g).status, PitchStatus::kResolved);
+  EXPECT_EQ(note(p, g).name, "G#4");
+}
+
 // --- accidentals -------------------------------------------------------------------------------
 
 TEST(Pitch, FiveAccidentalTypesOverrideTheKey) {

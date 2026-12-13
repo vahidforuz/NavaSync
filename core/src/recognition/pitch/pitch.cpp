@@ -230,6 +230,9 @@ struct Work {
   std::optional<int> alter;
   PitchSource source = PitchSource::kUnknown;
   bool ambiguous = false;
+  // The context's key or clef is conflicting.
+  bool key_uncertain = false;
+  bool clef_uncertain = false;
 };
 
 double overlapFraction(const BoundingBox& a, const BoundingBox& b) {
@@ -339,6 +342,10 @@ Result<PitchInterpretation> interpretPitches(const SymbolGraph& graph, const Sta
       if (c->status == ContextStatus::kConflicting || c->status == ContextStatus::kAmbiguous) {
         n.warnings.push_back("musical context " + std::string(toString(c->status)));
       }
+      // Contradictory evidence (not an uncertain implicit zero, which the
+      // context already reports as ambiguous and is kept as a reading).
+      w.key_uncertain = c->key_status == ContextStatus::kConflicting;
+      w.clef_uncertain = c->clef_status == ContextStatus::kConflicting;
     } else if (context) {
       n.warnings.push_back("no musical context at this notehead");
     }
@@ -424,6 +431,12 @@ Result<PitchInterpretation> interpretPitches(const SymbolGraph& graph, const Sta
       if (keyAlter) {
         w.alter = keyAlter;
         w.source = *keyAlter != 0 ? PitchSource::kKeySignature : PitchSource::kNatural;
+        // A key the context could not establish does not give a resolved
+        // alteration (a written accidental, above, still does).
+        if (w.key_uncertain) {
+          w.ambiguous = true;
+          n.warnings.push_back("key signature conflicting in the musical context: alteration uncertain");
+        }
       } else {
         w.alter.reset();
         w.source = PitchSource::kUnknown;
@@ -483,6 +496,10 @@ Result<PitchInterpretation> interpretPitches(const SymbolGraph& graph, const Sta
         n.warnings.push_back("staff assignment ambiguous");
         w.ambiguous = true;
       }
+    }
+    if (w.base && w.clef_uncertain) {
+      w.ambiguous = true;
+      n.warnings.push_back("clef conflicting in the musical context: step and octave uncertain");
     }
     // Status before overrides.
     if (!n.step) {

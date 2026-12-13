@@ -162,7 +162,13 @@
   height ratio of the G clef (61 %) and the dot test of the F clef must be
   validated on real engraving fonts and scans.
 * A clef touching other symbols (a barline, a key signature, a brace) forms
-  one component with them and is usually rejected.
+  one component with them in the first pass. A recovery pass (staff starts
+  without a clef) cuts the lines and long vertical strokes from the binary
+  page and usually separates it; a clef still touching a key signature or
+  blurred into a blob is rejected. On the photographed Bach page 4 of 12
+  start clefs are found (0 before); the remaining bass clefs lose their dots
+  to blur, and one treble clef contains a stroke the stem detector reads as
+  a stem.
 * At ≤ 11 px per interline clef recall drops (≈ 0.77 on one synthetic
   style).
 * The phase-1 sample generator (`navasync-make-sample`, used for the CLI

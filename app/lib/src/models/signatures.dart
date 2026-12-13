@@ -174,10 +174,16 @@ class MusicalContext {
       clefProvenance = j['clef_provenance'] as String?,
       keyProvenance = j['key_provenance'] as String?,
       timeProvenance = j['time_provenance'] as String?,
+      clefStatus = _map(j['field_status'])['clef'] as String?,
+      keyStatus = _map(j['field_status'])['key'] as String?,
+      timeStatus = _map(j['field_status'])['time'] as String?,
       conflicts = _strings(j['conflicts']),
       warnings = _strings(j['warnings']);
 
   final String id, pageId, systemId, staffId, measureId;
+  /// Per-field status (resolved, inherited, partially_resolved, ambiguous,
+  /// conflicting, unknown); null from engines before the Step 13 fix.
+  final String? clefStatus, keyStatus, timeStatus;
   final double x;
   final String? clef;
   final int? fifths, numerator, denominator;
@@ -312,6 +318,24 @@ class SignatureStepStatus {
   final List<String> details;
 }
 
+/// Context counts per status, in a fixed order, zero counts omitted:
+/// "12 resolved, 20 inherited, 4 conflicting". Inherited contexts carry a
+/// resolved context forward and are not problems.
+String contextStatusSummary(List<MusicalContext> contexts) {
+  const order = ['resolved', 'inherited', 'partially_resolved', 'ambiguous', 'conflicting', 'unknown'];
+  const label = {'partially_resolved': 'partial'};
+  final counts = <String, int>{};
+  for (final c in contexts) {
+    final s = order.contains(c.status) ? c.status : 'unknown';
+    counts[s] = (counts[s] ?? 0) + 1;
+  }
+  final parts = [
+    for (final s in order)
+      if ((counts[s] ?? 0) > 0) '${counts[s]} ${label[s] ?? s}',
+  ];
+  return parts.isEmpty ? 'none' : parts.join(', ');
+}
+
 /// Step 13 status from the barline stage's [barlines] state and code
 /// ("completed", "restored", "running", "failed", ...), whether that stage
 /// is running now, and the engine's Step 13 results (null if unavailable).
@@ -334,7 +358,7 @@ SignatureStepStatus signatureStepStatus({
   final unresolved = result.contexts.where((c) => c.unresolved).length;
   final details = <String>[
     '${result.keys.where((k) => !k.implicit).length} key and ${result.times.length} time signature(s)',
-    '${result.contexts.length} context(s), $unresolved unresolved',
+    '${result.contexts.length} context(s): ${contextStatusSummary(result.contexts)}',
     if (result.keys.any((k) => k.corrected) || result.times.any((t) => t.corrected) || result.deleted.isNotEmpty)
       '${result.keys.where((k) => k.corrected).length + result.times.where((t) => t.corrected).length} corrected, '
           '${result.deleted.length} deleted',

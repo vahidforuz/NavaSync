@@ -244,6 +244,9 @@ std::string musicalContextToJson(const MusicalContextResolutionResult& result, i
     optString(w, "clef_provenance", c.clef_provenance);
     optString(w, "key_provenance", c.key_provenance);
     optString(w, "time_provenance", c.time_provenance);
+    w.key("field_status").beginObject();
+    w.field("clef", toString(c.clef_status)).field("key", toString(c.key_status)).field("time", toString(c.time_status));
+    w.endObject();
     strings(w, "conflicts", c.conflicts);
     strings(w, "warnings", c.warnings);
     w.endObject();

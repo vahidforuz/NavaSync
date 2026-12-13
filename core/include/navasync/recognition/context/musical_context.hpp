@@ -39,6 +39,12 @@ struct MusicalContext {
   std::string clef_source, key_source, time_source;  // page-qualified IDs
   std::string clef_provenance, key_provenance, time_provenance;
   ContextStatus status = ContextStatus::kUnknown;
+  /// Per field: resolved, inherited (carried from an earlier measure),
+  /// partially_resolved (inferred from a grouped staff), ambiguous,
+  /// conflicting or unknown. `status` summarises the three.
+  ContextStatus clef_status = ContextStatus::kUnknown;
+  ContextStatus key_status = ContextStatus::kUnknown;
+  ContextStatus time_status = ContextStatus::kUnknown;
   std::vector<std::string> conflicts;
   std::vector<std::string> warnings;
 };

@@ -241,7 +241,18 @@ ClefRecognizer::recognize(input, noteheads, stems)
      status `unresolved` and their name as alternative
   8. per staff in x order: the first clef is the initial clef, later ones are
      clef changes; `small` when < 88 % of the full glyph height
+  9. recovery pass for staves with no clef within 8 d of their start: the
+     binary page with the staff lines cut (vertical runs no taller than a
+     line plus blur on each line, restored where ink continues above and
+     below) and vertical runs > 8.5 d (system barlines, braces) removed;
+     seeds and groups are restricted to those staff starts. In this pass
+     only, dot pieces may be up to 1 d tall (a dot touching a line keeps a
+     remnant), and a lone F-clef dot places the reference line half an
+     interline above or below it (side nearest the body estimate)
 ```
+
+`recognized_clefs.json` (`navasync.clefs/1`) lists the clefs and every
+examined candidate with its features, scores and rejection reason.
 
 Confidence = shape score × line-snapping quality × reference-point quality;
 `ambiguous` when the second shape scores within 0.15. Alternatives list the

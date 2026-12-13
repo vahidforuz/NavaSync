@@ -211,13 +211,14 @@ TEST(EndToEnd, ArtifactsAreWrittenForDebugAndNormalMode) {
   auto normal = writePageArtifacts(*r, dir.path() / "normal", false);
   ASSERT_TRUE(normal.ok());
   // processed.png, staff_geometry.json and (symbol recognition is enabled by
-  // default) the three recognition JSON files, the three accidental JSON
+  // default) the three recognition JSON files, the clef JSON file (clefs
+  // with their candidates and rejection reasons), the three accidental JSON
   // files, four barline/measure and four signature/context JSON files, five
   // ledger line / extended staff geometry JSON files (step 14), four pitch
   // interpretation JSON files (step 15), six augmentation dot / duration /
   // rhythm / musical data JSON files (step 16); overlays only in debug mode.
-  EXPECT_EQ(normal->size(), 31u);
-  for (const char* name : {"recognized_barlines.json", "recognized_measures.json", "symbol_measure_associations.json",
+  EXPECT_EQ(normal->size(), 32u);
+  for (const char* name : {"recognized_clefs.json", "recognized_barlines.json", "recognized_measures.json", "symbol_measure_associations.json",
                            "barline_recognition_report.json", "recognized_key_signatures.json",
                            "recognized_time_signatures.json", "musical_context.json", "signature_recognition_report.json",
                            "recognized_ledger_lines.json", "ledger_line_associations.json", "extended_staff_geometry.json",

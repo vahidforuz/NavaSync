@@ -68,7 +68,7 @@ Branch `feature/13-key-time-signature` (from `feature/12-barline-measure-detecti
 | Noisy (3001+): notehead links | 145/146 | 145/146 |
 | Bach: detected key-zone flats labelled key signature | 6/8 | 5/8 |
 
-  Bach detects only 8 of its 36 key-signature members (a detector limitation), and its clefs are not recognised.
+  Bach detects only 8 of its 36 key-signature members (a detector limitation). Its clefs were not recognised; since the context fix (`docs/STEP_13_CONTEXT_FIX_REPORT.md`) 4 of 12 are.
 - Key signatures themselves (fifths per staff) are not yet scored on synthetic pages: the generator does not label them.
 
 ### Known limitations

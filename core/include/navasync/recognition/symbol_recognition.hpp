@@ -218,6 +218,9 @@ Result<cv::Mat> drawAccidentalOverlay(const OverlayBackground& background, const
 /// included) with class, alteration, staff, notehead, association status,
 /// context, provenance, verification, alternatives and warnings.
 std::string recognizedAccidentalsToJson(const SymbolRecognitionResult& result, int indent = 2);
+/// recognized_clefs.json (navasync.clefs/1): the graph's clefs and the step 9
+/// candidates with their features and rejection reasons.
+std::string recognizedClefsToJson(const SymbolRecognitionResult& result, int indent = 2);
 /// `navasync.accidental_associations/1`: accidental → notehead links with
 /// their geometry and status.
 std::string accidentalAssociationsToJson(const SymbolRecognitionResult& result, int indent = 2);

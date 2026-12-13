@@ -84,7 +84,18 @@ ContextStatus statusOf(const MusicalContext& c, bool inherited, bool uncertain) 
   return inherited ? ContextStatus::kInherited : ContextStatus::kResolved;
 }
 
+template <typename T> ContextStatus fieldStatus(const Evidence<T>& e, bool inherited) {
+  if (e.conflicting) return ContextStatus::kConflicting;
+  if (e.uncertain) return ContextStatus::kAmbiguous;
+  if (!e.value) return ContextStatus::kUnknown;
+  if (e.provenance == "grouped_staff") return ContextStatus::kPartial;
+  return inherited ? ContextStatus::kInherited : ContextStatus::kResolved;
+}
+
 void fill(MusicalContext& c, const StaffState& state, bool inherited) {
+  c.clef_status = fieldStatus(state.clef, inherited);
+  c.key_status = fieldStatus(state.key, inherited);
+  c.time_status = fieldStatus(state.time, inherited);
   c.clef = state.clef.value;
   c.fifths = state.key.value;
   c.meter = state.time.value;
@@ -375,6 +386,8 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
               for (std::size_t i : start_contexts) {
                 out.contexts[i].conflicts.push_back(std::string(name) + " differs between grouped staves");
                 out.contexts[i].status = ContextStatus::kConflicting;
+                if constexpr (std::is_same_v<V, std::optional<int>>) out.contexts[i].key_status = ContextStatus::kConflicting;
+                else out.contexts[i].time_status = ContextStatus::kConflicting;
               }
               out.warnings.push_back(measure.id + ": conflicting " + name + " across grouped staves");
             } else if (known) {
@@ -389,6 +402,8 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
                 c.*member = *known;
                 c.warnings.push_back(std::string(name) + " inferred from grouped staff");
                 c.status = ContextStatus::kPartial;
+                if constexpr (std::is_same_v<V, std::optional<int>>) c.key_status = ContextStatus::kPartial;
+                else c.time_status = ContextStatus::kPartial;
                 const int sl = slot[c.staff_index];
                 if constexpr (std::is_same_v<V, std::optional<int>>) {
                   c.key_source = provider->key_source;
@@ -419,6 +434,8 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
               for (std::size_t i : end_contexts) {
                 out.contexts[i].conflicts.push_back(std::string(kind) + " differs between grouped staves");
                 out.contexts[i].status = ContextStatus::kConflicting;
+                (std::string_view(kind) == "key" ? out.contexts[i].key_status : out.contexts[i].time_status) =
+                    ContextStatus::kConflicting;
               }
               out.warnings.push_back(measure.id + ": conflicting " + kind + " across grouped staves");
             }

@@ -59,6 +59,11 @@ Status writeRecognitionArtifacts(const PageResult& p, const std::filesystem::pat
     if (auto st = writeText(dir / name, text); !st) return st;
     written.push_back(dir / name);
   }
+  if (std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kClefs) != r.stages_run.end() ||
+      r.graph.count(SymbolType::kClef) > 0) {
+    if (auto st = writeText(dir / "recognized_clefs.json", recognizedClefsToJson(r)); !st) return st;
+    written.push_back(dir / "recognized_clefs.json");
+  }
   const bool accidentals =
       std::find(r.stages_run.begin(), r.stages_run.end(), RecognitionStage::kAccidentals) != r.stages_run.end() ||
       r.graph.count(SymbolType::kAccidental) > 0;

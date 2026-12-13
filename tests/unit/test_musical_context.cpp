@@ -201,10 +201,25 @@ TEST(MusicalContext, GrandStaffSharingAndConflict) {
   EXPECT_EQ(at(r, f, 1, 0, 100)->clef, "bass");
   EXPECT_EQ(at(r, f, 1, 0, 100)->fifths, 2);
   EXPECT_EQ(at(r, f, 1, 0, 100)->meter, (Meter{4, 4}));
+  // Field-level status: the clef was read on the staff, key and time were
+  // inferred from the grouped staff.
+  EXPECT_EQ(at(r, f, 1, 0, 100)->clef_status, ContextStatus::kResolved);
+  EXPECT_EQ(at(r, f, 1, 0, 100)->key_status, ContextStatus::kPartial);
+  EXPECT_EQ(at(r, f, 1, 0, 100)->time_status, ContextStatus::kPartial);
+  EXPECT_EQ(at(r, f, 0, 0, 100)->key_status, ContextStatus::kResolved);
   f.key(1, 0, 20, -1).user_confirmed = true;
   r = f.resolve();
   EXPECT_EQ(at(r, f, 0, 0, 100)->status, ContextStatus::kConflicting);
   EXPECT_EQ(at(r, f, 1, 0, 100)->fifths, -1);
+  // Only the key is in conflict: the clefs stay resolved.
+  for (int staff : {0, 1}) {
+    EXPECT_EQ(at(r, f, staff, 0, 100)->key_status, ContextStatus::kConflicting);
+    EXPECT_EQ(at(r, f, staff, 0, 100)->clef_status, ContextStatus::kResolved);
+  }
+  // Exported per field.
+  const std::string json = musicalContextToJson(r);
+  EXPECT_NE(json.find("\"field_status\""), std::string::npos);
+  EXPECT_NE(json.find("\"key\": \"conflicting\""), std::string::npos);
 }
 
 TEST(MusicalContext, UncertainGroupingDoesNotShare) {
