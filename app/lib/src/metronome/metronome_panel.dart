@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../ui/app_scope.dart';
 import 'display_mode.dart';
 import 'metronome_controller.dart';
+import 'playback_controls.dart';
+import 'score_timeline.dart';
 
 const _commonMeters = <String>[
   '2/4',
@@ -80,12 +82,10 @@ class _MetronomeHeader extends StatelessWidget {
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (m.minimized)
-          _CompactIcon(
-            tooltip: m.running ? 'Stop metronome' : 'Start metronome',
-            icon: m.running ? Icons.stop : Icons.play_arrow,
-            onPressed: m.toggle,
-          ),
+        if (m.minimized) ...[
+          MetronomePlaybackButtons(metronome: m, compact: true),
+          const SizedBox(width: 4),
+        ],
         _CompactIcon(
           tooltip: m.minimized ? 'Expand metronome' : 'Minimize metronome',
           icon: m.minimized ? Icons.expand_more : Icons.expand_less,
@@ -186,11 +186,16 @@ class _BasicControls extends StatelessWidget {
         runSpacing: 3,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          _CompactIcon(
-            tooltip: m.running ? 'Stop metronome' : 'Start metronome',
-            icon: m.running ? Icons.stop : Icons.play_arrow,
-            onPressed: m.toggle,
+          // Play/Pause (primary, green/orange) and Stop (red), first.
+          MetronomePlaybackButtons(metronome: m),
+          _Select<bool>(
+            label: 'Operation',
+            value: m.followScore,
+            width: 152,
+            options: const [(false, 'Independent'), (true, 'Follow Score')],
+            onChanged: m.setOperatingMode,
           ),
+          if (m.followScore) _CursorStyleSelect(metronome: m),
           _BeatIndicators(metronome: m),
           _CompactIcon(
             tooltip: 'Decrease BPM',
@@ -297,6 +302,12 @@ class _MeterSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = metronome;
+    if (m.followScore) {
+      return Tooltip(
+        message: 'Time signature from the current score measure',
+        child: Chip(label: Text('${m.activeNumerator}/${m.activeDenominator}')),
+      );
+    }
     final meter = '${m.numerator}/${m.denominator}';
     final custom = m.customTimeSignature || !_commonMeters.contains(meter);
     return _Select<String>(
@@ -373,6 +384,8 @@ class _SimpleStatus extends StatelessWidget {
       if (m.compoundPulse && m.denominator == 8 && m.numerator % 3 == 0)
         'Dotted-quarter pulse',
       if (m.scoreContext) 'Score context',
+      if (m.followScore) m.followStatus,
+      if (m.followScore && m.followNotice != null) m.followNotice!,
       if (m.visualOnly) 'Visual only' else if (m.mute) 'Muted',
       if (m.sound != 0)
         const ['', 'Electronic', 'Woodblock', 'Digital'][m.sound],
@@ -380,20 +393,24 @@ class _SimpleStatus extends StatelessWidget {
         'Custom accents',
     ];
     if (active.isEmpty && m.error == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final text = Text(
+      m.error ?? active.join(' · '),
+      key: const ValueKey('metronome-status'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: m.error == null ? scheme.onSurfaceVariant : scheme.error,
+        fontWeight: m.error == null ? null : FontWeight.w600,
+      ),
+    );
+    // Every reason and warning of the follow-along timeline on hover / long press.
+    final details = m.followScore ? _followDetailsText(m) : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 3),
       child: Align(
         alignment: Alignment.centerLeft,
-        child: Text(
-          m.error ?? active.join(' · '),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: m.error == null
-                ? Theme.of(context).colorScheme.onSurfaceVariant
-                : Theme.of(context).colorScheme.error,
-          ),
-        ),
+        child: details == null ? text : Tooltip(message: details, child: text),
       ),
     );
   }
@@ -465,7 +482,7 @@ class _AdvancedControls extends StatelessWidget {
                 onChanged: (v) => m.change((m) => m.denominator = v),
               ),
             ],
-            if (m.denominator == 8 && m.numerator % 3 == 0)
+            if (!m.followScore && m.denominator == 8 && m.numerator % 3 == 0)
               _Select<bool>(
                 label: 'BPM pulse',
                 value: m.compoundPulse,
@@ -582,6 +599,205 @@ class _AdvancedControls extends StatelessWidget {
               const Text('Score tempo unavailable; current BPM retained'),
             ],
           ]),
+          if (m.followScore)
+            _section(context, 'Score Follow-Along', Icons.play_circle_outline, [
+              Text(m.followStatus),
+              Text(m.followEventLabel),
+              if (m.followNotice != null)
+                Tooltip(
+                  message: _followDetailsText(m) ?? '',
+                  child: Text(
+                    m.followNotice!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.tertiary),
+                  ),
+                ),
+              _CompactIcon(
+                tooltip: 'Previous measure',
+                icon: Icons.skip_previous,
+                onPressed: () => m.moveMeasure(-1),
+              ),
+              _CompactIcon(
+                tooltip: 'Next measure',
+                icon: Icons.skip_next,
+                onPressed: () => m.moveMeasure(1),
+              ),
+              _CompactIcon(
+                tooltip: 'Restart from start',
+                icon: Icons.replay,
+                onPressed: m.restart,
+              ),
+              _Select<String>(
+                label: 'Start from',
+                value: m.followStartChoice,
+                width: 180,
+                options: const [
+                  ('beginning', 'Score beginning'),
+                  ('page', 'Current page'),
+                  ('measure', 'Selected measure'),
+                  ('event', 'Selected note or chord'),
+                ],
+                onChanged: (value) {
+                  m.change((m) => m.followStartChoice = value);
+                  final timeline = m.prepareFollow();
+                  if (timeline == null) return;
+                  var quarter = 0.0;
+                  if (value == 'page') {
+                    final match = timeline.measures
+                        .where((x) => x.renderedPage == state.preview.page)
+                        .firstOrNull;
+                    if (match == null) return;
+                    quarter = match.start.value;
+                  } else if (value == 'measure') {
+                    final id = state.selectedMeasure;
+                    final match = timeline.measures
+                        .where(
+                          (x) =>
+                              x.input.sourceIds.any((v) => v.endsWith('|$id')),
+                        )
+                        .firstOrNull;
+                    if (match == null) return;
+                    quarter = match.start.value;
+                  } else if (value == 'event') {
+                    final entry = state.preview.selectedEntry;
+                    if (entry == null) return;
+                    final match = timeline.measures
+                        .expand((x) => x.events.map((e) => (x, e)))
+                        .where(
+                          (v) =>
+                              v.$2.id == entry.sourceSymbolId &&
+                              v.$2.renderedPage == entry.renderedPage,
+                        )
+                        .firstOrNull;
+                    if (match == null) return;
+                    quarter = match.$1.start.value + match.$2.onset.value;
+                  }
+                  m.setStartPosition(quarter);
+                },
+              ),
+              _Select<CursorMotion>(
+                label: 'Cursor movement',
+                value: m.cursorMotion,
+                width: 190,
+                options: const [
+                  (CursorMotion.smooth, 'Smooth'),
+                  (CursorMotion.noteByNote, 'Note-by-note'),
+                ],
+                onChanged: m.setCursorMotion,
+              ),
+              _Select<bool>(
+                label: 'Compound score pulse',
+                value: m.compoundPulse,
+                width: 210,
+                options: const [
+                  (false, 'Eighth note'),
+                  (true, 'Dotted quarter'),
+                ],
+                onChanged: m.running
+                    ? null
+                    : (v) => m.change((m) => m.compoundPulse = v),
+              ),
+              _CursorStyleSelect(metronome: m),
+              _Select<int>(
+                label: 'Cursor color',
+                value: m.cursorColorValue,
+                width: 150,
+                options: const [
+                  (0xff1976d2, 'Blue'),
+                  (0xffd32f2f, 'Red'),
+                  (0xff388e3c, 'Green'),
+                  (0xff7b1fa2, 'Purple'),
+                ],
+                onChanged: (v) => m.setCursorAppearance(color: v),
+              ),
+              _Level(
+                label: 'Bar thickness',
+                text: m.barThickness.toStringAsFixed(1),
+                value: (m.barThickness - MetronomeController.barThicknessRange.$1) /
+                    (MetronomeController.barThicknessRange.$2 - MetronomeController.barThicknessRange.$1),
+                onChanged: (v) => m.setCursorAppearance(
+                  thickness: MetronomeController.barThicknessRange.$1 +
+                      v * (MetronomeController.barThicknessRange.$2 - MetronomeController.barThicknessRange.$1),
+                ),
+              ),
+              _Level(
+                label: 'Circle size',
+                text: '${(m.circleScale * 100).round()}%',
+                value: (m.circleScale - MetronomeController.circleScaleRange.$1) /
+                    (MetronomeController.circleScaleRange.$2 - MetronomeController.circleScaleRange.$1),
+                onChanged: (v) => m.setCursorAppearance(
+                  circle: MetronomeController.circleScaleRange.$1 +
+                      v * (MetronomeController.circleScaleRange.$2 - MetronomeController.circleScaleRange.$1),
+                ),
+              ),
+              _Level(
+                label: 'Highlight opacity',
+                value: m.highlightOpacity / MetronomeController.highlightOpacityRange.$2,
+                onChanged: (v) => m.setCursorAppearance(
+                  opacity: v * MetronomeController.highlightOpacityRange.$2,
+                ),
+              ),
+              FilterChip(
+                label: const Text('Auto-scroll'),
+                selected: m.autoScroll,
+                onSelected: (v) => m.change((m) => m.autoScroll = v),
+              ),
+              const Tooltip(
+                message: 'Reliable score tempo markings are not available in this score model',
+                child: FilterChip(
+                  label: Text('Use Score Tempo'),
+                  selected: false,
+                  onSelected: null,
+                ),
+              ),
+              const Text('Score tempo unavailable; manual BPM applies'),
+              FilterChip(
+                label: const Text('Metronome sound'),
+                selected: m.followSound,
+                onSelected: (v) => m.change((m) => m.followSound = v),
+              ),
+              Tooltip(
+                message:
+                    'Off: measures with incomplete or uncertain rhythm are followed best effort from '
+                    'their time signature (labelled). On: such measures stop Follow Score from starting.',
+                child: FilterChip(
+                  label: const Text('Strict timing'),
+                  selected: m.strictTiming,
+                  onSelected: m.running
+                      ? null
+                      : (v) {
+                          m.change((m) => m.strictTiming = v);
+                          if (m.followScore) m.prepareFollow();
+                        },
+                ),
+              ),
+              FilterChip(
+                label: const Text('Repeat measures'),
+                selected: m.repeatMeasures,
+                onSelected: m.running
+                    ? null
+                    : (v) => m.change((m) => m.repeatMeasures = v),
+              ),
+              if (m.repeatMeasures) ...[
+                _NumberField(
+                  label: 'Repeat from',
+                  value: m.repeatFrom,
+                  width: 120,
+                  min: 1,
+                  max: 10000,
+                  enabled: !m.running,
+                  onSubmitted: (v) => m.change((m) => m.repeatFrom = v),
+                ),
+                _NumberField(
+                  label: 'Repeat to',
+                  value: m.repeatTo,
+                  width: 120,
+                  min: 1,
+                  max: 10000,
+                  enabled: !m.running,
+                  onSubmitted: (v) => m.change((m) => m.repeatTo = v),
+                ),
+              ],
+            ]),
           _section(context, 'Practice settings', Icons.timer_outlined, [
             Text(
               'Elapsed ${Duration(seconds: m.elapsed.floor()).toString().split('.').first}',
@@ -686,15 +902,18 @@ class _NumberField extends StatelessWidget {
     required this.min,
     required this.max,
     required this.onSubmitted,
+    this.enabled = true,
   });
   final String label;
   final int value, min, max;
   final double width;
   final ValueChanged<int> onSubmitted;
+  final bool enabled;
   @override
   Widget build(BuildContext context) => SizedBox(
     width: width,
     child: TextFormField(
+      enabled: enabled,
       key: ValueKey('metronome-$label-$value'),
       initialValue: '$value',
       decoration: InputDecoration(
@@ -724,7 +943,7 @@ class _Select<T> extends StatelessWidget {
   final T value;
   final double width;
   final List<(T, String)> options;
-  final ValueChanged<T> onChanged;
+  final ValueChanged<T>? onChanged;
   @override
   Widget build(BuildContext context) => SizedBox(
     width: width,
@@ -744,9 +963,11 @@ class _Select<T> extends StatelessWidget {
             child: Text(text, overflow: TextOverflow.ellipsis),
           ),
       ],
-      onChanged: (value) {
-        if (value != null) onChanged(value);
-      },
+      onChanged: onChanged == null
+          ? null
+          : (value) {
+              if (value != null) onChanged!(value);
+            },
     ),
   );
 }
@@ -756,10 +977,13 @@ class _Level extends StatelessWidget {
     required this.label,
     required this.value,
     required this.onChanged,
+    this.text,
   });
   final String label;
   final double value;
   final ValueChanged<double> onChanged;
+  /// Shown value (default: a percentage of [value]).
+  final String? text;
   @override
   Widget build(BuildContext context) => SizedBox(
     width: 190,
@@ -768,11 +992,40 @@ class _Level extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '$label ${(value * 100).round()}%',
+          '$label ${text ?? '${(value * 100).round()}%'}',
           style: Theme.of(context).textTheme.labelMedium,
         ),
         Slider(value: value, onChanged: onChanged),
       ],
     ),
+  );
+}
+
+/// Every error and warning of the follow-along timeline, for a tooltip;
+/// null when there is nothing to report.
+String? _followDetailsText(MetronomeController m) {
+  final lines = m.followDetails;
+  if (lines.isEmpty) return m.error;
+  const shown = 12;
+  return [
+    if (m.error != null) m.error!,
+    ...lines.take(shown),
+    if (lines.length > shown) '... and ${lines.length - shown} more',
+  ].join('\n');
+}
+
+/// Cursor Style (Follow Score only): changes the drawing while running,
+/// never the clock, position, BPM or page.
+class _CursorStyleSelect extends StatelessWidget {
+  const _CursorStyleSelect({required this.metronome});
+  final MetronomeController metronome;
+
+  @override
+  Widget build(BuildContext context) => _Select<CursorStyle>(
+    label: 'Cursor Style',
+    value: metronome.cursorStyle,
+    width: 150,
+    options: [for (final v in CursorStyle.values) (v, v.label)],
+    onChanged: (v) => metronome.setCursorAppearance(style: v),
   );
 }

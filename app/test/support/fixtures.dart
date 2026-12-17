@@ -14,6 +14,14 @@ class Fixtures {
   String get multiPagePdf => p.join(dir, 'sample_score.pdf');
   String get corrupt => p.join(dir, 'corrupt.png');
 
+  /// Clean page with known rhythms (treble clef, 4/4, two systems, six
+  /// measures); see tests/tools/make_sample.cpp.
+  String get followScore => p.join(dir, 'follow_score.png');
+
+  /// Piano grand staff (two systems, barlines across both staves) with
+  /// different rhythms in the two staves.
+  String get followGrand => p.join(dir, 'follow_grand.png');
+
   static Fixtures? _cached;
 
   static Future<Fixtures> create() async {

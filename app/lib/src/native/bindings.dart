@@ -9,7 +9,7 @@ import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
 const int kExpectedAbiVersion =
-    10; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
+    11; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
 // 6: pitch interpretation (stage 14, view 21, JSON 26-29, note pitch,
 //    pitch correction, recalculation)
 // 7: augmentation dots and durations (stage 15, views 22-23, JSON 30-35,
@@ -18,6 +18,7 @@ const int kExpectedAbiVersion =
 // 9: SVG rendering (step 16.5.2: render_preview, rendered_page_count,
 //    rendered_svg, rendered_json, export_rendered_preview)
 // 10: musical editing of the digital score (step 16.6: music_edit)
+// 11: metronome musical clock, pause/resume, score follow plan
 
 /// ns_status values.
 abstract final class NsStatus {

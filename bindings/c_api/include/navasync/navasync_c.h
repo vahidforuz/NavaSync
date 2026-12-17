@@ -40,16 +40,59 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 10 /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 11 /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
                              5: ledger lines and extended staff geometry (stage 13);
                              6: pitch and octave interpretation (stage 14);
                              7: augmentation dots and durations (stage 15);
                              8: MusicXML preview (step 16.5; additive);
                              9: SVG rendering of the preview (step 16.5.2; additive);
-                             10: musical editing of the digital score (step 16.6; additive) */
+                             10: musical editing of the digital score (step 16.6; additive);
+                             11: metronome quarter-note clock, pause/resume,
+                                 and score follow plan */
 
 typedef int32_t ns_status;
+
+/* Independent sample-clock metronome. One handle per application. Sound output
+   currently uses the Linux PulseAudio simple API; other platforms report an
+   audio error until a native output backend is supplied. All levels are 0..1.
+   BPM denotes one denominator note, or one dotted quarter in compound mode. */
+typedef struct ns_metronome ns_metronome;
+typedef struct ns_metronome_config {
+  int32_t bpm, numerator, denominator, compound_pulse, subdivision, sound;
+  int32_t mute, visual_only;
+  double volume, first_level, beat_level, sub_level;
+  int32_t count_in, practice_duration, progress_enabled;
+  int32_t progress_start, progress_target, progress_step, progress_measures;
+  int32_t group_count;
+  int32_t groups[16];
+} ns_metronome_config;
+typedef struct ns_metronome_state {
+  int32_t running, audio_error, bpm, beat, subdivision, measure, counting_in;
+  uint64_t serial;
+  double elapsed_seconds;
+  double heard_quarters; /* audible musical position after count-in; latency estimate on Linux */
+  int32_t paused;
+} ns_metronome_state;
+typedef struct ns_metronome_follow_measure {
+  double length_quarters;
+  int32_t numerator, denominator, compound_pulse;
+} ns_metronome_follow_measure;
+NS_API ns_metronome* ns_metronome_create(void);
+NS_API void ns_metronome_destroy(ns_metronome* metronome);
+NS_API ns_status ns_metronome_configure(ns_metronome* metronome, const ns_metronome_config* config);
+NS_API ns_status ns_metronome_start(ns_metronome* metronome);
+NS_API void ns_metronome_stop(ns_metronome* metronome);
+NS_API void ns_metronome_pause(ns_metronome* metronome);
+NS_API void ns_metronome_resume(ns_metronome* metronome);
+/* Install an exact measure plan before start. repeat_start/end are zero-based
+   half-open measure indices; -1/-1 disables repetition. */
+NS_API ns_status ns_metronome_set_follow_plan(ns_metronome* metronome,
+    const ns_metronome_follow_measure* measures, int32_t count,
+    int32_t repeat_start, int32_t repeat_end);
+NS_API ns_status ns_metronome_set_follow_start(ns_metronome* metronome, double quarter);
+NS_API ns_status ns_metronome_get_state(ns_metronome* metronome, ns_metronome_state* state);
+
 enum {
   NS_OK = 0,
   NS_ERR_INVALID_ARGUMENT = 1,

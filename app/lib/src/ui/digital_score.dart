@@ -2,13 +2,17 @@
 // recognised musical data), its toolbar, diagnostics and selection.
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../models/preview.dart';
+import '../models/preview.dart' hide RenderBox;
+import '../models/preview.dart' as score_model show RenderBox;
+import '../metronome/metronome_controller.dart';
+import '../metronome/score_timeline.dart' show CursorStyle;
 import '../models/annotations.dart';
 import '../export/annotation_svg.dart';
 import '../geometry/geometry_guard.dart';
@@ -103,6 +107,7 @@ class DigitalScorePane extends StatefulWidget {
 
 class _DigitalScorePaneState extends State<DigitalScorePane> {
   final _transform = TransformationController();
+  MetronomeController? _metronome;
   Size _viewport = Size.zero;
   Object? _fittedFor; // (result, page, fit) last fitted
   bool _invalidGeometryReported = false;
@@ -118,9 +123,68 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
 
   @override
   void dispose() {
+    _metronome?.removeListener(_followTick);
     _transform.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = AppScope.of(context).metronome;
+    if (!identical(next, _metronome)) {
+      _metronome?.removeListener(_followTick);
+      _metronome = next;
+      next.addListener(_followTick);
+    }
+  }
+
+  void _followTick() {
+    if (!mounted) return;
+    final m = _metronome;
+    final cursor = m?.followCursor;
+    if (cursor == null || m?.autoScroll != true || !m!.running) return;
+    final s = AppScope.read(context);
+    if (s.preview.page != cursor.page) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            s.preview.result == null ||
+            s.preview.page == cursor.page)
+          return;
+        _fittedFor = (
+          identityHashCode(s.preview.result),
+          cursor.page,
+          s.preview.fit,
+        );
+        s.preview.setPage(cursor.page);
+      });
+      return;
+    }
+    if (_viewport.isEmpty) return;
+    final center = Offset(cursor.x, (cursor.top + cursor.bottom) / 2);
+    final screen = MatrixUtils.transformPoint(_transform.value, center);
+    final left = _viewport.width * .2, right = _viewport.width * .8;
+    final top = _viewport.height * .15, bottom = _viewport.height * .85;
+    final dx = screen.dx < left
+        ? left - screen.dx
+        : screen.dx > right
+        ? right - screen.dx
+        : 0.0;
+    final dy = screen.dy < top
+        ? top - screen.dy
+        : screen.dy > bottom
+        ? bottom - screen.dy
+        : 0.0;
+    if (dx != 0 || dy != 0) {
+      final matrix = _transform.value.clone();
+      matrix.setTranslationRaw(
+        matrix.storage[12] + dx,
+        matrix.storage[13] + dy,
+        0,
+      );
+      _transform.value = matrix;
+    }
   }
 
   void _changeInteractionMode(AppState s, ScoreInteractionMode mode) {
@@ -142,6 +206,104 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       HardwareKeyboard.instance.isMetaPressed;
   bool get _shift => HardwareKeyboard.instance.isShiftPressed;
 
+  Future<void> _showFollowMenu(AppState s, PointerDownEvent e) async {
+    if (e.buttons != kSecondaryMouseButton) return;
+    final result = s.preview.result;
+    final hit = result?.score.hit(
+      s.preview.page,
+      e.localPosition.dx,
+      e.localPosition.dy,
+    );
+    final slot = slotAt(
+      s.staffSlots(s.preview.page),
+      s.preview.page,
+      e.localPosition.dx,
+      e.localPosition.dy,
+    );
+    if (hit == null && slot == null) return;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        e.position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem(value: 'start', child: Text('Start Metronome Here')),
+      ],
+    );
+    if (!mounted || choice != 'start') return;
+    final m = s.metronome;
+    m.showPanel();
+    if (hit != null) {
+      m.startAtEvent(hit.sourceSymbolId, s.preview.page);
+    } else if (slot != null) {
+      m.setOperatingMode(true);
+      final timeline = m.prepareFollow();
+      final measure = timeline?.measures
+          .where(
+            (x) => x.input.sourceIds.any(
+              (id) =>
+                  id ==
+                  '${slot.sourcePage}|${slot.staffIndex}|${slot.measureId}',
+            ),
+          )
+          .firstOrNull;
+      if (measure != null) {
+        m.setStartPosition(measure.start.value, play: true);
+      } else if (timeline != null) {
+        m.reportFollowError('This measure is not part of the follow-along timeline.');
+      }
+    }
+  }
+
+  Future<void> _showStaffAndFollowMenu(
+    AppState s,
+    Offset globalPosition,
+    StaffSlot slot,
+  ) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        globalPosition & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        const PopupMenuItem(
+          value: 'start-metronome',
+          child: Text('Start Metronome Here'),
+        ),
+        const PopupMenuDivider(),
+        ...staffLineMenuItems(s),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'start-metronome') {
+      final m = s.metronome;
+      m.showPanel();
+      m.setOperatingMode(true);
+      final timeline = m.prepareFollow();
+      final measure = timeline?.measures
+          .where(
+            (x) => x.input.sourceIds.any(
+              (id) =>
+                  id ==
+                  '${slot.sourcePage}|${slot.staffIndex}|${slot.measureId}',
+            ),
+          )
+          .firstOrNull;
+      if (timeline == null) return; // the reason is shown in the panel
+      if (measure == null) {
+        m.reportFollowError('This measure is not part of the follow-along timeline.');
+        return;
+      }
+      m.setStartPosition(measure.start.value, play: true);
+    } else {
+      await runStaffLineCommand(context, s, choice);
+    }
+  }
+
   void _pointerDown(AppState s, PointerDownEvent e) {
     if (!s.annotations.mode.allowsMusicInput) return;
     _pointers.add(e.pointer);
@@ -159,8 +321,12 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     _focus.requestFocus();
     if (r == null || !s.canEditMusic) return;
     final hit = r.score.hit(pv.page, e.localPosition.dx, e.localPosition.dy);
-    final measureSlot = slotAt(s.staffSlots(pv.page), pv.page,
-        e.localPosition.dx, e.localPosition.dy);
+    final measureSlot = slotAt(
+      s.staffSlots(pv.page),
+      pv.page,
+      e.localPosition.dx,
+      e.localPosition.dy,
+    );
     // Digital pages are not scanned pages (16.9): an event or staff shown
     // here may come from another scanned page; edit that one.
     final sourcePage = hit?.sourcePageIndex ?? measureSlot?.sourcePage;
@@ -169,7 +335,8 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     }
     if (measureSlot != null) {
       s.scoreEditor.setLayoutMeasure(
-          measureLayoutKey(measureSlot.sourcePage, measureSlot.measureId));
+        measureLayoutKey(measureSlot.sourcePage, measureSlot.measureId),
+      );
     }
     if (e.buttons == kSecondaryMouseButton) {
       ed.cancelPaste();
@@ -180,7 +347,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         showScoreContextMenu(context, s, e.position);
       } else if (measureSlot != null) {
         // Empty staff space: the staff line commands (16.9).
-        showStaffLineMenu(context, s, e.position);
+        _showStaffAndFollowMenu(s, e.position, measureSlot);
       }
       return;
     }
@@ -241,10 +408,19 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     final ed = s.scoreEditor;
     if (!s.canEditMusic || pv.result == null) return;
     if (ed.placingPaste) {
-      final slot = slotAt(s.staffSlots(pv.page), pv.page,
-          e.localPosition.dx, e.localPosition.dy);
-      ed.movePasteIndicator(slot, e.localPosition.dx,
-          problem: slot == null ? null : s.validatePasteAt(slot, e.localPosition.dx));
+      final slot = slotAt(
+        s.staffSlots(pv.page),
+        pv.page,
+        e.localPosition.dx,
+        e.localPosition.dy,
+      );
+      ed.movePasteIndicator(
+        slot,
+        e.localPosition.dx,
+        problem: slot == null
+            ? null
+            : s.validatePasteAt(slot, e.localPosition.dx),
+      );
       return;
     }
     if (ed.tool.inserts) {
@@ -273,8 +449,12 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     _pasteDown = null;
     if (pasteDown != null && ed.placingPaste) {
       if ((pasteDown - e.localPosition).distance >= 6) return;
-      final slot = slotAt(s.staffSlots(pv.page), pv.page,
-          e.localPosition.dx, e.localPosition.dy);
+      final slot = slotAt(
+        s.staffSlots(pv.page),
+        pv.page,
+        e.localPosition.dx,
+        e.localPosition.dy,
+      );
       if (slot == null) {
         s.correctionMessage = 'Click on a staff of the digital score to paste there (Esc cancels).';
         return;
@@ -335,7 +515,10 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         return;
       }
       if (ed.tool == ScoreTool.addToChord) {
-        s.addNoteToChordAt(slot, clampPosition(slot.positionAt(e.localPosition.dy)));
+        s.addNoteToChordAt(
+          slot,
+          clampPosition(slot.positionAt(e.localPosition.dy)),
+        );
         return;
       }
       s.insertAt(
@@ -590,12 +773,20 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       for (var page = 1; page <= r.score.pages.length; page++) {
         final pageScene = r.scene(page);
         if (pageScene == null) continue;
-        if (s.annotations.resolve(item, document: 'digital', page: page,
-            size: Size(pageScene.width, pageScene.height), score: r.score,
-            slots: s.staffSlots(page)) != null) return true;
+        if (s.annotations.resolve(
+              item,
+              document: 'digital',
+              page: page,
+              size: Size(pageScene.width, pageScene.height),
+              score: r.score,
+              slots: s.staffSlots(page),
+            ) !=
+            null)
+          return true;
       }
       return false;
     }
+
     final unresolved = [
       for (final item in s.annotations.items)
         if (item.document == 'digital' && !anchorResolves(item)) item,
@@ -785,7 +976,8 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
               r == null ? null : () => showScoreLayoutPanel(context, s),
               key: const ValueKey('preview-layout'),
             ),
-            if (s.canEditMusic && s.annotations.mode == ScoreInteractionMode.edit)
+            if (s.canEditMusic &&
+                s.annotations.mode == ScoreInteractionMode.edit)
               PopupMenuButton<String>(
                 key: const ValueKey('edit-more'),
                 tooltip: 'More editing commands',
@@ -860,7 +1052,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         ),
       ),
     );
-    final editToolbar = s.canEditMusic && r != null &&
+    final editToolbar =
+        s.canEditMusic &&
+            r != null &&
             s.annotations.mode == ScoreInteractionMode.edit
         ? ScoreEditToolbar(
             state: s,
@@ -870,12 +1064,17 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
 
     final banners = <Widget>[
       if (pv.busy) const LinearProgressIndicator(minHeight: 2),
-      if (s.annotations.mode == ScoreInteractionMode.edit && s.scoreEditor.placingPaste)
+      if (s.annotations.mode == ScoreInteractionMode.edit &&
+          s.scoreEditor.placingPaste)
         _Banner(
           key: const ValueKey('paste-placement'),
           color: const Color(0xFFE3F2FD),
-          text: 'Paste ${s.scoreEditor.clipboard?.summary ?? 'clipboard'}: click a staff position (Esc cancels).',
-          action: TextButton(onPressed: s.scoreEditor.cancelPaste, child: const Text('Cancel')),
+          text:
+              'Paste ${s.scoreEditor.clipboard?.summary ?? 'clipboard'}: click a staff position (Esc cancels).',
+          action: TextButton(
+            onPressed: s.scoreEditor.cancelPaste,
+            child: const Text('Cancel'),
+          ),
         ),
       if (pv.outdated)
         _Banner(
@@ -961,6 +1160,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         height: scene.height,
         child: RepaintBoundary(
           child: CustomPaint(
+            size: Size(scene.width, scene.height),
             painter: _ScorePainter(
               scene,
               highlights.toList(),
@@ -973,6 +1173,23 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
           ),
         ),
       );
+      final followOverlay = IgnorePointer(
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _FollowCursorPainter(s.metronome, pv.page, {
+              for (final e in r.score.entries.where(
+                (e) => e.renderedPage == pv.page && e.box != null,
+              ))
+                '${e.sourcePageIndex}|${e.sourceSymbolId}': score_model.RenderBox(
+                  e.box!.x - scene.viewBoxOrigin.dx,
+                  e.box!.y - scene.viewBoxOrigin.dy,
+                  e.box!.width,
+                  e.box!.height,
+                ),
+            }),
+          ),
+        ),
+      );
       body = LayoutBuilder(
         builder: (context, box) {
           _viewport = box.biggest;
@@ -982,10 +1199,17 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
             minScale: 0.05,
             maxScale: 20,
             // Select and insert tools use one-finger drags; Pan (and pinch) move the view.
-            panEnabled: s.annotations.mode == ScoreInteractionMode.read ||
+            panEnabled:
+                s.annotations.mode == ScoreInteractionMode.read ||
                 (editing && s.scoreEditor.tool == ScoreTool.pan),
             boundaryMargin: const EdgeInsets.all(double.infinity),
-            child: AnnotationSurface(
+            child: SizedBox(
+              width: scene.width,
+              height: scene.height,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  AnnotationSurface(
               controller: s.annotations,
               viewportTransform: _transform,
               document: 'digital',
@@ -994,31 +1218,43 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
               score: r.score,
               slots: s.staffSlots(pv.page),
               child: editing
-                ? Listener(
-                    key: const ValueKey('preview-canvas'),
-                    behavior: HitTestBehavior.opaque,
-                    onPointerDown: (e) => _pointerDown(s, e),
-                    onPointerMove: (e) => _pointerMove(s, e),
-                    onPointerHover: (e) => _pointerHover(s, e),
-                    onPointerUp: (e) => _pointerUp(s, e),
-                    onPointerCancel: (e) => _pointerCancel(s, e),
-                    child: MouseRegion(
-                      cursor: switch (s.scoreEditor.tool) {
-                        ScoreTool.pan => SystemMouseCursors.grab,
-                        ScoreTool.insertNote ||
-                        ScoreTool.insertRest ||
-                        ScoreTool.addToChord => SystemMouseCursors.precise,
-                        ScoreTool.select =>
-                          s.scoreEditor.dragActive
-                              ? SystemMouseCursors.resizeUpDown
-                              : SystemMouseCursors.basic,
-                      },
+                  ? Listener(
+                      key: const ValueKey('preview-canvas'),
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (e) => _pointerDown(s, e),
+                      onPointerMove: (e) => _pointerMove(s, e),
+                      onPointerHover: (e) => _pointerHover(s, e),
+                      onPointerUp: (e) => _pointerUp(s, e),
+                      onPointerCancel: (e) => _pointerCancel(s, e),
+                      child: MouseRegion(
+                        cursor: switch (s.scoreEditor.tool) {
+                          ScoreTool.pan => SystemMouseCursors.grab,
+                          ScoreTool.insertNote ||
+                          ScoreTool.insertRest ||
+                          ScoreTool.addToChord => SystemMouseCursors.precise,
+                          ScoreTool.select =>
+                            s.scoreEditor.dragActive
+                                ? SystemMouseCursors.resizeUpDown
+                                : SystemMouseCursors.basic,
+                        },
+                        child: canvas,
+                      ),
+                    )
+                  : s.annotations.mode == ScoreInteractionMode.read
+                  ? Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (e) => _showFollowMenu(s, e),
                       child: canvas,
+                    )
+                  : Listener(
+                      behavior: HitTestBehavior.opaque,
+                      onPointerDown: (e) => _showFollowMenu(s, e),
+                      child: IgnorePointer(child: canvas),
                     ),
-                  )
-                : s.annotations.mode == ScoreInteractionMode.read
-                ? canvas
-                : IgnorePointer(child: canvas),
+                  ),
+                  followOverlay,
+                ],
+              ),
             ),
           );
         },
@@ -1046,8 +1282,10 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
           onModeSelected: (mode) => _changeInteractionMode(s, mode),
         ),
         ?editToolbar,
-        if (s.canEditMusic && s.annotations.mode == ScoreInteractionMode.edit &&
-            s.correctionMessage != null && r != null)
+        if (s.canEditMusic &&
+            s.annotations.mode == ScoreInteractionMode.edit &&
+            s.correctionMessage != null &&
+            r != null)
           _Banner(
             key: const ValueKey('edit-message'),
             color: const Color(0xFFF5F5F5),
@@ -1143,9 +1381,7 @@ _EditOverlay _editOverlay(AppState s, SvgScene scene) {
     }
   }
   final g = ed.ghostSlot;
-  if (g != null &&
-      ed.tool.inserts &&
-      g.renderedPage == pv.page) {
+  if (g != null && ed.tool.inserts && g.renderedPage == pv.page) {
     final rest = ed.tool == ScoreTool.insertRest;
     final ev = s.musicEvents
         .where(
@@ -1161,6 +1397,72 @@ _EditOverlay _editOverlay(AppState s, SvgScene scene) {
     );
   }
   return _EditOverlay(marks: marks, ghosts: ghosts);
+}
+
+class _FollowCursorPainter extends CustomPainter {
+  _FollowCursorPainter(this.metronome, this.page, this.boxes)
+    : super(repaint: metronome);
+  final MetronomeController metronome;
+  final int page;
+  final Map<String, score_model.RenderBox> boxes;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cursor = metronome.followCursor;
+    if (cursor == null || cursor.page != page) return;
+    final color = Color(metronome.cursorColorValue);
+    final opacity = metronome.highlightOpacity;
+    switch (metronome.cursorStyle) {
+      case CursorStyle.verticalBar:
+        // One continuous bar over every staff of the system (the measure's
+        // region joins all its staves), from above the top staff to below
+        // the bottom one.
+        final reach = cursor.staffSpace > 0 ? 1.5 * cursor.staffSpace : 12.0;
+        final top = cursor.top - reach, bottom = cursor.bottom + reach;
+        final w = metronome.barThickness;
+        if (opacity > 0) {
+          canvas.drawRect(
+            Rect.fromLTRB(cursor.x - 3 * w, top, cursor.x + 3 * w, bottom),
+            Paint()..color = color.withValues(alpha: opacity),
+          );
+        }
+        canvas.drawLine(
+          Offset(cursor.x, top),
+          Offset(cursor.x, bottom),
+          Paint()
+            ..color = color
+            ..strokeWidth = w
+            ..strokeCap = StrokeCap.round,
+        );
+      case CursorStyle.noteCircle:
+        // A circle around every note and rest sounding now, on every staff,
+        // each at its own rendered position; notes that just started get a
+        // stronger outline. Future notes are never in the active set.
+        final onsets = cursor.onsetIds.toSet();
+        final fill = Paint()..color = color.withValues(alpha: opacity);
+        for (final id in cursor.activeIds) {
+          final box = boxes[id];
+          if (box == null) continue;
+          final center = Offset(box.x + box.width / 2, box.y + box.height / 2);
+          final radius = math.max(box.width, box.height) / 2 * 1.35 * metronome.circleScale + 2;
+          if (opacity > 0) canvas.drawCircle(center, radius, fill);
+          canvas.drawCircle(
+            center,
+            radius,
+            Paint()
+              ..color = color.withValues(alpha: onsets.contains(id) ? 1 : .7)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = onsets.contains(id) ? 2.5 : 1.5,
+          );
+        }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FollowCursorPainter oldDelegate) =>
+      oldDelegate.metronome != metronome ||
+      oldDelegate.page != page ||
+      oldDelegate.boxes != boxes;
 }
 
 class _ScorePainter extends CustomPainter {

@@ -56,6 +56,38 @@ class PreviewEvent {
   bool get isRest => kind == 'rest';
 }
 
+/// Finds the exported measure of a rendered staff. Verovio draws one
+/// `<g class="measure">` per measure number for all parts and gives it the
+/// first part's id ("P1-m3"); the staff's place in that group ([ordinal], in
+/// part order) selects the part. Each exported staff is its own part, so the
+/// k-th staff of the group is the k-th part with that measure number.
+class RenderedMeasureIndex {
+  RenderedMeasureIndex(Iterable<PreviewMeasure> measures) {
+    for (final m in measures) {
+      if (m.padding || m.pageIndex == null || m.staffIndex == null || m.measureId == null) continue;
+      _byId[m.musicXmlId] = m;
+      _byPartNumber['${m.part}|${m.number}'] = m;
+      if (!_partOrder.contains(m.part)) _partOrder.add(m.part);
+    }
+    int key(String part) => int.tryParse(RegExp(r'(\d+)$').firstMatch(part)?.group(1) ?? '') ?? 1 << 30;
+    _partOrder.sort((a, b) => key(a).compareTo(key(b)));
+  }
+  final _byId = <String, PreviewMeasure>{};
+  final _byPartNumber = <String, PreviewMeasure>{};
+  final _partOrder = <String>[];
+
+  /// The measure drawn as staff [ordinal] (0 = top) of the SVG measure
+  /// [svgMeasureId]; null when the score has no such part or measure.
+  PreviewMeasure? of(String svgMeasureId, int ordinal) {
+    final first = _byId[svgMeasureId];
+    if (first == null) return null;
+    if (ordinal == 0) return first;
+    final i = _partOrder.indexOf(first.part);
+    if (i < 0 || i + ordinal >= _partOrder.length) return null;
+    return _byPartNumber['${_partOrder[i + ordinal]}|${first.number}'];
+  }
+}
+
 class PreviewMeasure {
   const PreviewMeasure({
     required this.musicXmlId,

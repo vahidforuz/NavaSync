@@ -58,34 +58,22 @@ extension MusicEditOps on AppState {
     final scene = r?.scene(renderedPage);
     final measures = r?.export?.measures ?? const <PreviewMeasure>[];
     if (scene == null || measures.isEmpty) return const [];
-    final parts = <String>[];
-    for (final m in measures) {
-      if (!parts.contains(m.part)) parts.add(m.part);
-    }
-    final byKey = <String, PreviewMeasure>{
-      for (final m in measures)
-        if (!m.padding &&
-            m.pageIndex != null &&
-            m.staffIndex != null &&
-            m.measureId != null)
-          '${m.part}#${m.number}': m,
-    };
-    final number = RegExp(r'-m(\d+)$');
+    // A measure of several parts is one SVG group with the first part's id:
+    // the staff's place in it selects the part (grand staff, ensembles).
+    final index = RenderedMeasureIndex(measures);
     return [
       for (final g in scene.staffRegions)
-        if (number.firstMatch(g.measureId) case final mm?)
-          if (g.ordinal < parts.length)
-            if (byKey['${parts[g.ordinal]}#${mm.group(1)}'] case final m?)
-              StaffSlot(
-                lineYs: g.lineYs,
-                left: g.left,
-                right: g.right,
-                renderedPage: renderedPage,
-                sourcePage: m.pageIndex!,
-                staffIndex: m.staffIndex!,
-                measureId: m.measureId!,
-                musicXmlMeasureId: m.musicXmlId,
-              ),
+        if (index.of(g.measureId, g.ordinal) case final m?)
+          StaffSlot(
+            lineYs: g.lineYs,
+            left: g.left,
+            right: g.right,
+            renderedPage: renderedPage,
+            sourcePage: m.pageIndex!,
+            staffIndex: m.staffIndex!,
+            measureId: m.measureId!,
+            musicXmlMeasureId: m.musicXmlId,
+          ),
     ];
   }
 

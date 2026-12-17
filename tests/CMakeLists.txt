@@ -78,8 +78,19 @@ target_link_libraries(navasync-evaluate PRIVATE navasync_test_support navasync_w
 # C ABI tests: link the shared library and use only its public header, like
 # the Dart FFI bindings do.
 if(TARGET navasync_c)
-  add_executable(navasync_capi_tests capi/test_c_api.cpp capi/test_staff_lines.cpp capi/test_polyphony.cpp)
+  add_executable(navasync_capi_tests capi/test_c_api.cpp capi/test_staff_lines.cpp capi/test_polyphony.cpp capi/test_metronome.cpp)
   target_link_libraries(navasync_capi_tests PRIVATE navasync_c navasync_test_support GTest::gtest
                         GTest::gtest_main navasync_warnings)
   gtest_discover_tests(navasync_capi_tests DISCOVERY_TIMEOUT 60 PROPERTIES LABELS navasync_capi_tests)
 endif()
+
+# Offline PCM scheduling measurement. It includes the standalone metronome
+# implementation to exercise the exact renderer without opening an audio device.
+add_executable(navasync_metronome_scheduler_test unit/test_metronome_scheduler.cpp)
+find_package(Threads REQUIRED)
+target_include_directories(navasync_metronome_scheduler_test PRIVATE ${PROJECT_SOURCE_DIR}/bindings/c_api/include)
+target_link_libraries(navasync_metronome_scheduler_test PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(navasync_metronome_scheduler_test PRIVATE -Wno-subobject-linkage)
+endif()
+add_test(NAME navasync_metronome_scheduler_test COMMAND navasync_metronome_scheduler_test)

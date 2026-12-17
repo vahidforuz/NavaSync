@@ -68,6 +68,21 @@ final class NativeMetronomeState extends Struct {
   external int serial;
   @Double()
   external double elapsedSeconds;
+  @Double()
+  external double heardQuarters;
+  @Int32()
+  external int paused;
+}
+
+final class NativeFollowMeasure extends Struct {
+  @Double()
+  external double lengthQuarters;
+  @Int32()
+  external int numerator;
+  @Int32()
+  external int denominator;
+  @Int32()
+  external int compoundPulse;
 }
 
 final class MetronomeHandle extends Opaque {}
@@ -96,6 +111,38 @@ class NativeMetronome {
           Void Function(Pointer<MetronomeHandle>),
           void Function(Pointer<MetronomeHandle>)
         >('ns_metronome_stop');
+    _pause = library
+        .lookupFunction<
+          Void Function(Pointer<MetronomeHandle>),
+          void Function(Pointer<MetronomeHandle>)
+        >('ns_metronome_pause');
+    _resume = library
+        .lookupFunction<
+          Void Function(Pointer<MetronomeHandle>),
+          void Function(Pointer<MetronomeHandle>)
+        >('ns_metronome_resume');
+    _followPlan = library
+        .lookupFunction<
+          Int32 Function(
+            Pointer<MetronomeHandle>,
+            Pointer<NativeFollowMeasure>,
+            Int32,
+            Int32,
+            Int32,
+          ),
+          int Function(
+            Pointer<MetronomeHandle>,
+            Pointer<NativeFollowMeasure>,
+            int,
+            int,
+            int,
+          )
+        >('ns_metronome_set_follow_plan');
+    _followStart = library
+        .lookupFunction<
+          Int32 Function(Pointer<MetronomeHandle>, Double),
+          int Function(Pointer<MetronomeHandle>, double)
+        >('ns_metronome_set_follow_start');
     _configure = library
         .lookupFunction<
           Int32 Function(
@@ -117,6 +164,16 @@ class NativeMetronome {
   }
   late final Pointer<MetronomeHandle> Function() _create;
   late final void Function(Pointer<MetronomeHandle>) _destroy, _stop;
+  late final void Function(Pointer<MetronomeHandle>) _pause, _resume;
+  late final int Function(
+    Pointer<MetronomeHandle>,
+    Pointer<NativeFollowMeasure>,
+    int,
+    int,
+    int,
+  )
+  _followPlan;
+  late final int Function(Pointer<MetronomeHandle>, double) _followStart;
   late final int Function(Pointer<MetronomeHandle>) _start;
   late final int Function(
     Pointer<MetronomeHandle>,
@@ -150,6 +207,42 @@ class NativeMetronome {
     if (!_disposed) _stop(_handle);
   }
 
+  void setFollowPlan(
+    List<({double length, int numerator, int denominator, bool compound})>
+    measures, {
+    int repeatStart = -1,
+    int repeatEnd = -1,
+  }) {
+    final ptr = calloc<NativeFollowMeasure>(measures.length);
+    try {
+      for (var i = 0; i < measures.length; i++) {
+        ptr[i].lengthQuarters = measures[i].length;
+        ptr[i].numerator = measures[i].numerator;
+        ptr[i].denominator = measures[i].denominator;
+        ptr[i].compoundPulse = measures[i].compound ? 1 : 0;
+      }
+      if (_followPlan(_handle, ptr, measures.length, repeatStart, repeatEnd) !=
+          0) {
+        throw StateError('Invalid score follow plan');
+      }
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  void setFollowStart(double quarter) {
+    if (_followStart(_handle, quarter) != 0)
+      throw StateError('Invalid score starting position');
+  }
+
+  void pause() {
+    if (!_disposed) _pause(_handle);
+  }
+
+  void resume() {
+    if (!_disposed) _resume(_handle);
+  }
+
   ({
     bool running,
     bool audioError,
@@ -160,6 +253,8 @@ class NativeMetronome {
     bool countingIn,
     int serial,
     double elapsed,
+    double heardQuarters,
+    bool paused,
   })
   state() {
     final ptr = calloc<NativeMetronomeState>();
@@ -177,6 +272,8 @@ class NativeMetronome {
         countingIn: s.countingIn != 0,
         serial: s.serial,
         elapsed: s.elapsedSeconds,
+        heardQuarters: s.heardQuarters,
+        paused: s.paused != 0,
       );
     } finally {
       calloc.free(ptr);

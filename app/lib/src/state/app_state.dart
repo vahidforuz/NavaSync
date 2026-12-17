@@ -22,6 +22,7 @@ import '../models/signatures.dart';
 import '../models/staff_lines.dart';
 import '../geometry/geometry_guard.dart';
 import '../metronome/metronome_controller.dart';
+import '../metronome/score_follow_adapter.dart';
 import 'annotations.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
@@ -131,6 +132,17 @@ Future<ui.Image> decodeRgba(RgbaImage img) {
 class AppState extends ChangeNotifier {
   AppState({EngineFactory? engineFactory})
     : _engineFactory = engineFactory ?? NativeEngine.create {
+    metronome.timelineBuilder = (strict) =>
+        buildFollowTimeline(this, strict: strict);
+    metronome.scoreToken = () => preview.result;
+    metronome.revealScore = () {
+      if (preview.result != null && preview.mode != ScoreMode.digital) {
+        preview.setMode(ScoreMode.digital);
+      }
+    };
+    metronome.scoreStillCurrent = () =>
+        preview.result != null &&
+        preview.result!.sourceRevision == recognitionRevision;
     preview.addListener(notifyListeners);
     scoreEditor.addListener(notifyListeners);
     annotations.addListener(_annotationChanged);

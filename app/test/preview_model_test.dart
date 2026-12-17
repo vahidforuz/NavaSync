@@ -77,4 +77,27 @@ void main() {
     expect(p.musicXml, isEmpty);
     expect(p.byMusicXmlId('x'), isNull);
   });
+
+  test('a rendered measure of several parts maps each staff to its own part', () {
+    PreviewMeasure m(String part, int number, int staff, String id) => PreviewMeasure.fromJson({
+          'musicxml_id': '$part-m$number',
+          'part': part,
+          'number': number,
+          'page_index': 0,
+          'staff_index': staff,
+          'measure_id': id,
+        });
+    final index = RenderedMeasureIndex([
+      m('P1', 1, 0, 'ML1'), m('P1', 2, 0, 'ML2'),
+      m('P2', 1, 1, 'ML1'), m('P2', 2, 1, 'ML2'),
+      m('P10', 1, 2, 'ML1'), // numeric part order, not text order
+    ]);
+    // Verovio gives the whole grand-staff measure the first part's id.
+    expect(index.of('P1-m2', 0)?.staffIndex, 0);
+    expect(index.of('P1-m2', 1)?.musicXmlId, 'P2-m2');
+    expect(index.of('P1-m1', 2)?.musicXmlId, 'P10-m1');
+    expect(index.of('P1-m2', 2), isNull); // P10 has no measure 2
+    expect(index.of('P1-m1', 3), isNull);
+    expect(index.of('P9-m1', 0), isNull);
+  });
 }
