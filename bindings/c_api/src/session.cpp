@@ -1961,6 +1961,7 @@ Result<std::pair<std::vector<int>, MusicXmlOptions>> Session::previewRequest(int
     if (parsed->has("title")) options.title = (*parsed)["title"].asString();
     options.omission_marks = (*parsed)["omission_marks"].asBool(true);
     if (!(*parsed)["color_provisional"].asBool(true)) options.provisional_color.clear();
+    options.voice_colors = (*parsed)["color_voices"].asBool(false);  // step 17 editing aid
     // Step 16.7: score layout (presentation only).
     if (const JsonValue& l = (*parsed)["layout"]; l.isObject()) {
       ScoreLayout layout;

@@ -16,6 +16,14 @@ namespace navasync {
 
 std::string_view toString(MusicXmlPolicy p) noexcept { return p == MusicXmlPolicy::kStrict ? "strict" : "draft"; }
 
+std::string voiceColor(int voice) {
+  // Blue, green, purple, teal, then repeated; never the provisional orange.
+  static const char* kColors[] = {"#1565C0", "#2E7D32", "#6A1B9A", "#00838F", "#AD1457", "#5D4037"};
+  const int n = static_cast<int>(sizeof kColors / sizeof kColors[0]);
+  const int i = ((voice - 1) % n + n) % n;
+  return kColors[i];
+}
+
 std::optional<std::int64_t> divisionsFor(const std::vector<Rational>& durations, std::int64_t limit) {
   std::int64_t l = 1;
   for (const auto& d : durations) {
@@ -105,6 +113,9 @@ struct Event {
   Rational duration;
   const NoteDuration* d = nullptr;
   bool provisional = false;
+  // Step 17: voice and onset (quarters from the measure start).
+  int voice = 1;
+  std::optional<Rational> onset;
 };
 
 struct PlanMeasure {
@@ -293,6 +304,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
       }
       std::vector<Event> evs;
       std::map<SymbolId, std::size_t> chordOf;
+      std::map<std::string, std::size_t> eventOf;  // step 17 rhythmic event id → evs index
       bool measureBad = false;  // strict: something not exportable
       for (const auto& n : page.notes->notes) {
         if (n.staff_index != pm.staff || n.measure_id != pm.m->id) continue;
@@ -313,6 +325,33 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         }
         const bool prov = n.status != PitchStatus::kResolved || d->status != DurationStatus::kResolved ||
                           n.staff_assignment == StaffAssignmentStatus::kAmbiguous;
+        // Step 17: the reconstructed rhythmic event (chord, voice, onset).
+        if (const RhythmicEvent* rev = page.durations->eventOf(n.id)) {
+          if (auto it = eventOf.find(rev->id); it != eventOf.end()) {
+            Event& e = evs[it->second];
+            if (e.duration != *d->effective) {
+              omit(n.id, "note", pm, "duration differs from the other notes of its chord");
+              ++pm.omitted;
+              measureBad = true;
+              continue;
+            }
+            e.notes.push_back(&n);
+            e.x = std::min(e.x, n.center.x);
+            e.provisional = e.provisional || prov || rev->voice_ambiguous;
+            continue;
+          }
+          eventOf[rev->id] = evs.size();
+          Event e;
+          e.x = n.center.x;
+          e.notes.push_back(&n);
+          e.duration = *d->effective;
+          e.d = d;
+          e.provisional = prov;
+          e.voice = rev->voice;
+          e.onset = rev->onset;
+          evs.push_back(std::move(e));
+          continue;
+        }
         std::optional<SymbolId> chordKey;
         if (d->stem && heads[*d->stem] >= 2) chordKey = d->stem;
         else if (page.graph) chordKey = eventChordKey(*page.graph, n.notehead);  // inserted chord (16.7)
@@ -369,9 +408,25 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         e.duration = *dur;
         e.d = &d;
         e.provisional = d.status != DurationStatus::kResolved || d.multi_measure_count.has_value();
+        if (const RhythmicEvent* rev = page.durations->eventOf(r.id)) {
+          e.voice = rev->voice;
+          e.onset = rev->onset;
+        }
         evs.push_back(std::move(e));
       }
-      std::stable_sort(evs.begin(), evs.end(), [](const Event& a, const Event& b) { return a.x < b.x; });
+      // Step 17: several voices are written one after the other (backup /
+      // forward), each in onset order; a single voice keeps the x order.
+      std::set<int> voicesHere;
+      for (const auto& e : evs) voicesHere.insert(e.voice);
+      if (voicesHere.size() > 1) {
+        std::stable_sort(evs.begin(), evs.end(), [](const Event& a, const Event& b) {
+          if (a.voice != b.voice) return a.voice < b.voice;
+          if (a.onset && b.onset && *a.onset != *b.onset) return *a.onset < *b.onset;
+          return a.x < b.x;
+        });
+      } else {
+        std::stable_sort(evs.begin(), evs.end(), [](const Event& a, const Event& b) { return a.x < b.x; });
+      }
       for (auto& e : evs) {
         std::sort(e.notes.begin(), e.notes.end(), [](const InterpretedNote* a, const InterpretedNote* b) {
           return a->midi.value_or(0) < b->midi.value_or(0);
@@ -732,19 +787,53 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         x.close();
       };
       std::map<int, int> accidentalState;  // diatonic index → alteration in effect (this measure)
+      // Step 17: position in the measure (divisions) and voices.
+      std::set<int> measureVoices;
+      for (const auto& e : pm.events) measureVoices.insert(e.voice);
+      const bool polyphonic = measureVoices.size() > 1;
+      std::int64_t measurePos = 0;
+      int currentVoice = pm.events.empty() ? 1 : pm.events.front().voice;
       for (std::size_t ek = 0; ek < ne; ++ek) {
         const Event& e = pm.events[ek];
         while (nextContext < pm.contexts.size() && pm.contexts[nextContext]->x <= e.x) {
           applyContext(pm.contexts[nextContext++], false);
         }
         const auto dur = toDivisions(e.duration, divisions);
+        if (polyphonic) {
+          if (e.voice != currentVoice) {
+            if (measurePos > 0) {
+              x.open("backup");
+              x.leaf("duration", std::to_string(measurePos));
+              x.close();
+            }
+            measurePos = 0;
+            currentVoice = e.voice;
+          }
+          if (e.onset) {
+            const auto at = toDivisions(*e.onset, divisions);
+            if (at && *at > measurePos) {
+              x.open("forward");
+              x.leaf("duration", std::to_string(*at - measurePos));
+              x.leaf("voice", std::to_string(e.voice));
+              x.close();
+              measurePos = *at;
+            }
+          }
+        }
+        measurePos += dur.value_or(0);
+        const std::string voiceText = std::to_string(e.voice);
         const bool provisional = !strict && (e.provisional || pm.provisional);
         // An empty provisional_color gives a clean black score (the map
-        // still says which events are provisional).
-        const std::string color = provisional ? options.provisional_color : "";
+        // still says which events are provisional). Voice colours (step 17)
+        // replace it when asked for.
+        const std::string color =
+            options.voice_colors ? voiceColor(e.voice) : (provisional ? options.provisional_color : "");
+        auto stem = [&]() {
+          if (polyphonic && !e.rest) x.leaf("stem", e.voice % 2 == 1 ? "up" : "down");
+        };
         auto common = [&](bool fullMeasure) {
           x.leaf("duration", std::to_string(dur.value_or(0)));
-          x.leaf("voice", "1");
+          x.leaf("voice", voiceText);
           if (!fullMeasure && e.d->type) x.leaf("type", std::string(toString(*e.d->type)));
           if (!fullMeasure) {
             for (int dd = 0; dd < e.d->dots; ++dd) x.empty("dot");
@@ -759,6 +848,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
           j.field("system_index", pm.system).field("staff_index", pm.staff);
           j.field("measure_id", pm.m->id).field("part", pid).field("measure_number", number);
           j.field("measure_musicxml_id", mid).field("chord", chord).field("provisional", provisional);
+          j.field("voice", e.voice);
           j.field("label", label);
           j.endObject();
           eventEntries.push_back(j.str());
@@ -794,7 +884,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
           x.close();
           const NoteDuration& d = *n.duration;
           x.leaf("duration", std::to_string(dur.value_or(0)));
-          x.leaf("voice", "1");
+          x.leaf("voice", voiceText);
           x.leaf("type", std::string(toString(*d.type)));
           for (int dd = 0; dd < d.dots; ++dd) x.empty("dot");
           // Shown accidentals: written ones (recognised or requested by the
@@ -816,6 +906,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
             accidentalState[di] = *n.alter;
           }
           timeModification(d);
+          stem();
           if (ni == 0) beamAndTuplet(ek);
           x.close();
           ++out.notes;

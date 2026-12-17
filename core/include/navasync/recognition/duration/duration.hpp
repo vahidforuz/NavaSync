@@ -28,6 +28,7 @@
 #include "navasync/recognition/duration/duration_model.hpp"
 #include "navasync/recognition/measure/measure.hpp"
 #include "navasync/recognition/pitch/pitch.hpp"
+#include "navasync/recognition/voice/voices.hpp"
 
 namespace navasync {
 
@@ -90,11 +91,17 @@ struct MeasureRhythm {
   std::string status;
   bool possible_pickup = false;
   std::vector<std::string> warnings;
+  /// Step 17: the voices of the staff-measure (one entry for a single
+  /// voice). With several voices, `total` is the latest voice end and the
+  /// status combines the voices (each checked on its own).
+  std::vector<VoiceRhythm> voices;
 };
 
 struct DurationInterpretationConfig {
   /// Horizontal overlap (fraction of the narrower) making two events simultaneous.
   double simultaneous_overlap = 0.3;
+  /// Step 17: chord and voice reconstruction.
+  VoiceReconstructionConfig voices;
   /// Beams closer than this at a stem (interlines) are one rhythmic level.
   double beam_level_tolerance = 0.4;
   [[nodiscard]] Status validate() const;
@@ -105,8 +112,15 @@ struct DurationInterpretation {
   std::vector<InterpretedRest> rests;
   std::vector<MeasureRhythm> measures;
   std::vector<std::string> warnings;
+  /// Step 17: rhythmic events (notes, chords, rests) with voice and onset,
+  /// by staff, measure, voice and onset.
+  std::vector<RhythmicEvent> events;
 
   [[nodiscard]] const InterpretedRest* findRest(const SymbolId& rest) const;
+  /// The event holding a note ("note_..." id) or rest ("rest_..." id).
+  [[nodiscard]] const RhythmicEvent* eventOf(std::string_view member_id) const;
+  /// The event holding a notehead, inserted event or rest symbol.
+  [[nodiscard]] const RhythmicEvent* eventOfSymbol(const SymbolId& id) const;
 };
 
 /// Interprets the durations of `notes` (filled in place: InterpretedNote::

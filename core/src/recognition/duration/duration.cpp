@@ -215,6 +215,10 @@ Status DurationInterpretationConfig::validate() const {
   if (!(beam_level_tolerance > 0.05 && beam_level_tolerance <= 1.5)) {
     return makeError(ErrorCode::kInvalidArgument, "duration: beam_level_tolerance must be in (0.05, 1.5]");
   }
+  if (!(voices.simultaneous_overlap > 0.0 && voices.simultaneous_overlap <= 1.0) ||
+      !(voices.stemless_chord_overlap > 0.0 && voices.stemless_chord_overlap <= 1.0)) {
+    return makeError(ErrorCode::kInvalidArgument, "duration: voice overlaps must be in (0, 1]");
+  }
   return okStatus();
 }
 
@@ -829,9 +833,9 @@ Result<DurationInterpretation> interpretDurations(const SymbolGraph& graph, cons
     const auto key = std::make_pair(n.measure_id, n.staff_index);
     ++counts[key].first;
     const auto& d = *n.duration;
-    const bool firmStem = d.stem && headsOfStem.contains(*d.stem);
-    // Inserted chords (step 16.7) share a chord key instead of a stem.
-    const std::optional<SymbolId> chordKey = firmStem ? d.stem : eventChordKey(graph, n.notehead);
+    // Firm stems, inserted (16.7) and manual (17) chord groups; a separated
+    // notehead is its own event.
+    const std::optional<SymbolId> chordKey = chordKeyOf(graph, n, headsOfStem);
     auto& list = events[key];
     const bool ok = d.effective && (d.status == DurationStatus::kResolved);
     if (chordKey) {
@@ -942,6 +946,10 @@ Result<DurationInterpretation> interpretDurations(const SymbolGraph& graph, cons
       out.measures.push_back(std::move(mr));
     }
   }
+
+  // Step 17: chords, voices and onsets; staff-measures with several voices
+  // are checked per voice.
+  reconstructVoices(graph, staves, notes, out, headsOfStem, config.voices);
 
   int unresolved = 0, ambiguous = 0;
   for (const auto& n : notes.notes) {

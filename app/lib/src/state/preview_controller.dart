@@ -652,6 +652,7 @@ class PreviewController extends ChangeNotifier {
         colorProvisional:
             r['color_provisional'] as bool? ?? config.colorProvisional,
         layout: ScoreLayoutConfig.fromJson(r['layout']),
+        colorVoices: r['color_voices'] as bool? ?? false,
       );
       if (c.validate() == null) config = c;
     }

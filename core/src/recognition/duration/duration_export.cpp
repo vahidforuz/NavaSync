@@ -267,7 +267,7 @@ std::string measureRhythmReportToJson(const DurationInterpretation& d, int inden
   JsonWriter w(indent);
   w.beginObject();
   header(w, "navasync.measure_rhythm_report/1", d.page_index);
-  w.field("note", "preliminary: totals only for sequential (single-voice) measures; voices are not reconstructed");
+  w.field("note", "per voice (step 17): each voice of a staff-measure is checked on its own; total is the latest voice end");
   w.key("measures").beginArray();
   for (const auto& m : d.measures) {
     w.beginObject();
@@ -280,6 +280,15 @@ std::string measureRhythmReportToJson(const DurationInterpretation& d, int inden
     detail::writeRational(w, "total", m.total);
     w.field("status", m.status);
     w.field("possible_pickup", m.possible_pickup);
+    w.key("voices").beginArray();
+    for (const auto& v : m.voices) {
+      w.beginObject();
+      w.field("voice", v.voice).field("events", v.events);
+      detail::writeRational(w, "end", v.end);
+      w.field("status", v.status);
+      w.endObject();
+    }
+    w.endArray();
     w.key("warnings").beginArray();
     for (const auto& s : m.warnings) w.value(s);
     w.endArray();
@@ -345,7 +354,9 @@ std::string musicalDataToJson(const StaffDetectionResult& staves, const MeasureS
   JsonWriter w(indent);
   w.beginObject();
   header(w, "navasync.musical_data/1", d.page_index);
-  w.field("ordering", "graphical (left to right per staff and measure); not a verified onset; no voices or chords");
+  w.field("ordering",
+          "graphical (left to right per staff and measure); voice, onset (quarters from the measure start) and chord "
+          "from the step 17 reconstruction");
   w.key("systems").beginArray();
   // Systems in page order (inserted staff lines, step 16.9, at their place).
   std::vector<int> systems;
@@ -437,8 +448,29 @@ std::string musicalDataToJson(const StaffDetectionResult& staves, const MeasureS
             w.key("duration");
             detail::writeDuration(w, r.duration);
           }
-          w.key("voice").null();
-          w.key("onset").null();
+          // Step 17: rhythmic event (chord, voice, onset in quarters).
+          const RhythmicEvent* ev = d.eventOf(e.note ? std::string_view(e.note->id) : std::string_view(e.rest->id));
+          if (ev) {
+            w.field("voice", ev->voice);
+            detail::writeRational(w, "onset", ev->onset);
+            w.field("event_id", ev->id);
+            w.key("chord_id");
+            if (ev->isChord()) w.value(ev->id);
+            else w.null();
+            w.field("chord_size", static_cast<int>(ev->notes.size()));
+            w.field("chord_source", ev->chord_source);
+            w.field("chord_confidence", ev->chord_confidence, 2);
+            w.field("voice_source", ev->voice_source);
+            w.field("voice_confidence", ev->voice_confidence, 2);
+            w.field("voice_ambiguous", ev->voice_ambiguous);
+            w.field("stem_direction", ev->stem_direction);
+            w.key("event_warnings").beginArray();
+            for (const auto& x : ev->warnings) w.value(x);
+            w.endArray();
+          } else {
+            w.key("voice").null();
+            w.key("onset").null();
+          }
           w.endObject();
         }
         w.endArray();

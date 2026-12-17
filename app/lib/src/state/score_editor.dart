@@ -14,7 +14,11 @@ enum ScoreTool {
   select('Select'),
   pan('Pan'),
   insertNote('Insert note'),
-  insertRest('Insert rest');
+  insertRest('Insert rest'),
+  /// Step 17: click a staff position to add a note to the selected note's chord.
+  addToChord('Add note to chord');
+
+  bool get inserts => this == insertNote || this == insertRest || this == addToChord;
 
   const ScoreTool(this.label);
   final String label;
@@ -173,6 +177,25 @@ class ScoreEditController extends ChangeNotifier {
 
   /// Shows provenance colours; off = clean black-and-white score.
   bool showEditColors = true;
+
+  /// Step 17: the voice new notes and rests are written in, and the voice
+  /// of "Select Voice"; null = All Voices (automatic voice).
+  int? voice;
+
+  /// Step 17: colour notes by voice (an editing aid; exports stay black).
+  bool showVoiceColors = false;
+
+  void setVoice(int? v) {
+    if (voice == v) return;
+    voice = v;
+    notifyListeners();
+  }
+
+  void setShowVoiceColors(bool v) {
+    if (showVoiceColors == v) return;
+    showVoiceColors = v;
+    notifyListeners();
+  }
 
   /// Last clicked event (Shift-range anchor).
   String? anchor;

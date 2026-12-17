@@ -354,3 +354,22 @@
   the music. In Digital score mode, the page controls and the Pages panel
   navigate it. The pages are shown one at a time, without continuous
   scrolling.
+
+## Chords and polyphony (Step 17)
+
+- **No accuracy figures.** There is no labelled dataset of real chords or
+  polyphonic scans. The tests use synthetic pages and hand-built graphs, so
+  no recognition accuracy is claimed.
+- **Voice heuristics.** Voices come from stem direction, beams, rests,
+  vertical alignment and overlaps. Crossed voices with stems in the
+  "wrong" direction, and voices that start mid-measure without a rest, can
+  be assigned wrongly. Those cases are flagged as uncertain where possible
+  and are corrected with Move to Voice.
+- **Ties are not recognised**, so a held note crossing a barline is two notes.
+- **Accidentals across voices** are carried in MusicXML output order (voice
+  by voice), not in strict time order.
+- **Context changes inside a measure** (clef, key) apply to the voice they
+  are written in.
+- **Playback** is prepared only: events carry onsets and durations, but
+  there is no audio engine.
+- **No PDF export** (unchanged).

@@ -53,6 +53,19 @@ std::optional<int> accidentalValue(const std::string& name, bool& ok) {
 
 std::string pitchKey(int step, int octave, int alter) { return pitchName(step, octave, alter); }
 
+/// A chord group number of no existing group (step 17). Manual groups use a
+/// range above every symbol index so they never meet a group named after
+/// an inserted event (16.7).
+int newChordGroup(const SymbolGraph& graph) {
+  int top = 10'000'000;
+  for (const auto& sym : graph.symbols()) {
+    for (const auto& [k, v] : sym.attributes) {
+      if (k == kEventChordAttr && v >= top) top = static_cast<int>(v) + 1;
+    }
+  }
+  return top;
+}
+
 }  // namespace
 
 Result<std::string> Session::musicEdit(int page, const std::string& request) {
@@ -141,6 +154,35 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
       if (c && c->meter) w.value(std::to_string(c->meter->numerator) + "/" + std::to_string(c->meter->denominator));
       else w.null();
     };
+    // Step 17: chord, voice and onset of the event holding a note or rest.
+    auto rhythmic = [&](const SymbolId& id) {
+      const RhythmicEvent* ev = rests.eventOfSymbol(id);
+      const MusicalSymbol* s = recognition.graph.find(id);
+      w.key("voice");
+      if (ev) w.value(static_cast<std::int64_t>(ev->voice));
+      else w.null();
+      w.key("onset");
+      if (ev && ev->onset) w.value(ev->onset->str());
+      else w.null();
+      w.key("event_id");
+      if (ev) w.value(ev->id);
+      else w.null();
+      w.key("chord_id");
+      if (ev && ev->isChord()) w.value(ev->id);
+      else w.null();
+      w.key("chord_members").beginArray();
+      if (ev && ev->isChord()) {
+        for (const auto& h : ev->noteheads) w.value(h.str());
+      }
+      w.endArray();
+      w.field("chord_source", ev ? ev->chord_source : std::string());
+      w.field("chord_confidence", ev ? ev->chord_confidence : 0.0, 2);
+      w.field("voice_source", ev ? ev->voice_source : std::string());
+      w.field("voice_confidence", ev ? ev->voice_confidence : 0.0, 2);
+      w.field("voice_ambiguous", ev && ev->voice_ambiguous);
+      w.field("manual_voice", s && manualVoice(*s).has_value());
+      w.field("stem_direction", static_cast<std::int64_t>(ev ? ev->stem_direction : 0));
+    };
     for (const auto& n : notes.notes) {
       w.beginObject();
       w.field("kind", "note");
@@ -174,6 +216,7 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
       w.field("pitch_status", std::string(toString(n.status)));
       w.field("manual_pitch", n.manual_override);
       if (n.duration) duration(*n.duration);
+      rhythmic(n.notehead);
       std::vector<std::string> warns = n.warnings;
       if (n.duration) warns.insert(warns.end(), n.duration->warnings.begin(), n.duration->warnings.end());
       w.key("warnings").beginArray();
@@ -186,6 +229,7 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
       w.field("kind", "rest");
       common(r.rest, r.staff_index, r.measure_id, r.logical_measure_index, r.center.x, r.context_id);
       duration(r.duration);
+      rhythmic(r.rest);
       w.key("warnings").beginArray();
       for (const auto& x : r.duration.warnings) w.value(x);
       w.endArray();
@@ -401,6 +445,12 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
       if (!c || !c->meter) return bad("the time signature here is unknown: a full-measure rest needs it");
     }
     attrs.insert(attrs.end(), da->begin(), da->end());
+    // Step 17: the voice the user is writing in (absent: automatic).
+    if (v.has("voice") && !v["voice"].isNull()) {
+      const int voice = v["voice"].asInt(0);
+      if (voice < 1 || voice > kMaxVoiceNumber) return bad("voice must be 1.." + std::to_string(kMaxVoiceNumber));
+      attrs.emplace_back(std::string(kVoiceAttr), voice);
+    }
     return addEvent(p, note, attrs);
   };
   auto placeOfEvent = [&](const SymbolId& id) -> Result<Place> {
@@ -518,6 +568,19 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
   } else if (op == "set_duration") {
     auto ids = targets(false);
     if (!ids) return ids.error();
+    // Step 17: a chord has one duration: every member changes with it.
+    {
+      std::set<SymbolId> have(ids->begin(), ids->end());
+      const std::size_t asked = ids->size();
+      for (std::size_t i = 0; i < asked; ++i) {
+        if (const RhythmicEvent* ev = rests.eventOfSymbol((*ids)[i]); ev && ev->isChord()) {
+          for (const auto& h : ev->noteheads) {
+            if (have.insert(h).second) ids->push_back(h);
+          }
+        }
+      }
+      if (ids->size() > asked) warnings.push_back("the whole chord changes duration");
+    }
     std::vector<std::pair<SymbolId, Attrs>> plan;
     for (const auto& id : *ids) {
       const InterpretedNote* n = noteOf(id);
@@ -611,13 +674,151 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
       changed.push_back(id.str());
     }
     if (label.empty()) label = "Restore automatic recognition of " + (ids->size() == 1 ? ids->front().str() : std::to_string(ids->size()) + " events");
+  } else if (op == "set_voice") {
+    // Step 17: move notes, chords or rests to a voice (null: automatic).
+    auto ids = targets(false);
+    if (!ids) return ids.error();
+    std::optional<int> voice;
+    if (!req["voice"].isNull()) {
+      voice = req["voice"].asInt(0);
+      if (*voice < 1 || *voice > kMaxVoiceNumber) return bad("voice must be 1.." + std::to_string(kMaxVoiceNumber) + " or null");
+    }
+    std::vector<SymbolId> all;
+    std::set<SymbolId> seen;
+    for (const auto& id : *ids) {
+      const RhythmicEvent* ev = rests.eventOfSymbol(id);
+      std::vector<SymbolId> members = ev && !ev->isRest() ? ev->noteheads : std::vector<SymbolId>{id};
+      for (const auto& m : members) {
+        if (seen.insert(m).second) all.push_back(m);
+      }
+    }
+    if (all.size() > ids->size()) warnings.push_back("whole chords move to the voice");
+    for (const auto& id : all) {
+      if (voice) st = update(id, {{std::string(kVoiceAttr), *voice}}, {});
+      else st = update(id, {}, {std::string(kVoiceAttr)});
+      if (!st) return st.error();
+    }
+    if (label.empty()) {
+      label = (voice ? "Move to voice " + std::to_string(*voice) : std::string("Automatic voice for")) + " (" +
+              std::to_string(ids->size()) + (ids->size() == 1 ? " event)" : " events)");
+    }
+  } else if (op == "add_to_chord") {
+    // Step 17: a new note at the same rhythmic position as `event` (one
+    // event, its duration), at "position" or "step"/"octave".
+    auto ids = targets(true);
+    if (!ids) return ids.error();
+    const SymbolId anchor = ids->front();
+    const InterpretedNote* an = noteOf(anchor);
+    if (!an) return bad("a chord is built on a note, not a rest");
+    if (!an->duration || !an->duration->type) return bad("the note's duration is unknown: set it first");
+    auto pl = placeOfEvent(anchor);
+    if (!pl) return pl.error();
+    Place p = *pl;
+    auto pa = newPitch(p, req);
+    if (!pa) return pa.error();
+    // The same pitch twice in one chord is refused.
+    const RhythmicEvent* ev = rests.eventOfSymbol(anchor);
+    const std::vector<SymbolId> members = ev ? ev->noteheads : std::vector<SymbolId>{anchor};
+    int newStep = -1, newOctave = -1, newAlter = 0;
+    for (const auto& [k, v] : *pa) {
+      if (k == kPitchStepAttr) newStep = static_cast<int>(v);
+      if (k == kPitchOctaveAttr) newOctave = static_cast<int>(v);
+      if (k == kPitchAlterAttr) newAlter = static_cast<int>(v);
+    }
+    for (const auto& m : members) {
+      const InterpretedNote* mn = noteOf(m);
+      if (mn && mn->step == newStep && mn->octave == newOctave && mn->alter == newAlter) {
+        return bad(pitchName(newStep, newOctave, newAlter) + " is already in the chord");
+      }
+    }
+    const NoteDuration& du = *an->duration;
+    Attrs attrs = *pa;
+    for (const auto& a : durationOverrideAttributes(*du.type, du.dots, du.tuplet, false, false)) attrs.push_back(a);
+    const MusicalSymbol* as = draft.graph().find(anchor);
+    if (as) {
+      if (auto mv = manualVoice(*as)) attrs.emplace_back(std::string(kVoiceAttr), *mv);
+    }
+    // Chord group: the anchor's, else a new one for every member.
+    std::optional<int> group;
+    if (as) {
+      for (const auto& [k, v] : as->attributes) {
+        if (k == kEventChordAttr && v > 0) group = static_cast<int>(v);
+      }
+    }
+    if (!group) group = newChordGroup(draft.graph());
+    attrs.emplace_back(std::string(kEventChordAttr), *group);
+    auto id = addEvent(p, true, attrs);
+    if (!id) return id.error();
+    for (const auto& m : members) {
+      const MusicalSymbol* ms = draft.graph().find(m);
+      if (!ms) continue;
+      bool has = false;
+      for (const auto& [k, v] : ms->attributes) has = has || (k == kEventChordAttr && static_cast<int>(v) == *group);
+      if (!has) {
+        if (st = update(m, {{std::string(kEventChordAttr), *group}}, {std::string(kChordSeparateAttr)}); !st) {
+          return st.error();
+        }
+      }
+    }
+    if (label.empty()) label = "Add " + pitchName(newStep, newOctave, newAlter) + " to chord";
+  } else if (op == "make_chord") {
+    // Step 17: merge notes of one staff and measure with one duration into a chord.
+    auto ids = targets(false);
+    if (!ids) return ids.error();
+    std::vector<SymbolId> all;
+    std::set<SymbolId> seen;
+    const InterpretedNote* first = nullptr;
+    std::optional<int> voice;
+    for (const auto& id : *ids) {
+      const InterpretedNote* n = noteOf(id);
+      if (!n) return bad(id.str() + " is a rest: only notes form chords");
+      if (!first) first = n;
+      if (n->staff_index != first->staff_index || n->measure_id != first->measure_id) {
+        return bad("chord notes must be in one staff and one measure");
+      }
+      if (!n->duration || !n->duration->effective || !first->duration || !first->duration->effective ||
+          *n->duration->effective != *first->duration->effective) {
+        return bad("the notes have different or unknown durations: give them one duration first");
+      }
+      const RhythmicEvent* ev = rests.eventOfSymbol(id);
+      if (const MusicalSymbol* ms = draft.graph().find(id); ms && !voice) voice = manualVoice(*ms);
+      for (const auto& m : ev ? ev->noteheads : std::vector<SymbolId>{id}) {
+        if (seen.insert(m).second) all.push_back(m);
+      }
+    }
+    if (all.size() < 2) return bad("a chord needs at least two notes");
+    const int group = newChordGroup(draft.graph());
+    for (const auto& id : all) {
+      Attrs a{{std::string(kEventChordAttr), group}};
+      if (voice) a.emplace_back(std::string(kVoiceAttr), *voice);
+      if (st = update(id, a, {std::string(kChordSeparateAttr)}); !st) return st.error();
+    }
+    if (label.empty()) label = "Create chord of " + std::to_string(all.size()) + " notes";
+  } else if (op == "separate_from_chord") {
+    // Step 17: take notes out of their chord (optionally into a voice).
+    auto ids = targets(false);
+    if (!ids) return ids.error();
+    std::optional<int> voice;
+    if (req.has("voice") && !req["voice"].isNull()) {
+      voice = req["voice"].asInt(0);
+      if (*voice < 1 || *voice > kMaxVoiceNumber) return bad("voice must be 1.." + std::to_string(kMaxVoiceNumber));
+    }
+    for (const auto& id : *ids) {
+      const RhythmicEvent* ev = rests.eventOfSymbol(id);
+      if (!noteOf(id) || !ev || !ev->isChord()) return bad(id.str() + " is not in a chord");
+      Attrs a{{std::string(kChordSeparateAttr), 1}};
+      if (voice) a.emplace_back(std::string(kVoiceAttr), *voice);
+      if (st = update(id, a, {std::string(kEventChordAttr)}); !st) return st.error();
+      // The rest of a manual group of two would be a "chord" of one: fine.
+    }
+    if (label.empty()) label = "Separate " + std::to_string(ids->size()) + (ids->size() == 1 ? " note" : " notes") + " from chord";
   } else if (op == "reset_edits") {
     // Removes the inserted events and every pitch, duration and accidental
     // edit of the page's notes and rests (other corrections stay).
     if (!req["confirm"].asBool(false)) return bad("reset_edits discards musical edits: pass \"confirm\": true");
     std::vector<std::string> keys = durationOverrideKeys();
     for (auto k : {kPitchStepAttr, kPitchOctaveAttr, kPitchAlterAttr, kPitchOverrideAttr, kPitchVerifiedAttr,
-                   kWrittenAccidentalAttr}) {
+                   kWrittenAccidentalAttr, kVoiceAttr, kEventChordAttr, kChordSeparateAttr}) {
       keys.emplace_back(k);
     }
     std::vector<SymbolId> insertedEvents, edited;

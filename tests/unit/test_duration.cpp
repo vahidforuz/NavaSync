@@ -12,8 +12,10 @@
 
 #include "navasync/correction/correction_json.hpp"
 #include "navasync/correction/correction_persistence.hpp"
+#include "navasync/correction/music_edit.hpp"
 #include "navasync/correction/symbol_editor.hpp"
 #include "navasync/io/json_reader.hpp"
+#include "navasync/notation/musicxml.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "navasync/recognition/context/musical_context.hpp"
 #include "navasync/recognition/duration/duration.hpp"
@@ -818,27 +820,41 @@ TEST(Duration, PickupMeasureIsReportedNotCorrected) {
   EXPECT_NE(o.measure(1).warnings.front().find("pickup"), std::string::npos);
 }
 
-TEST(Duration, SimultaneousEventsAreNotSummed) {
+// Step 17: simultaneous events are no longer left unsummed; they are
+// separated into voices, each checked on its own.
+TEST(Duration, SimultaneousEventsAreSplitIntoVoices) {
   Score s(Meter{4, 4});
   const auto a = s.head(60, 6), b = s.head(62, 0);
   s.stem({a}, true);
   s.stem({b}, false);  // two voices at one position
   s.note(120);
   const auto o = s.interpret();
-  EXPECT_EQ(o.measure(1).status, "not_sequential");
-  EXPECT_TRUE(o.measure(1).simultaneous);
-  EXPECT_FALSE(o.measure(1).total.has_value());
+  const auto& m = o.measure(1);
+  EXPECT_TRUE(m.simultaneous);
+  ASSERT_EQ(m.voices.size(), 2u);
+  EXPECT_EQ(m.voices[0].voice, 1);
+  EXPECT_EQ(*m.voices[0].end, R(2));
+  EXPECT_EQ(m.voices[1].voice, 2);
+  EXPECT_EQ(*m.voices[1].end, R(1));
+  EXPECT_EQ(m.status, "incomplete");  // neither voice fills 4/4
+  EXPECT_EQ(*m.total, R(2));          // the latest voice end, never a sum over voices
+  EXPECT_EQ(o.d.eventOfSymbol(a)->onset, R(0));
+  EXPECT_EQ(o.d.eventOfSymbol(b)->onset, R(0));
 }
 
 TEST(Duration, OverfilledWithStemsBothWaysIsTreatedAsPolyphony) {
   Score s(Meter{2, 4});
   const auto low = s.head(50, 0, "half");
   s.stem({low}, false);
-  s.note(100, 0, 7, true);
-  s.note(150, 0, 7, true);
+  const auto q1 = s.note(100, 0, 7, true);
+  const auto q2 = s.note(150, 0, 7, true);
   const auto o = s.interpret();
-  EXPECT_EQ(o.measure(1).status, "not_sequential");
-  EXPECT_FALSE(o.measure(1).total.has_value());
+  const auto& m = o.measure(1);
+  ASSERT_EQ(m.voices.size(), 2u);
+  EXPECT_EQ(m.status, "complete");  // voice 1: two quarters, voice 2: one half
+  EXPECT_EQ(o.d.eventOfSymbol(low)->voice, 2);
+  EXPECT_EQ(o.d.eventOfSymbol(q1)->voice, 1);
+  EXPECT_EQ(*o.d.eventOfSymbol(q2)->onset, R(1));
 }
 
 TEST(Duration, UnresolvedEventsBlockTheTotal) {
@@ -1053,8 +1069,12 @@ TEST(Duration, ExportsCarryTheDurationObject) {
   EXPECT_EQ(ev.items()[0]["kind"].asString(), "note");
   EXPECT_EQ(ev.items()[0]["pitch"]["step"].asString(), "B");
   EXPECT_EQ(ev.items()[1]["kind"].asString(), "rest");
-  EXPECT_TRUE(ev.items()[1]["onset"].isNull());
-  EXPECT_TRUE(ev.items()[1]["voice"].isNull());
+  // Step 17: the rest follows the dotted quarter in voice 1.
+  EXPECT_EQ(ev.items()[1]["voice"].asInt(), 1);
+  EXPECT_EQ(ev.items()[1]["onset"]["numerator"].asInt(), 3);
+  EXPECT_EQ(ev.items()[1]["onset"]["denominator"].asInt(), 2);
+  EXPECT_TRUE(ev.items()[0]["chord_id"].isNull());
+  EXPECT_EQ((*rhythm)["measures"].items()[0]["voices"].items().size(), 1u);
 
   auto cands = parseJson(durationCandidatesToJson(o.notes, o.d));
   ASSERT_TRUE(cands);
@@ -1147,4 +1167,333 @@ TEST(AugmentationDots, ConfigValidation) {
   EXPECT_TRUE(dc.validate());
   dc.simultaneous_overlap = 0;
   EXPECT_FALSE(dc.validate());
+}
+
+// --- Step 17: chords, voices and onsets ------------------------------------------------------
+
+namespace {
+const RhythmicEvent& eventOf(const Score::Out& o, const SymbolId& id) {
+  const auto* e = o.d.eventOfSymbol(id);
+  if (!e) {
+    ADD_FAILURE() << "no event for " << id.str();
+    static const RhythmicEvent kNone;
+    return kNone;
+  }
+  return *e;
+}
+void setAttr(Score& s, const SymbolId& id, const std::string& key, double v) {
+  MusicalSymbol sym = *s.graph().find(id);
+  sym.attributes.emplace_back(key, v);
+  s.graph().replace(sym);
+}
+}  // namespace
+
+TEST(Chords, NoteheadsOnOneStemAreOneEventCountedOnce) {
+  Score s(Meter{1, 4});
+  // Two, three and four notes (one measure each would need more space: use
+  // three measures of 1/4).
+  const auto c1 = s.head(100, 0), c2 = s.head(100, 4);
+  s.stem({c1, c2}, true);
+  const auto t1 = s.head(300, 0), t2 = s.head(300, 2), t3 = s.head(300, 4);
+  s.stem({t1, t2, t3}, false);
+  const auto f1 = s.head(500, 0), f2 = s.head(500, 2), f3 = s.head(500, 4), f4 = s.head(500, 6);
+  s.stem({f1, f2, f3, f4}, true);
+  const auto o = s.interpret();
+  EXPECT_EQ(eventOf(o, c1).notes.size(), 2u);
+  EXPECT_EQ(eventOf(o, t2).notes.size(), 3u);
+  EXPECT_EQ(eventOf(o, f4).notes.size(), 4u);
+  EXPECT_EQ(eventOf(o, f4).chord_source, "stem");
+  EXPECT_EQ(&eventOf(o, f1), &eventOf(o, f3));
+  for (int m : {1, 2, 3}) {
+    EXPECT_EQ(o.measure(m).status, "complete") << m;  // one quarter, not 2/3/4
+    EXPECT_EQ(o.measure(m).events, 1) << m;
+    ASSERT_EQ(o.measure(m).voices.size(), 1u);
+  }
+  // Lowest pitch first.
+  const auto& ev = eventOf(o, t1);
+  EXPECT_EQ(ev.noteheads.front(), t1);
+  EXPECT_EQ(ev.noteheads.back(), t3);
+}
+
+TEST(Chords, AdjacentPitchesOnOneStemStayOneChord) {
+  Score s(Meter{1, 4});
+  // A second: the upper head is displaced to the right of the stem.
+  const auto lower = s.head(100, 3), upper = s.head(124, 4);
+  s.stem({lower, upper}, true);
+  const auto o = s.interpret();
+  EXPECT_EQ(&eventOf(o, lower), &eventOf(o, upper));
+  EXPECT_EQ(o.measure(1).status, "complete");
+}
+
+TEST(Chords, StemlessWholeNotesAlignedFormAChordNotProximityAlone) {
+  Score s(Meter{4, 4});
+  const auto w1 = s.head(100, 0, "whole"), w2 = s.head(101, 4, "whole"), w3 = s.head(100, 8, "whole");
+  // Stemmed heads close together but on two stems: not a chord.
+  const auto a = s.head(300, 2), b = s.head(318, 6);
+  s.stem({a}, true);
+  s.stem({b}, true);
+  const auto o = s.interpret();
+  const auto& w = eventOf(o, w2);
+  EXPECT_EQ(w.notes.size(), 3u);
+  EXPECT_EQ(w.chord_source, "alignment");
+  EXPECT_LT(w.chord_confidence, 1.0);
+  EXPECT_EQ(&w, &eventOf(o, w1));
+  EXPECT_EQ(&w, &eventOf(o, w3));
+  EXPECT_EQ(o.measure(1).status, "complete");  // one whole, not three
+  EXPECT_NE(&eventOf(o, a), &eventOf(o, b));
+}
+
+TEST(Chords, BeamedAndDottedChords) {
+  Score s(Meter{3, 4});
+  // Two beamed eighth chords, a dotted quarter chord and an eighth chord.
+  const auto a1 = s.head(60, 0), a2 = s.head(60, 4);
+  const auto st1 = s.stem({a1, a2}, true);
+  const auto b1 = s.head(100, 2), b2 = s.head(100, 6);
+  const auto st2 = s.stem({b1, b2}, true);
+  s.beam({st1, st2}, 30);
+  const auto d1 = s.head(140, 0), d2 = s.head(140, 4);
+  s.stem({d1, d2}, true);
+  s.dot(d1);
+  s.dot(d2);
+  const auto e1 = s.head(175, 2), e2 = s.head(175, 6);
+  const auto st4 = s.stem({e1, e2}, true);
+  s.flag(st4, 1);
+  const auto o = s.interpret();
+  EXPECT_EQ(eventOf(o, a2).notes.size(), 2u);
+  EXPECT_EQ(*eventOf(o, b1).onset, R(1, 2));
+  EXPECT_EQ(*eventOf(o, d1).duration, R(3, 2));
+  EXPECT_EQ(*eventOf(o, e2).onset, R(5, 2));
+  EXPECT_EQ(o.measure(1).status, "complete");
+}
+
+TEST(Voices, QuartersOverHalvesInFourFour) {
+  Score s(Meter{4, 4});
+  std::vector<SymbolId> up, down;
+  for (int k = 0; k < 4; ++k) up.push_back(s.note(30 + 40 * k, 0, 7, true));
+  for (int k = 0; k < 2; ++k) {
+    const auto h = s.head(31 + 80 * k, 1, "half");
+    s.stem({h}, false);
+    down.push_back(h);
+  }
+  const auto o = s.interpret();
+  const auto& m = o.measure(1);
+  ASSERT_EQ(m.voices.size(), 2u);
+  EXPECT_EQ(m.voices[0].status, "complete");
+  EXPECT_EQ(m.voices[1].status, "complete");
+  EXPECT_EQ(m.status, "complete");
+  for (int k = 0; k < 4; ++k) {
+    EXPECT_EQ(eventOf(o, up[k]).voice, 1);
+    EXPECT_EQ(*eventOf(o, up[k]).onset, R(k));
+  }
+  EXPECT_EQ(eventOf(o, down[1]).voice, 2);
+  EXPECT_EQ(*eventOf(o, down[1]).onset, R(2));
+  EXPECT_EQ(eventOf(o, down[1]).voice_source, "stem");
+}
+
+TEST(Voices, EighthsOverASustainedNoteAndIndependentRests) {
+  Score s(Meter{2, 4});
+  std::vector<SymbolId> stems;
+  std::vector<SymbolId> eighths;
+  for (int k = 0; k < 4; ++k) {
+    const auto h = s.head(30 + 30 * k, 7);
+    eighths.push_back(h);
+    stems.push_back(s.stem({h}, true));
+  }
+  s.beam(stems, 20);
+  const auto held = s.head(31, 0, "half");
+  s.stem({held}, false);
+  const auto o = s.interpret();
+  EXPECT_EQ(o.measure(1).status, "complete");
+  EXPECT_EQ(*eventOf(o, eighths[3]).onset, R(3, 2));
+  EXPECT_EQ(eventOf(o, held).voice, 2);
+  // A rest below the staff middle alongside a voice-1 note goes to voice 2.
+  Score r(Meter{2, 4});
+  const auto n1 = r.note(40, 0, 7, true);
+  r.note(100, 0, 7, true);
+  MusicalSymbol low = r.symbol(SymbolType::kRest, "half", 0, {35, static_cast<int>(r.yOf(0, 1)) - 15, 14, 30});
+  r.graph().add(low);
+  r.associate(low.id, 0, 40);
+  const auto ro = r.interpret();
+  EXPECT_EQ(eventOf(ro, low.id).voice, 2);
+  EXPECT_EQ(eventOf(ro, low.id).voice_source, "rest_position");
+  EXPECT_EQ(eventOf(ro, n1).voice, 1);
+  EXPECT_EQ(ro.measure(1).status, "complete");
+}
+
+TEST(Voices, ChordInOneVoiceSingleNotesInAnotherAndCrossing) {
+  Score s(Meter{2, 4});
+  // Voice 1: a half-note chord (up). Voice 2: two quarters (down) that cross
+  // above the chord's lower note.
+  const auto c1 = s.head(40, 2, "half"), c2 = s.head(40, 6, "half");
+  s.stem({c1, c2}, true);
+  const auto q1 = s.note(42, 0, 4, false), q2 = s.note(100, 0, 3, false);
+  const auto o = s.interpret();
+  EXPECT_EQ(eventOf(o, c1).voice, 1);
+  EXPECT_EQ(eventOf(o, c1).notes.size(), 2u);
+  EXPECT_EQ(eventOf(o, q1).voice, 2);
+  EXPECT_EQ(*eventOf(o, q2).onset, R(1));
+  EXPECT_EQ(o.measure(1).status, "complete");
+}
+
+TEST(Voices, ThreeAndFourVoicesAndNoFixedMaximum) {
+  Score s(Meter{1, 4});
+  // Four simultaneous stems: two up, two down, all quarters.
+  const auto u1 = s.note(100, 0, 8, true), u2 = s.note(102, 0, 6, true);
+  const auto d1 = s.note(101, 0, 2, false), d2 = s.note(103, 0, 0, false);
+  const auto o = s.interpret();
+  std::set<int> voices;
+  for (const auto& id : {u1, u2, d1, d2}) voices.insert(eventOf(o, id).voice);
+  EXPECT_EQ(voices, (std::set<int>{1, 2, 3, 4}));
+  EXPECT_EQ(o.measure(1).voices.size(), 4u);
+  EXPECT_EQ(o.measure(1).status, "complete");
+  EXPECT_TRUE(eventOf(o, u2).voice_ambiguous);  // moved by overlap: uncertain
+  // A manual voice beyond 4 is accepted.
+  setAttr(s, u2, std::string(kVoiceAttr), 6);
+  const auto m = s.interpret();
+  EXPECT_EQ(eventOf(m, u2).voice, 6);
+  EXPECT_EQ(eventOf(m, u2).voice_source, "manual");
+  EXPECT_FALSE(eventOf(m, u2).voice_ambiguous);
+}
+
+TEST(Voices, ManualCorrectionsChordSeparationAndGroups) {
+  Score s(Meter{2, 4});
+  const auto a = s.head(60, 2), b = s.head(60, 6);
+  s.stem({a, b}, true);
+  s.note(120, 0, 4, true);
+  auto o = s.interpret();
+  EXPECT_EQ(o.measure(1).voices.size(), 1u);
+  // Separate the upper note from the chord into voice 2.
+  setAttr(s, b, std::string(kChordSeparateAttr), 1);
+  setAttr(s, b, std::string(kVoiceAttr), 2);
+  o = s.interpret();
+  EXPECT_NE(&eventOf(o, a), &eventOf(o, b));
+  EXPECT_EQ(eventOf(o, b).voice, 2);
+  EXPECT_EQ(*eventOf(o, b).onset, R(0));
+  EXPECT_EQ(o.measure(1).voices.size(), 2u);
+  EXPECT_EQ(o.measure(1).voices[1].status, "incomplete");  // reported, not deleted
+  bool warned = false;
+  for (const auto& w : o.measure(1).warnings) warned |= w.find("voice 2 potentially incomplete") != std::string::npos;
+  EXPECT_TRUE(warned);
+  // A manual chord group joins two noteheads on different stems.
+  Score g(Meter{1, 4});
+  const auto x = g.note(100, 0, 2, true), y = g.note(130, 0, 6, true);
+  setAttr(g, x, std::string(kEventChordAttr), 4242);
+  setAttr(g, y, std::string(kEventChordAttr), 4242);
+  const auto go = g.interpret();
+  EXPECT_EQ(&eventOf(go, x), &eventOf(go, y));
+  EXPECT_EQ(eventOf(go, x).chord_source, "manual");
+  EXPECT_EQ(go.measure(1).status, "complete");
+}
+
+TEST(Voices, AmbiguousAssignmentKeepsNotesAndMisalignmentIsReported) {
+  Score s(Meter{4, 4});
+  // Two up-stem quarters at one x: the second moves to voice 3 (uncertain).
+  const auto a = s.note(60, 0, 6, true), b = s.note(61, 0, 2, true);
+  s.note(110, 0, 6, true);
+  const auto o = s.interpret();
+  EXPECT_NE(eventOf(o, a).voice, eventOf(o, b).voice);
+  EXPECT_TRUE(eventOf(o, b).voice_ambiguous || eventOf(o, a).voice_ambiguous);
+  int notes = 0;
+  for (const auto& e : o.d.events) notes += static_cast<int>(e.notes.size());
+  EXPECT_EQ(notes, 3);  // nothing dropped
+  bool uncertain = false;
+  for (const auto& w : o.measure(1).warnings) uncertain |= w.find("uncertain voice") != std::string::npos;
+  EXPECT_TRUE(uncertain);
+}
+
+TEST(Voices, MeterChangeAndMonophonicMeasuresUnchanged) {
+  Score s(Meter{4, 4});
+  s.time(0, 205, {3, 4}, TimeSignatureRole::kChange);
+  for (int k = 0; k < 4; ++k) s.note(30 + 40 * k);
+  // Measure 2 (3/4): quarter + half in two voices at the start.
+  const auto q = s.note(230, 0, 7, true);
+  s.note(270, 0, 7, true);
+  s.note(310, 0, 7, true);
+  const auto h = s.head(231, 0, "half");
+  s.stem({h}, false);
+  const auto o = s.interpret();
+  EXPECT_EQ(o.measure(1).status, "complete");
+  ASSERT_EQ(o.measure(1).voices.size(), 1u);
+  EXPECT_EQ(o.measure(1).voices[0].status, "complete");
+  EXPECT_EQ(*o.measure(2).capacity, R(3));
+  EXPECT_EQ(o.measure(2).voices[0].status, "complete");
+  EXPECT_EQ(o.measure(2).voices[1].status, "incomplete");
+  EXPECT_EQ(o.measure(2).status, "incomplete");
+  EXPECT_EQ(eventOf(o, q).voice, 1);
+  EXPECT_EQ(eventOf(o, h).voice, 2);
+}
+
+namespace {
+std::size_t countOf(const std::string& s, const std::string& what) {
+  std::size_t n = 0;
+  for (auto p = s.find(what); p != std::string::npos; p = s.find(what, p + what.size())) ++n;
+  return n;
+}
+MusicXmlExport exportScore(const Score& s, const Score::Out& o, MusicXmlOptions opt = {}) {
+  const auto ctx = s.context();
+  MusicXmlPageInput in;
+  in.staves = &s.staves;
+  in.measures = &s.measures;
+  in.context = &ctx;
+  in.notes = &o.notes;
+  in.durations = &o.d;
+  in.graph = &s.recognition.graph;
+  auto r = exportMusicXml({in}, opt);
+  EXPECT_TRUE(r) << (r ? "" : r.error().describe());
+  return r ? *r : MusicXmlExport{};
+}
+}  // namespace
+
+TEST(Voices, MusicXmlWritesVoicesBackupForwardStemsAndChords) {
+  Score s(Meter{4, 4});
+  // Voice 1: four quarters, the first a chord. Voice 2: a quarter rest-like
+  // gap (starts on beat 2) then a dotted half.
+  const auto c1 = s.head(30, 6), c2 = s.head(30, 8);
+  s.stem({c1, c2}, true);
+  for (int k = 1; k < 4; ++k) s.note(30 + 40 * k, 0, 7, true);
+  const auto low = s.head(71, 0, "half");
+  s.stem({low}, false);
+  s.dot(low);
+  const auto o = s.interpret();
+  EXPECT_EQ(*eventOf(o, low).onset, R(1));  // aligned with the second quarter
+  EXPECT_EQ(o.measure(1).status, "complete");
+  const auto x = exportScore(s, o);
+  const std::string& xml = x.musicxml;
+  EXPECT_EQ(countOf(xml, "<chord/>"), 1u);
+  EXPECT_EQ(countOf(xml, "<voice>2</voice>"), 2u);  // the forward and the note
+  EXPECT_EQ(countOf(xml, "<backup>"), 1u);
+  EXPECT_EQ(countOf(xml, "<forward>"), 1u);
+  EXPECT_EQ(countOf(xml, "<stem>up</stem>"), 5u);  // 2 chord notes + 3 quarters
+  EXPECT_EQ(countOf(xml, "<stem>down</stem>"), 1u);
+  EXPECT_EQ(x.notes, 6);
+  EXPECT_TRUE(x.omitted.empty());
+  EXPECT_NE(x.source_map_json.find("\"voice\":2"), std::string::npos);
+  // Voice colours only when asked for.
+  EXPECT_EQ(countOf(xml, voiceColor(2)), 0u);
+  MusicXmlOptions colored;
+  colored.voice_colors = true;
+  const auto cx = exportScore(s, o, colored);
+  EXPECT_EQ(countOf(cx.musicxml, "color=\"" + voiceColor(2) + "\""), 1u);
+  EXPECT_EQ(countOf(cx.musicxml, "color=\"" + voiceColor(1) + "\""), 5u);
+  EXPECT_NE(voiceColor(1), voiceColor(2));
+  // A monophonic measure is written as before: voice 1, no stems, no backup.
+  Score m(Meter{2, 4});
+  m.note(40);
+  m.note(100);
+  const auto mo = m.interpret();
+  const auto mx = exportScore(m, mo);
+  EXPECT_EQ(countOf(mx.musicxml, "<backup>"), 0u);
+  EXPECT_EQ(countOf(mx.musicxml, "<stem>"), 0u);
+  EXPECT_EQ(countOf(mx.musicxml, "<voice>1</voice>"), 2u);
+}
+
+TEST(Voices, StemlessChordIsExportedAsOneChord) {
+  Score s(Meter{4, 4});
+  s.head(100, 0, "whole");
+  s.head(100, 4, "whole");
+  const auto o = s.interpret();
+  const auto x = exportScore(s, o);
+  EXPECT_EQ(countOf(x.musicxml, "<chord/>"), 1u);
+  EXPECT_EQ(countOf(x.musicxml, "<backup>"), 0u);
+  EXPECT_TRUE(x.provisional_measures.empty());
 }

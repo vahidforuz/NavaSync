@@ -136,6 +136,10 @@ class ScoreEditToolbar extends StatelessWidget {
               ButtonSegment(value: ScoreTool.pan, icon: Icon(Icons.pan_tool, size: 16), tooltip: 'Pan'),
               ButtonSegment(value: ScoreTool.insertNote, icon: Icon(Icons.music_note, size: 16), tooltip: 'Insert note'),
               ButtonSegment(value: ScoreTool.insertRest, icon: Icon(Icons.pause, size: 16), tooltip: 'Insert rest'),
+              ButtonSegment(
+                  value: ScoreTool.addToChord,
+                  icon: Icon(Icons.queue_music, size: 16),
+                  tooltip: 'Add Note to Chord (select a note, then click the pitch to add)'),
             ],
             selected: {ed.tool},
             onSelectionChanged: can ? (v) => ed.setTool(v.first) : null,
@@ -222,6 +226,50 @@ class ScoreEditToolbar extends StatelessWidget {
               key: 'edit-dots'),
           Text('${ed.dots}', style: theme.textTheme.labelSmall),
           sep(),
+          // Step 17: chords and voices.
+          Tooltip(
+            message: 'Voice of new notes and rests, and of Select Voice',
+            child: DropdownButton<int?>(
+              key: const ValueKey('edit-voice'),
+              value: ed.voice,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              items: [
+                for (final v in <int?>[null, for (var k = 1; k <= kEditorVoiceCount; k++) k])
+                  DropdownMenuItem<int?>(value: v, child: Text(voiceFilterLabel(v))),
+              ],
+              onChanged: can ? ed.setVoice : null,
+            ),
+          ),
+          btn(Icons.select_all, 'Select Voice (the chosen voice on this page)',
+              can && ed.voice != null ? () => s.selectVoice(ed.voice!) : null,
+              key: 'edit-select-voice'),
+          btn(Icons.library_music_outlined, 'Create Chord from the selected notes',
+              can && chordProblem(sel) == null ? s.createChordFromSelection : null,
+              key: 'edit-create-chord'),
+          btn(Icons.unfold_more, 'Select Chord (the whole chord of the selection)',
+              can && sel.any((e) => e.isChord) ? s.selectChordOfSelection : null,
+              key: 'edit-select-chord'),
+          btn(Icons.call_split, 'Separate from Chord',
+              can && sel.any((e) => e.isChord) ? () => s.separateSelectedFromChord(voice: ed.voice) : null,
+              key: 'edit-separate-chord'),
+          PopupMenuButton<int>(
+            key: const ValueKey('edit-move-voice'),
+            tooltip: 'Move to Voice',
+            enabled: can && sel.isNotEmpty,
+            icon: const Icon(Icons.swap_vert, size: 18),
+            itemBuilder: (_) => [
+              for (var k = 1; k <= kEditorVoiceCount; k++) PopupMenuItem(value: k, child: Text('Move to Voice $k')),
+              const PopupMenuDivider(),
+              const PopupMenuItem(value: 0, child: Text('Automatic Voice')),
+            ],
+            onSelected: (v) => s.moveSelectedToVoice(v == 0 ? null : v),
+          ),
+          btn(s.preview.config.colorVoices ? Icons.format_color_fill : Icons.format_color_reset,
+              s.preview.config.colorVoices ? 'Hide Voice Colors' : 'Show Voice Colors',
+              s.preview.result == null ? null : () => s.setShowVoiceColors(!s.preview.config.colorVoices),
+              key: 'edit-voice-colors'),
+          sep(),
           // Step 16.9: staff lines.
           btn(Icons.playlist_add, 'Insert Staff Line…',
               can && s.staffLinePage(StaffLinePosition.start) != null
@@ -277,6 +325,10 @@ class MusicInspector extends StatelessWidget {
         ('Accidental',
             mixed(notes, (e) => AccidentalChoice.ofWritten(e.writtenAccidental)?.label ?? 'From context')),
       ('Duration', mixed(events, (e) => e.durationLabel)),
+      ('Voice', mixed(events, (e) => e.voice == null ? 'Unknown' : rhythmSummary(e).split(' · ').first)),
+      ('Onset', mixed(events, (e) => e.onset == null ? 'Unknown' : '${e.onset} beats')),
+      if (notes.isNotEmpty)
+        ('Chord', mixed(notes, (e) => e.isChord ? '${e.chordMembers.length} notes (${e.chordSource})' : 'No')),
       ('Staff', mixed(events, (e) => '${e.staffIndex + 1}')),
       ('Measure', mixed(events, (e) => '${e.measureIndex}')),
       ('Clef', mixed(events, (e) => e.clef ?? 'Unknown')),
@@ -346,6 +398,17 @@ Future<void> showScoreContextMenu(BuildContext context, AppState s, Offset globa
       PopupMenuItem(value: 'before', enabled: one != null, child: const Text('Insert Before')),
       PopupMenuItem(value: 'after', enabled: one != null, child: const Text('Insert After')),
       const PopupMenuDivider(),
+      // Step 17: chords and voices.
+      PopupMenuItem(value: 'add-chord', enabled: s.chordAnchor != null, child: const Text('Add Note to Chord')),
+      PopupMenuItem(value: 'create-chord', enabled: chordProblem(sel) == null, child: const Text('Create Chord')),
+      PopupMenuItem(value: 'select-chord', enabled: sel.any((e) => e.isChord), child: const Text('Select Chord')),
+      PopupMenuItem(
+          value: 'separate', enabled: sel.any((e) => e.isChord), child: const Text('Separate from Chord')),
+      for (var k = 1; k <= kEditorVoiceCount; k++)
+        PopupMenuItem(value: 'voice-$k', child: Text('Move to Voice $k')),
+      const PopupMenuItem(value: 'voice-auto', child: Text('Automatic Voice')),
+      if (one?.voice != null) PopupMenuItem(value: 'select-voice', child: Text('Select Voice ${one!.voice}')),
+      const PopupMenuDivider(),
       const PopupMenuItem(value: 'delete', child: Text('Delete')),
       const PopupMenuItem(value: 'verify', child: Text('Verify')),
       const PopupMenuItem(value: 'restore', child: Text('Restore Automatic Recognition')),
@@ -386,6 +449,21 @@ Future<void> showScoreContextMenu(BuildContext context, AppState s, Offset globa
               accidental: ed.accidental,
               after: choice == 'after' ? e.id : null,
               before: choice == 'before' ? e.id : null));
+    case 'add-chord':
+      ed.setTool(ScoreTool.addToChord);
+      s.correctionMessage = 'Click the pitch to add to the chord (Esc or Select tool to finish).';
+    case 'create-chord':
+      s.createChordFromSelection();
+    case 'select-chord':
+      s.selectChordOfSelection();
+    case 'separate':
+      s.separateSelectedFromChord(voice: ed.voice);
+    case 'voice-auto':
+      s.moveSelectedToVoice(null);
+    case 'select-voice':
+      s.selectVoice(one!.voice!);
+    case final v when v.startsWith('voice-'):
+      s.moveSelectedToVoice(int.parse(v.substring(6)));
     case 'delete':
       s.deleteSelectedEvents();
     case 'verify':

@@ -39,6 +39,7 @@ add_library(navasync_core
   src/recognition/pitch/pitch_overlay.cpp
   src/recognition/dot/augmentation_dots.cpp
   src/recognition/duration/duration.cpp
+  src/recognition/voice/voices.cpp
   src/recognition/duration/duration_export.cpp
   src/notation/musicxml.cpp
   src/notation/score_renderer.cpp

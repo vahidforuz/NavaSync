@@ -78,7 +78,7 @@ target_link_libraries(navasync-evaluate PRIVATE navasync_test_support navasync_w
 # C ABI tests: link the shared library and use only its public header, like
 # the Dart FFI bindings do.
 if(TARGET navasync_c)
-  add_executable(navasync_capi_tests capi/test_c_api.cpp capi/test_staff_lines.cpp)
+  add_executable(navasync_capi_tests capi/test_c_api.cpp capi/test_staff_lines.cpp capi/test_polyphony.cpp)
   target_link_libraries(navasync_capi_tests PRIVATE navasync_c navasync_test_support GTest::gtest
                         GTest::gtest_main navasync_warnings)
   gtest_discover_tests(navasync_capi_tests DISCOVERY_TIMEOUT 60 PROPERTIES LABELS navasync_capi_tests)

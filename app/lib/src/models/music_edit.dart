@@ -95,6 +95,18 @@ class EditableEvent {
     this.pitchStatus = '',
     this.durationStatus = '',
     this.warnings = const [],
+    this.voice,
+    this.onset,
+    this.eventId,
+    this.chordId,
+    this.chordMembers = const [],
+    this.chordSource = '',
+    this.chordConfidence = 0,
+    this.voiceSource = '',
+    this.voiceConfidence = 0,
+    this.voiceAmbiguous = false,
+    this.manualVoice = false,
+    this.stemDirection = 0,
   });
 
   factory EditableEvent.fromJson(Map<String, dynamic> j) {
@@ -127,6 +139,18 @@ class EditableEvent {
       pitchStatus: j['pitch_status'] as String? ?? '',
       durationStatus: j['duration_status'] as String? ?? '',
       warnings: [for (final w in j['warnings'] as List<dynamic>? ?? const []) w.toString()],
+      voice: (j['voice'] as num?)?.toInt(),
+      onset: j['onset'] as String?,
+      eventId: j['event_id'] as String?,
+      chordId: j['chord_id'] as String?,
+      chordMembers: [for (final m in j['chord_members'] as List<dynamic>? ?? const []) m.toString()],
+      chordSource: j['chord_source'] as String? ?? '',
+      chordConfidence: (j['chord_confidence'] as num?)?.toDouble() ?? 0,
+      voiceSource: j['voice_source'] as String? ?? '',
+      voiceConfidence: (j['voice_confidence'] as num?)?.toDouble() ?? 0,
+      voiceAmbiguous: j['voice_ambiguous'] as bool? ?? false,
+      manualVoice: j['manual_voice'] as bool? ?? false,
+      stemDirection: (j['stem_direction'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -157,6 +181,42 @@ class EditableEvent {
   final String pitchStatus;
   final String durationStatus;
   final List<String> warnings;
+
+  // Step 17: rhythmic event (engine reconstruction).
+  /// Voice (1, 2, ...); null when the event has no measure.
+  final int? voice;
+  /// Onset from the measure start in quarter notes ("3/2"); null: unknown.
+  final String? onset;
+  /// The rhythmic event (chord or single note/rest) holding this one.
+  final String? eventId;
+  /// Set for members of a chord (2+ notes); the same for all members.
+  final String? chordId;
+  /// Ids of every member of the chord (this one included).
+  final List<String> chordMembers;
+  /// stem | manual | alignment ('' for a single note).
+  final String chordSource;
+  final double chordConfidence;
+  /// single | stem | beam | pitch | rest_position | overlap | manual
+  final String voiceSource;
+  final double voiceConfidence;
+  final bool voiceAmbiguous;
+  /// The user chose the voice.
+  final bool manualVoice;
+  /// +1 up, -1 down, 0 none.
+  final int stemDirection;
+
+  bool get isChord => chordId != null && chordMembers.length >= 2;
+
+  /// The onset as a number of quarter notes (for display and ordering).
+  double? get onsetValue {
+    final o = onset;
+    if (o == null) return null;
+    final parts = o.split('/');
+    final n = num.tryParse(parts[0]);
+    final d = parts.length > 1 ? num.tryParse(parts[1]) : 1;
+    if (n == null || d == null || d == 0) return null;
+    return n / d;
+  }
 
   bool get isNote => kind == 'note';
   bool get isRest => kind == 'rest';
@@ -208,6 +268,7 @@ abstract final class MusicEditRequests {
     AccidentalChoice accidental = AccidentalChoice.context,
     String? after,
     String? before,
+    int? voice,
   }) =>
       {
         'op': 'insert_note',
@@ -219,6 +280,7 @@ abstract final class MusicEditRequests {
         'accidental': accidental.engineName,
         'after': ?after,
         'before': ?before,
+        'voice': ?voice,
       };
 
   static Map<String, dynamic> insertRest({
@@ -229,8 +291,10 @@ abstract final class MusicEditRequests {
     bool fullMeasure = false,
     String? after,
     String? before,
+    int? voice,
   }) =>
       {
+        'voice': ?voice,
         'op': 'insert_rest',
         'staff': staff,
         'measure_id': measureId,
@@ -302,6 +366,24 @@ abstract final class MusicEditRequests {
           'dots': ?dots,
         },
       };
+
+  // --- Step 17: chords and voices ---
+
+  /// A new note at [position] in the chord of note [event] (same onset and duration).
+  static Map<String, dynamic> addToChord(String event, int position,
+          {AccidentalChoice accidental = AccidentalChoice.context}) =>
+      {'op': 'add_to_chord', 'event': event, 'position': position, 'accidental': accidental.engineName};
+
+  /// Merges notes of one staff and measure with one duration into a chord.
+  static Map<String, dynamic> makeChord(Iterable<String> ids) => {'op': 'make_chord', 'events': ids.toList()};
+
+  /// Takes notes out of their chord, optionally into [voice].
+  static Map<String, dynamic> separateFromChord(Iterable<String> ids, {int? voice}) =>
+      {'op': 'separate_from_chord', 'events': ids.toList(), 'voice': ?voice};
+
+  /// Moves notes (whole chords), and rests to [voice]; null: automatic voice.
+  static Map<String, dynamic> setVoice(Iterable<String> ids, int? voice) =>
+      {'op': 'set_voice', 'events': ids.toList(), 'voice': voice};
 
   static Map<String, dynamic> verify(Iterable<String> ids) => {'op': 'verify', 'events': ids.toList()};
   static Map<String, dynamic> restore(Iterable<String> ids) => {'op': 'restore', 'events': ids.toList()};
@@ -546,4 +628,66 @@ class MeasureDiagnostic {
   final String message;
 
   bool get isProblem => message.isNotEmpty;
+}
+
+// --- Step 17: voice and chord selection (pure) ---
+
+/// Voices offered by the editor (the engine accepts more; see kMaxVoiceNumber).
+const int kEditorVoiceCount = 4;
+
+/// The voice filter of the editing toolbar: null = All Voices.
+String voiceFilterLabel(int? voice) => voice == null ? 'All Voices' : 'Voice $voice';
+
+/// [ids] extended with every member of their chords.
+List<String> expandToChords(Iterable<String> ids, List<EditableEvent> events) {
+  final byId = {for (final e in events) e.id: e};
+  final out = <String>[];
+  final seen = <String>{};
+  for (final id in ids) {
+    final e = byId[id];
+    final members = e != null && e.isChord ? e.chordMembers : [id];
+    for (final m in members) {
+      if (seen.add(m)) out.add(m);
+    }
+  }
+  return out;
+}
+
+/// Events of [voice] (all voices when null), optionally limited to one
+/// staff and measure, in score order.
+List<String> eventsOfVoice(List<EditableEvent> events, int? voice, {int? staff, String? measureId}) => [
+      for (final e in events)
+        if ((voice == null || e.voice == voice) &&
+            (staff == null || e.staffIndex == staff) &&
+            (measureId == null || e.measureId == measureId))
+          e.id,
+    ];
+
+/// Whether the selected events can form one chord: two or more notes of one
+/// staff and measure with one written duration.
+String? chordProblem(List<EditableEvent> selected) {
+  final notes = selected.where((e) => e.isNote).toList();
+  if (notes.length < 2) return 'Select two or more notes.';
+  if (notes.length != selected.length) return 'Rests cannot be part of a chord.';
+  final first = notes.first;
+  for (final n in notes) {
+    if (n.staffIndex != first.staffIndex || n.measureId != first.measureId) {
+      return 'Chord notes must be on one staff in one measure.';
+    }
+    if (n.type != first.type || n.dots != first.dots || n.tuplet != first.tuplet) {
+      return 'Give the notes one duration first.';
+    }
+  }
+  if (notes.every((n) => n.isChord && n.chordId == first.chordId)) return 'These notes already form a chord.';
+  return null;
+}
+
+/// "Voice 2 · onset 3/2 · chord of 3" for the inspector.
+String rhythmSummary(EditableEvent e) {
+  final parts = <String>[
+    if (e.voice != null) 'Voice ${e.voice}${e.manualVoice ? ' (set by hand)' : e.voiceAmbiguous ? ' (uncertain)' : ''}',
+    if (e.onset != null) 'onset ${e.onset} beats',
+    if (e.isChord) 'chord of ${e.chordMembers.length}',
+  ];
+  return parts.join(' · ');
 }

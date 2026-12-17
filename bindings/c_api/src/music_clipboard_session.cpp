@@ -47,7 +47,27 @@ struct ClipEvent {
   int page = 0;             // source page (orders passages from several pages)
   double x = 0;             // order inside the measure
   std::optional<int> chord;  // chord group inside the clipboard
+  // Step 17: voice (0: one voice, automatic) and onset in its measure.
+  int voice = 0;
+  std::optional<Rational> onset;
 };
+
+std::optional<Rational> parseRationalText(const std::string& t) {
+  const auto slash = t.find('/');
+  try {
+    if (slash == std::string::npos) return Rational::make(std::stoll(t), 1);
+    return Rational::make(std::stoll(t.substr(0, slash)), std::stoll(t.substr(slash + 1)));
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+/// Effective length of a clipboard event (quarters).
+std::optional<Rational> clipLength(const ClipEvent& e) {
+  auto d = dottedDuration(baseDuration(e.type), e.dots);
+  if (d && e.tuplet) d = tupletDuration(*d, *e.tuplet);
+  return d;
+}
 
 std::optional<SymbolId> clipEventId(const std::string& text) {
   auto id = SymbolId::parse(text);
@@ -101,6 +121,12 @@ std::string clipboardJson(const std::vector<ClipEvent>& events, int page) {
     w.key("chord");
     if (e.chord) w.value(static_cast<std::int64_t>(*e.chord));
     else w.null();
+    w.key("voice");
+    if (e.voice > 0) w.value(static_cast<std::int64_t>(e.voice));
+    else w.null();
+    w.key("onset");
+    if (e.onset) w.value(e.onset->str());
+    else w.null();
     w.endObject();
   }
   w.endArray();
@@ -149,6 +175,14 @@ Result<std::vector<ClipEvent>> parseClipboard(const JsonValue& j) {
     e.page = v["page"].asInt(0);
     e.x = v["x"].asNumber(0);
     if (v["chord"].isNumber()) e.chord = v["chord"].asInt(0);
+    if (v["voice"].isNumber()) {
+      e.voice = v["voice"].asInt(0);
+      if (e.voice < 1 || e.voice > kMaxVoiceNumber) return bad(where + ": voice must be 1.." + std::to_string(kMaxVoiceNumber));
+    }
+    if (v["onset"].isString()) {
+      e.onset = parseRationalText(v["onset"].asString());
+      if (!e.onset || e.onset->num < 0) return bad(where + ": invalid onset");
+    }
     out.push_back(e);
   }
   if (out.empty()) return bad("the clipboard is empty");
@@ -229,6 +263,7 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
   auto copyEvents = [&](const JsonValue& list) -> Result<std::vector<ClipEvent>> {
     std::vector<ClipEvent> out;
     std::map<SymbolId, int> chordIds;
+    std::map<std::string, int> eventChords;
     std::set<SymbolId> seen;
     for (const auto& v : list.items()) {
       const auto id = clipEventId(v.asString());
@@ -250,13 +285,25 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
         e.measure = n->logical_measure_index;
         e.staff = staffInSystem(n->staff_index);
         e.x = n->center.x;
-        std::optional<SymbolId> key;
-        if (n->duration->stem && headsOfStem[*n->duration->stem] >= 2) key = n->duration->stem;
-        else key = eventChordKey(graph, n->notehead);
-        if (key) {
-          auto [it, fresh] = chordIds.try_emplace(*key, static_cast<int>(chordIds.size()) + 1);
-          (void)fresh;
-          e.chord = it->second;
+        // Step 17: the reconstructed chord (stem, manual group or aligned
+        // stemless heads), voice and onset.
+        if (const RhythmicEvent* ev = rests.eventOfSymbol(*id)) {
+          if (ev->isChord()) {
+            auto [it, fresh] = eventChords.try_emplace(ev->id, static_cast<int>(eventChords.size()) + 1);
+            (void)fresh;
+            e.chord = it->second;
+          }
+          if (ev->voice_source != "single") e.voice = ev->voice;
+          e.onset = ev->onset;
+        } else {
+          std::optional<SymbolId> key;
+          if (n->duration->stem && headsOfStem[*n->duration->stem] >= 2) key = n->duration->stem;
+          else key = eventChordKey(graph, n->notehead);
+          if (key) {
+            auto [it, fresh] = chordIds.try_emplace(*key, static_cast<int>(chordIds.size()) + 1000);
+            (void)fresh;
+            e.chord = it->second;
+          }
         }
       } else if (const InterpretedRest* r = rests.findRest(*id)) {
         if (r->duration.multi_measure_count) return bad(id->str() + " is a multi-measure rest: it cannot be copied");
@@ -271,6 +318,10 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
         e.measure = r->logical_measure_index;
         e.staff = staffInSystem(r->staff_index);
         e.x = r->center.x;
+        if (const RhythmicEvent* ev = rests.eventOfSymbol(*id)) {
+          if (ev->voice_source != "single") e.voice = ev->voice;
+          e.onset = ev->onset;
+        }
       } else {
         return bad("unknown or deleted event " + id->str());
       }
@@ -426,7 +477,7 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
     }
     int nextChord = 1;
     for (const auto& s : draft.graph().symbols()) {
-      if (s.type != SymbolType::kMusicalEvent) continue;
+      // Inserted (16.7) and manual (17, on any notehead) chord groups.
       for (const auto& [k, v] : s.attributes) {
         if (k == kEventChordAttr) nextChord = std::max(nextChord, static_cast<int>(std::lround(v)) + 1);
       }
@@ -456,8 +507,26 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
         ghi = xs.front();  // later measures: at their start
       }
       const Staff* st = staffOf(staff);
+      // Step 17: several voices are placed by onset, so simultaneous events
+      // of different voices share their position (and their onset).
+      bool byOnset = true, voices = false;
+      Rational span = Rational::integer(0);
+      for (const auto& sl : slots) {
+        const ClipEvent& e = clip[sl.front()];
+        voices = voices || e.voice > 0;
+        const auto len = clipLength(e);
+        if (!e.onset || !len) {
+          byOnset = false;
+          continue;
+        }
+        if (const auto end = e.onset->plus(*len); end && span < *end) span = *end;
+      }
+      byOnset = byOnset && voices && span.num > 0;
       for (std::size_t si = 0; si < slots.size(); ++si) {
-        const double x = glo + (ghi - glo) * static_cast<double>(si + 1) / static_cast<double>(slots.size() + 1);
+        double x = glo + (ghi - glo) * static_cast<double>(si + 1) / static_cast<double>(slots.size() + 1);
+        if (byOnset) {
+          x = glo + (ghi - glo) * (0.05 + 0.9 * clip[slots[si].front()].onset->value() / span.value());
+        }
         for (std::size_t idx : slots[si]) {
           const ClipEvent& e = clip[idx];
           const MusicalContext* c = ctx.contextAt(static_cast<std::size_t>(page), staff, m->id, x);
@@ -486,6 +555,7 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
           }
           const auto da = durationOverrideAttributes(e.type, e.dots, e.tuplet, e.full_measure, false);
           attrs.insert(attrs.end(), da.begin(), da.end());
+          if (e.voice > 0) attrs.emplace_back(std::string(kVoiceAttr), e.voice);
           MusicalSymbol s;
           s.type = SymbolType::kMusicalEvent;
           s.subtype = e.note ? "note" : "rest";

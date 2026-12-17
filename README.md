@@ -76,8 +76,16 @@ application through a C ABI and Dart FFI.
 > natively and in pure Dart; the graphical interaction is not yet verified.
 > See `docs/STEP_16_9_STAFF_LINE_INSERTION.md`.
 >
-> Voices, ties, tuplet recognition and audio synchronisation are out of scope
-> so far.
+> Step 17 recognises chords (shared stems, aligned stemless heads) and splits
+> simultaneous music into voices with exact per-voice onsets. Each voice is
+> checked against the meter on its own. Chord and voice editing (Add Note to
+> Chord, Create Chord, Separate from Chord, Move to Voice, a voice selector
+> and voice colours) is available, and MusicXML is written with `<chord/>`,
+> `<voice>`, `<backup>` and `<forward>`. The feature is tested natively and in
+> pure Dart; the graphical interaction is not yet verified. See
+> `docs/STEP_17_CHORDS_POLYPHONY.md`.
+>
+> Ties, tuplet recognition and audio synchronisation are out of scope so far.
 
 ## Status
 
@@ -100,6 +108,7 @@ application through a C ABI and Dart FFI.
 | 16.6 | Interactive musical note editing in the digital score | `feature/16.6-interactive-note-editing` |
 | 16.7 | Musical clipboard and score layout control | `feature/16.7-clipboard-score-layout` |
 | 16.9 | Inserting empty staff lines | `feature/16.9-staff-line-insertion` |
+| 17 | Chord recognition, multi-note editing and polyphony | `feature/17-chords-polyphony` |
 
 See [docs/architecture.md](docs/architecture.md) for the design,
 [docs/recognition.md](docs/recognition.md) for symbol recognition,

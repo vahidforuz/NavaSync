@@ -585,6 +585,7 @@ extension MusicEditOps on AppState {
               fullMeasure: ed.fullMeasureRest,
               after: a.after,
               before: a.before,
+              voice: ed.voice,
             )
           : MusicEditRequests.insertNote(
               staff: slot.staffIndex,
@@ -595,8 +596,96 @@ extension MusicEditOps on AppState {
               accidental: ed.accidental,
               after: a.after,
               before: a.before,
+              voice: ed.voice,
             ),
     );
+  }
+
+  // --- Step 17: chords and voices ------------------------------------------------
+
+  /// The note the Add Note to Chord tool builds on: the single selected note,
+  /// or any member when one whole chord is selected.
+  EditableEvent? get chordAnchor {
+    final sel = selectedMusicEvents.where((e) => e.isNote).toList();
+    if (sel.isEmpty) return null;
+    if (sel.length == 1) return sel.single;
+    final chord = sel.first.chordId;
+    return chord != null && sel.every((e) => e.chordId == chord) ? sel.first : null;
+  }
+
+  /// Adds a note at [position] on [slot] to the chord of [chordAnchor].
+  MusicEditResult? addNoteToChordAt(StaffSlot slot, int position) {
+    final a = chordAnchor;
+    if (a == null) {
+      _feedback('Select one note (or one chord) first, then click the pitch to add.', error: true);
+      notifyListeners();
+      return null;
+    }
+    if (slot.sourcePage != currentPage || slot.staffIndex != a.staffIndex || slot.measureId != a.measureId) {
+      _feedback('Click on the staff and measure of the selected note to add to its chord.', error: true);
+      notifyListeners();
+      return null;
+    }
+    return musicEdit(MusicEditRequests.addToChord(a.id, position, accidental: scoreEditor.accidental));
+  }
+
+  /// Extends the selection to whole chords.
+  void selectChordOfSelection() {
+    final ids = expandToChords(selection, musicEvents);
+    if (ids.isEmpty) return;
+    selectMany(ids);
+  }
+
+  /// Selects every note and rest of [voice] (the toolbar's voice when null)
+  /// on this page, or in the measure of the selection when [measureOnly].
+  void selectVoice(int voice, {bool measureOnly = false}) {
+    final first = selectedMusicEvents.firstOrNull;
+    final ids = eventsOfVoice(musicEvents, voice,
+        staff: measureOnly ? first?.staffIndex : null, measureId: measureOnly ? first?.measureId : null);
+    if (ids.isEmpty) {
+      _feedback('No notes or rests in voice $voice${measureOnly ? ' in this measure' : ' on this page'}.');
+      notifyListeners();
+      return;
+    }
+    selectMany(ids);
+  }
+
+  /// Makes one chord of the selected notes.
+  MusicEditResult? createChordFromSelection() {
+    final problem = chordProblem(selectedMusicEvents);
+    if (problem != null) {
+      _feedback(problem, error: true);
+      notifyListeners();
+      return null;
+    }
+    return musicEdit(MusicEditRequests.makeChord(selection));
+  }
+
+  /// Takes the selected chord notes out of their chord (into [voice] if given).
+  MusicEditResult? separateSelectedFromChord({int? voice}) {
+    final ids = [for (final e in selectedMusicEvents) if (e.isChord) e.id];
+    if (ids.isEmpty) {
+      _feedback('Select notes that belong to a chord.', error: true);
+      notifyListeners();
+      return null;
+    }
+    return musicEdit(MusicEditRequests.separateFromChord(ids, voice: voice));
+  }
+
+  /// Moves the selection (whole chords) to [voice]; null: automatic voice.
+  MusicEditResult? moveSelectedToVoice(int? voice) {
+    if (selection.isEmpty) return null;
+    final keep = [...selection];
+    final r = musicEdit(MusicEditRequests.setVoice(selection, voice));
+    if (r != null) selectMany(keep);
+    return r;
+  }
+
+  /// Voice colours in the digital score (an editing aid; exports stay black).
+  void setShowVoiceColors(bool v) {
+    scoreEditor.setShowVoiceColors(v);
+    preview.setConfig(preview.config.copyWith(colorVoices: v));
+    _scheduleScoreRegeneration();
   }
 
   // --- Step 16.9: inserted staff lines -------------------------------------------

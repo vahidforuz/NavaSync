@@ -191,7 +191,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     switch (ed.tool) {
       case ScoreTool.pan:
         return;
-      case ScoreTool.insertNote || ScoreTool.insertRest:
+      case ScoreTool.insertNote || ScoreTool.insertRest || ScoreTool.addToChord:
         _insertDown = e.localPosition;
       case ScoreTool.select:
         if (hit == null) {
@@ -247,7 +247,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
           problem: slot == null ? null : s.validatePasteAt(slot, e.localPosition.dx));
       return;
     }
-    if (ed.tool == ScoreTool.insertNote || ed.tool == ScoreTool.insertRest) {
+    if (ed.tool.inserts) {
       final slot = slotAt(
         s.staffSlots(pv.page),
         pv.page,
@@ -334,6 +334,10 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         s.scoreEditor.moveGhost(null, 0, 0);
         return;
       }
+      if (ed.tool == ScoreTool.addToChord) {
+        s.addNoteToChordAt(slot, clampPosition(slot.positionAt(e.localPosition.dy)));
+        return;
+      }
       s.insertAt(
         slot,
         e.localPosition.dx,
@@ -364,6 +368,8 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     if (k == LogicalKeyboardKey.escape) {
       if (s.scoreEditor.placingPaste) {
         s.scoreEditor.cancelPaste();
+      } else if (s.scoreEditor.tool == ScoreTool.addToChord) {
+        s.scoreEditor.setTool(ScoreTool.select);
       } else if (s.scoreEditor.dragActive) {
         _dragArmed = false;
         s.scoreEditor.cancelDrag();
@@ -1000,7 +1006,8 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
                       cursor: switch (s.scoreEditor.tool) {
                         ScoreTool.pan => SystemMouseCursors.grab,
                         ScoreTool.insertNote ||
-                        ScoreTool.insertRest => SystemMouseCursors.precise,
+                        ScoreTool.insertRest ||
+                        ScoreTool.addToChord => SystemMouseCursors.precise,
                         ScoreTool.select =>
                           s.scoreEditor.dragActive
                               ? SystemMouseCursors.resizeUpDown
@@ -1137,7 +1144,7 @@ _EditOverlay _editOverlay(AppState s, SvgScene scene) {
   }
   final g = ed.ghostSlot;
   if (g != null &&
-      (ed.tool == ScoreTool.insertNote || ed.tool == ScoreTool.insertRest) &&
+      ed.tool.inserts &&
       g.renderedPage == pv.page) {
     final rest = ed.tool == ScoreTool.insertRest;
     final ev = s.musicEvents

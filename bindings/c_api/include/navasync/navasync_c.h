@@ -491,7 +491,21 @@ NS_API ns_status ns_session_duration_correction(ns_session* session, int32_t pag
      delete_measure {system, measure_id, confirm} (one measure remains);
      set_system_context {system, clefs, fifths, time} (null = inherited).
    Pitch is absolute (C4 stays C4 in any clef); no onsets or voices are
-   invented. */
+   invented.
+   Step 17 (additive, ABI unchanged) — chords and voices. list adds per
+   event: voice (1..), onset ("3/2" quarter notes from the measure start),
+   event_id, chord_id (null for single notes), chord_members [ids, lowest
+   pitch first], chord_source (stem | manual | alignment), chord_confidence,
+   voice_source (single | stem | beam | pitch | rest_position | overlap |
+   manual), voice_confidence, voice_ambiguous, manual_voice, stem_direction.
+   insert_note / insert_rest accept "voice"; set_duration on a chord member
+   changes the whole chord. New ops (one undo step each):
+     add_to_chord {event, position | step+octave, accidental} → a note with
+         the event's onset, duration and voice (duplicate pitches refused);
+     make_chord {events} (notes of one staff and measure, one duration);
+     separate_from_chord {events, voice (optional)};
+     set_voice {events, voice (1..16) | null = automatic} (whole chords move).
+   The clipboard keeps voice and onset; paste restores them. */
 NS_API ns_status ns_session_music_edit(ns_session* session, int32_t page, const char* request_json,
                                        char** result_json);
 

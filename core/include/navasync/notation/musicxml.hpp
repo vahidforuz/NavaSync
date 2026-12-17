@@ -99,7 +99,13 @@ struct MusicXmlOptions {
   /// Unset: the scanned systems are written as before (and the renderer
   /// lays out automatically).
   std::optional<ScoreLayout> layout;
+  /// Step 17: colour notes and rests by voice (editing aid; off for exports).
+  /// Replaces the provisional colour when set.
+  bool voice_colors = false;
 };
+
+/// Step 17: colour of a voice in the voice-colour mode (1, 2, ... cycling).
+std::string voiceColor(int voice);
 
 /// Why an event or staff-measure was not exported.
 struct MusicXmlOmission {

@@ -207,6 +207,7 @@ class RenderConfig {
     this.omissionMarks = false,
     this.colorProvisional = true,
     this.layout = ScoreLayoutConfig.automatic,
+    this.colorVoices = false,
   });
 
   final String policy; // draft | strict
@@ -229,7 +230,13 @@ class RenderConfig {
   final bool colorProvisional;
   final ScoreLayoutConfig layout;
 
-  RenderConfig copyWith({String? policy, bool? omissionMarks, bool? colorProvisional, ScoreLayoutConfig? layout}) => RenderConfig(
+  /// Step 17: colour notes and rests by voice (editing aid; replaces the
+  /// provisional colour while on).
+  final bool colorVoices;
+
+  RenderConfig copyWith(
+          {String? policy, bool? omissionMarks, bool? colorProvisional, ScoreLayoutConfig? layout, bool? colorVoices}) =>
+      RenderConfig(
         policy: policy ?? this.policy,
         title: title,
         pageWidth: pageWidth,
@@ -243,6 +250,7 @@ class RenderConfig {
         omissionMarks: omissionMarks ?? this.omissionMarks,
         colorProvisional: colorProvisional ?? this.colorProvisional,
         layout: layout ?? this.layout,
+        colorVoices: colorVoices ?? this.colorVoices,
       );
 
   /// Null when valid, otherwise the reason (same bounds as the engine).
@@ -277,6 +285,7 @@ class RenderConfig {
     'omission_marks': omissionMarks,
     'color_provisional': colorProvisional,
     'layout': ?layout.toRequest(),
+    if (colorVoices) 'color_voices': true,
   };
 }
 
