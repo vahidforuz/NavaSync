@@ -21,6 +21,7 @@ import '../models/recognition.dart';
 import '../models/signatures.dart';
 import '../models/staff_lines.dart';
 import '../geometry/geometry_guard.dart';
+import '../metronome/metronome_controller.dart';
 import 'annotations.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
@@ -139,6 +140,7 @@ class AppState extends ChangeNotifier {
   /// Step 16.6: interaction state of the digital score editor.
   final ScoreEditController scoreEditor = ScoreEditController();
   final AnnotationController annotations = AnnotationController();
+  final MetronomeController metronome = MetronomeController();
   int _lastAnnotationRevision = 0;
   void _annotationChanged() {
     if (_lastAnnotationRevision != annotations.contentRevision) {
@@ -147,8 +149,10 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
   }
+
   List<EditableEvent>? _musicEvents;
   String? _musicEventsKey;
+
   /// Step 16.9: staff lines per scanned page, by recognition revision.
   final Map<int, List<StaffLineSystem>> _staffLines = {};
   String? _staffLinesRevision;
@@ -1755,7 +1759,9 @@ class AppState extends ChangeNotifier {
     warnings.addAll(annotations.loadWarnings);
     if (!sameDocument && annotations.items.isNotEmpty) {
       annotations.setVisible(false);
-      warnings.add('Annotations were preserved but hidden because the score document changed.');
+      warnings.add(
+        'Annotations were preserved but hidden because the score document changed.',
+      );
     }
     final cp = project.workspace['current_page'];
     currentPage = cp is int ? cp.clamp(0, pageCount - 1) : 0;
@@ -1863,6 +1869,7 @@ class AppState extends ChangeNotifier {
     scoreEditor.dispose();
     annotations.removeListener(_annotationChanged);
     annotations.dispose();
+    metronome.dispose();
     transform.dispose();
     final e = _engine;
     _engine = null;

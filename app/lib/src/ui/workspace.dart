@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/pipeline.dart';
+import '../metronome/metronome_panel.dart';
 import '../state/app_state.dart';
 import '../state/correction.dart';
 import 'actions.dart';
@@ -33,7 +34,11 @@ class _WorkspaceState extends State<Workspace> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: _onExitRequested,
+      onPause: () => AppScope.read(context).metronome.stop(),
+      onHide: () => AppScope.read(context).metronome.stop(),
+    );
   }
 
   @override
@@ -46,6 +51,7 @@ class _WorkspaceState extends State<Workspace> {
   Future<AppExitResponse> _onExitRequested() async {
     if (!mounted) return AppExitResponse.exit;
     final ok = await AppCommands(context).confirmDiscard('Quit NavaSync');
+    if (ok) AppScope.read(context).metronome.disposeNative();
     return ok ? AppExitResponse.exit : AppExitResponse.cancel;
   }
 
@@ -69,9 +75,19 @@ class _WorkspaceState extends State<Workspace> {
               children: [
                 AppMenuBar(commands: cmd),
                 const Divider(height: 1),
-                MainToolbar(commands: cmd),
+                ListenableBuilder(
+                  listenable: s.metronome,
+                  builder: (context, _) => MainToolbar(commands: cmd),
+                ),
                 const Divider(height: 1),
-                if (s.correcting && s.hasDocument) ...[const CorrectionToolbar(), const Divider(height: 1)],
+                ListenableBuilder(
+                  listenable: s.metronome,
+                  builder: (context, _) => MetronomePanel(),
+                ),
+                if (s.correcting && s.hasDocument) ...[
+                  const CorrectionToolbar(),
+                  const Divider(height: 1),
+                ],
                 Expanded(child: _Body(state: s)),
                 StatusBar(state: s),
               ],
@@ -83,77 +99,120 @@ class _WorkspaceState extends State<Workspace> {
   }
 }
 
-Map<ShortcutActivator, VoidCallback> buildShortcuts(AppCommands cmd, AppState s) => {
-      const SingleActivator(LogicalKeyboardKey.keyO, control: true): cmd.openDocument,
-      const SingleActivator(LogicalKeyboardKey.keyW, control: true): cmd.closeDocument,
-      const SingleActivator(LogicalKeyboardKey.keyO, control: true, shift: true): cmd.openProject,
-      const SingleActivator(LogicalKeyboardKey.keyS, control: true): cmd.saveProject,
-      const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true): () => cmd.saveProject(saveAs: true),
-      const SingleActivator(LogicalKeyboardKey.f5): cmd.runPage,
-      const SingleActivator(LogicalKeyboardKey.f5, shift: true): cmd.runAll,
-      const SingleActivator(LogicalKeyboardKey.escape): () => s.running
-          ? cmd.stop()
-          : s.correcting
-              ? s.cancelCorrectionOperation()
-              : s.clearSelection(),
-      // Confirm the symbol being added.
-      if (s.draft != null) const SingleActivator(LogicalKeyboardKey.enter): () => s.confirmDraft(),
-      if (s.draft == null && s.regionResult != null)
-        const SingleActivator(LogicalKeyboardKey.enter): () => s.applyRegionCandidates(),
-      if (s.correcting) ...{
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): s.undoCorrection,
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): s.redoCorrection,
-        const SingleActivator(LogicalKeyboardKey.keyY, control: true): s.redoCorrection,
-        if (s.selection.isNotEmpty && s.draft == null) ...{
-          const SingleActivator(LogicalKeyboardKey.delete): () => s.deleteSymbols(s.selection.toList()),
-          const SingleActivator(LogicalKeyboardKey.backspace): () => s.deleteSymbols(s.selection.toList()),
-          // Nudge the selection by one pixel (Shift: ten) on the processed page.
-          for (final (key, d) in const [
-            (LogicalKeyboardKey.arrowLeft, Offset(-1, 0)),
-            (LogicalKeyboardKey.arrowRight, Offset(1, 0)),
-            (LogicalKeyboardKey.arrowUp, Offset(0, -1)),
-            (LogicalKeyboardKey.arrowDown, Offset(0, 1)),
-          ]) ...{
-            SingleActivator(key): () => s.moveSymbols(s.selection.toList(), d, CoordinateSpace.processed),
-            SingleActivator(key, shift: true): () => s.moveSymbols(s.selection.toList(), d * 10, CoordinateSpace.processed),
-          },
-        },
+Map<ShortcutActivator, VoidCallback> buildShortcuts(
+  AppCommands cmd,
+  AppState s,
+) => {
+  const SingleActivator(LogicalKeyboardKey.keyO, control: true):
+      cmd.openDocument,
+  const SingleActivator(LogicalKeyboardKey.keyW, control: true):
+      cmd.closeDocument,
+  const SingleActivator(LogicalKeyboardKey.keyO, control: true, shift: true):
+      cmd.openProject,
+  const SingleActivator(LogicalKeyboardKey.keyS, control: true):
+      cmd.saveProject,
+  const SingleActivator(
+    LogicalKeyboardKey.keyS,
+    control: true,
+    shift: true,
+  ): () =>
+      cmd.saveProject(saveAs: true),
+  const SingleActivator(LogicalKeyboardKey.f5): cmd.runPage,
+  const SingleActivator(LogicalKeyboardKey.f5, shift: true): cmd.runAll,
+  const SingleActivator(LogicalKeyboardKey.escape): () => s.running
+      ? cmd.stop()
+      : s.correcting
+      ? s.cancelCorrectionOperation()
+      : s.clearSelection(),
+  // Confirm the symbol being added.
+  if (s.draft != null)
+    const SingleActivator(LogicalKeyboardKey.enter): () => s.confirmDraft(),
+  if (s.draft == null && s.regionResult != null)
+    const SingleActivator(LogicalKeyboardKey.enter): () =>
+        s.applyRegionCandidates(),
+  if (s.correcting) ...{
+    const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+        s.undoCorrection,
+    const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
+        s.redoCorrection,
+    const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+        s.redoCorrection,
+    if (s.selection.isNotEmpty && s.draft == null) ...{
+      const SingleActivator(LogicalKeyboardKey.delete): () =>
+          s.deleteSymbols(s.selection.toList()),
+      const SingleActivator(LogicalKeyboardKey.backspace): () =>
+          s.deleteSymbols(s.selection.toList()),
+      // Nudge the selection by one pixel (Shift: ten) on the processed page.
+      for (final (key, d) in const [
+        (LogicalKeyboardKey.arrowLeft, Offset(-1, 0)),
+        (LogicalKeyboardKey.arrowRight, Offset(1, 0)),
+        (LogicalKeyboardKey.arrowUp, Offset(0, -1)),
+        (LogicalKeyboardKey.arrowDown, Offset(0, 1)),
+      ]) ...{
+        SingleActivator(key): () =>
+            s.moveSymbols(s.selection.toList(), d, CoordinateSpace.processed),
+        SingleActivator(key, shift: true): () => s.moveSymbols(
+          s.selection.toList(),
+          d * 10,
+          CoordinateSpace.processed,
+        ),
       },
-      const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
-        if (s.hasDocument) s.setMode(s.correcting ? InteractionMode.inspection : InteractionMode.correction);
-      },
-      // Single-letter tool keys exist only in correction mode.
-      if (s.correcting)
-        for (final t in CorrectionTool.values)
-          if (t.logicalKey != null && availableCorrectionTools.contains(t))
-            SingleActivator(t.logicalKey!): () => s.setCorrectionTool(t),
-      const SingleActivator(LogicalKeyboardKey.pageUp): cmd.previousPage,
-      const SingleActivator(LogicalKeyboardKey.pageDown): cmd.nextPage,
-      const SingleActivator(LogicalKeyboardKey.equal, control: true): () => s.zoomBy(1.25),
-      const SingleActivator(LogicalKeyboardKey.minus, control: true): () => s.zoomBy(0.8),
-      const SingleActivator(LogicalKeyboardKey.digit0, control: true): s.fitPage,
-      const SingleActivator(LogicalKeyboardKey.digit9, control: true): s.fitWidth,
-      const SingleActivator(LogicalKeyboardKey.keyA, control: true): s.selectAll,
-      const SingleActivator(LogicalKeyboardKey.f3): () => s.nextLowConfidence(),
-      const SingleActivator(LogicalKeyboardKey.f3, shift: true): () => s.nextLowConfidence(backwards: true),
-    };
+    },
+  },
+  const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
+    if (s.hasDocument)
+      s.setMode(
+        s.correcting ? InteractionMode.inspection : InteractionMode.correction,
+      );
+  },
+  // Single-letter tool keys exist only in correction mode.
+  if (s.correcting)
+    for (final t in CorrectionTool.values)
+      if (t.logicalKey != null && availableCorrectionTools.contains(t))
+        SingleActivator(t.logicalKey!): () => s.setCorrectionTool(t),
+  const SingleActivator(LogicalKeyboardKey.pageUp): cmd.previousPage,
+  const SingleActivator(LogicalKeyboardKey.pageDown): cmd.nextPage,
+  const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
+      s.zoomBy(1.25),
+  const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
+      s.zoomBy(0.8),
+  const SingleActivator(LogicalKeyboardKey.digit0, control: true): s.fitPage,
+  const SingleActivator(LogicalKeyboardKey.digit9, control: true): s.fitWidth,
+  const SingleActivator(LogicalKeyboardKey.keyA, control: true): s.selectAll,
+  const SingleActivator(LogicalKeyboardKey.f3): () => s.nextLowConfidence(),
+  const SingleActivator(LogicalKeyboardKey.f3, shift: true): () =>
+      s.nextLowConfidence(backwards: true),
+  const SingleActivator(LogicalKeyboardKey.keyT, control: true, shift: true):
+      s.metronome.tap,
+};
 
 /// Workspace shortcuts that leave keys to a focused text field (e.g. Ctrl+A
 /// selects text there, not symbols).
 class WorkspaceShortcuts extends StatelessWidget {
-  const WorkspaceShortcuts({super.key, required this.bindings, required this.child});
+  const WorkspaceShortcuts({
+    super.key,
+    required this.bindings,
+    required this.child,
+  });
   final Map<ShortcutActivator, VoidCallback> bindings;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => Shortcuts(
-        shortcuts: {for (final e in bindings.entries) e.key: VoidCallbackIntent(e.value)},
-        child: Actions(actions: {VoidCallbackIntent: _UnlessEditingText()}, child: child),
-      );
+    shortcuts: {
+      for (final e in bindings.entries) e.key: VoidCallbackIntent(e.value),
+    },
+    child: Actions(
+      actions: {VoidCallbackIntent: _UnlessEditingText()},
+      child: child,
+    ),
+  );
 }
 
 class _UnlessEditingText extends Action<VoidCallbackIntent> {
-  bool get _editing => primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+  bool get _editing =>
+      primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() !=
+      null;
 
   @override
   bool isEnabled(VoidCallbackIntent intent) => !_editing;
@@ -179,21 +238,30 @@ class _Body extends StatelessWidget {
       children: [
         if (s.leftVisible) ...[
           SizedBox(width: s.leftWidth, child: const LeftSidebar()),
-          PanelSplitter(axis: Axis.horizontal, onDrag: (d) => s.resizePanel(left: s.leftWidth + d)),
+          PanelSplitter(
+            axis: Axis.horizontal,
+            onDrag: (d) => s.resizePanel(left: s.leftWidth + d),
+          ),
         ],
         Expanded(
           child: Column(
             children: [
               const Expanded(child: CentralWorkspace()),
               if (s.bottomVisible) ...[
-                PanelSplitter(axis: Axis.vertical, onDrag: (d) => s.resizePanel(bottom: s.bottomHeight - d)),
+                PanelSplitter(
+                  axis: Axis.vertical,
+                  onDrag: (d) => s.resizePanel(bottom: s.bottomHeight - d),
+                ),
                 SizedBox(height: s.bottomHeight, child: const BottomPanel()),
               ],
             ],
           ),
         ),
         if (s.rightVisible) ...[
-          PanelSplitter(axis: Axis.horizontal, onDrag: (d) => s.resizePanel(right: s.rightWidth - d)),
+          PanelSplitter(
+            axis: Axis.horizontal,
+            onDrag: (d) => s.resizePanel(right: s.rightWidth - d),
+          ),
           SizedBox(width: s.rightWidth, child: const RightSidebar()),
         ],
       ],
@@ -212,7 +280,9 @@ class PanelSplitter extends StatelessWidget {
     final color = Theme.of(context).colorScheme.outlineVariant;
     final horizontal = axis == Axis.horizontal;
     return MouseRegion(
-      cursor: horizontal ? SystemMouseCursors.resizeColumn : SystemMouseCursors.resizeRow,
+      cursor: horizontal
+          ? SystemMouseCursors.resizeColumn
+          : SystemMouseCursors.resizeRow,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onHorizontalDragUpdate: horizontal ? (d) => onDrag(d.delta.dx) : null,
@@ -221,7 +291,11 @@ class PanelSplitter extends StatelessWidget {
           width: horizontal ? 6 : double.infinity,
           height: horizontal ? double.infinity : 6,
           child: Center(
-            child: Container(width: horizontal ? 1 : double.infinity, height: horizontal ? double.infinity : 1, color: color),
+            child: Container(
+              width: horizontal ? 1 : double.infinity,
+              height: horizontal ? double.infinity : 1,
+              color: color,
+            ),
           ),
         ),
       ),
@@ -243,26 +317,38 @@ class AppMenuBar extends StatelessWidget {
     final cmd = commands;
     final doc = s.hasDocument;
     final idle = !s.running;
-    MenuItemButton item(String label, VoidCallback? onPressed,
-            {IconData? icon, MenuSerializableShortcut? shortcut, Key? key}) =>
-        MenuItemButton(
-          key: key,
-          leadingIcon: icon == null ? const SizedBox(width: 18) : Icon(icon, size: 18),
-          shortcut: shortcut,
-          onPressed: onPressed,
-          child: Text(label),
-        );
-    Widget check(String label, bool value, ValueChanged<bool> onChanged) => CheckboxMenuButton(
+    MenuItemButton item(
+      String label,
+      VoidCallback? onPressed, {
+      IconData? icon,
+      MenuSerializableShortcut? shortcut,
+      Key? key,
+    }) => MenuItemButton(
+      key: key,
+      leadingIcon: icon == null
+          ? const SizedBox(width: 18)
+          : Icon(icon, size: 18),
+      shortcut: shortcut,
+      onPressed: onPressed,
+      child: Text(label),
+    );
+    Widget check(String label, bool value, ValueChanged<bool> onChanged) =>
+        CheckboxMenuButton(
           value: value,
           onChanged: (v) => onChanged(v ?? false),
           child: Text(label),
         );
-    Widget radio<T>(String label, T value, T group, ValueChanged<T> onChanged) => RadioMenuButton<T>(
-          value: value,
-          groupValue: group,
-          onChanged: (v) => v == null ? null : onChanged(v),
-          child: Text(label),
-        );
+    Widget radio<T>(
+      String label,
+      T value,
+      T group,
+      ValueChanged<T> onChanged,
+    ) => RadioMenuButton<T>(
+      value: value,
+      groupValue: group,
+      onChanged: (v) => v == null ? null : onChanged(v),
+      child: Text(label),
+    );
 
     return MenuBar(
       style: const MenuStyle(
@@ -270,61 +356,188 @@ class AppMenuBar extends StatelessWidget {
         padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4)),
       ),
       children: [
-        SubmenuButton(menuChildren: [
-          item('Open document…', idle ? () => cmd.openDocument() : null,
-              icon: Icons.folder_open, shortcut: const SingleActivator(LogicalKeyboardKey.keyO, control: true),
-              key: const ValueKey('menu-open-document')),
-          ...fileMenuExtras(context, cmd),
-          item('Close document', doc && idle ? cmd.closeDocument : null,
-              icon: Icons.close, shortcut: const SingleActivator(LogicalKeyboardKey.keyW, control: true)),
-        ], child: const Text('File')),
-        SubmenuButton(menuChildren: editMenu(context, cmd), child: const Text('Edit')),
-        SubmenuButton(menuChildren: [
-          SubmenuButton(menuChildren: [
-            for (final v in ScoreView.values) radio<ScoreView>(v.label, v, s.primaryView, s.setPrimaryView),
-          ], child: const Text('Primary view')),
-          SubmenuButton(menuChildren: [
-            for (final v in ScoreView.values) radio<ScoreView>(v.label, v, s.secondaryView, s.setSecondaryView),
-          ], child: const Text('Comparison view')),
-          check('Side-by-side comparison', s.sideBySide, s.setSideBySide),
-          ...viewMenuExtras(context),
-          const Divider(),
-          item('Zoom in', doc ? () => s.zoomBy(1.25) : null,
-              icon: Icons.zoom_in, shortcut: const SingleActivator(LogicalKeyboardKey.equal, control: true)),
-          item('Zoom out', doc ? () => s.zoomBy(0.8) : null,
-              icon: Icons.zoom_out, shortcut: const SingleActivator(LogicalKeyboardKey.minus, control: true)),
-          item('Fit page', doc ? s.fitPage : null,
-              icon: Icons.fit_screen, shortcut: const SingleActivator(LogicalKeyboardKey.digit0, control: true)),
-          item('Fit width', doc ? s.fitWidth : null,
-              icon: Icons.width_full, shortcut: const SingleActivator(LogicalKeyboardKey.digit9, control: true)),
-          const Divider(),
-          check('Left sidebar', s.leftVisible, (_) => s.togglePanel(left: true)),
-          check('Right sidebar', s.rightVisible, (_) => s.togglePanel(right: true)),
-          check('Bottom panel', s.bottomVisible, (_) => s.togglePanel(bottom: true)),
-          const Divider(),
-          SubmenuButton(menuChildren: [
-            radio<ThemeMode>('System', ThemeMode.system, s.themeMode, s.setThemeMode),
-            radio<ThemeMode>('Light', ThemeMode.light, s.themeMode, s.setThemeMode),
-            radio<ThemeMode>('Dark', ThemeMode.dark, s.themeMode, s.setThemeMode),
-          ], child: const Text('Theme')),
-        ], child: const Text('View')),
-        SubmenuButton(menuChildren: [
-          item('Run all stages (current page)', doc && idle ? cmd.runPage : null,
-              icon: Icons.play_arrow, shortcut: const SingleActivator(LogicalKeyboardKey.f5)),
-          item('Run all stages (all pages)', doc && idle ? cmd.runAll : null,
-              icon: Icons.fast_forward, shortcut: const SingleActivator(LogicalKeyboardKey.f5, shift: true)),
-          ...recognitionMenuExtras(context, cmd),
-          item('Stop', s.running ? cmd.stop : null,
-              icon: Icons.stop, shortcut: const SingleActivator(LogicalKeyboardKey.escape)),
-        ], child: const Text('Recognition')),
-        SubmenuButton(menuChildren: [
-          ...toolsMenu(context, cmd),
-          item('Clear log', s.clearLog, icon: Icons.delete_sweep_outlined),
-        ], child: const Text('Tools')),
-        SubmenuButton(menuChildren: [
-          item('Keyboard shortcuts', () => showShortcutsDialog(context), icon: Icons.keyboard),
-          item('About NavaSync', () => showAboutNavaSync(context), icon: Icons.info_outline),
-        ], child: const Text('Help')),
+        SubmenuButton(
+          menuChildren: [
+            item(
+              'Open document…',
+              idle ? () => cmd.openDocument() : null,
+              icon: Icons.folder_open,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.keyO,
+                control: true,
+              ),
+              key: const ValueKey('menu-open-document'),
+            ),
+            ...fileMenuExtras(context, cmd),
+            item(
+              'Close document',
+              doc && idle ? cmd.closeDocument : null,
+              icon: Icons.close,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.keyW,
+                control: true,
+              ),
+            ),
+          ],
+          child: const Text('File'),
+        ),
+        SubmenuButton(
+          menuChildren: editMenu(context, cmd),
+          child: const Text('Edit'),
+        ),
+        SubmenuButton(
+          menuChildren: [
+            SubmenuButton(
+              menuChildren: [
+                for (final v in ScoreView.values)
+                  radio<ScoreView>(v.label, v, s.primaryView, s.setPrimaryView),
+              ],
+              child: const Text('Primary view'),
+            ),
+            SubmenuButton(
+              menuChildren: [
+                for (final v in ScoreView.values)
+                  radio<ScoreView>(
+                    v.label,
+                    v,
+                    s.secondaryView,
+                    s.setSecondaryView,
+                  ),
+              ],
+              child: const Text('Comparison view'),
+            ),
+            check('Side-by-side comparison', s.sideBySide, s.setSideBySide),
+            ...viewMenuExtras(context),
+            const Divider(),
+            item(
+              'Zoom in',
+              doc ? () => s.zoomBy(1.25) : null,
+              icon: Icons.zoom_in,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.equal,
+                control: true,
+              ),
+            ),
+            item(
+              'Zoom out',
+              doc ? () => s.zoomBy(0.8) : null,
+              icon: Icons.zoom_out,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.minus,
+                control: true,
+              ),
+            ),
+            item(
+              'Fit page',
+              doc ? s.fitPage : null,
+              icon: Icons.fit_screen,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.digit0,
+                control: true,
+              ),
+            ),
+            item(
+              'Fit width',
+              doc ? s.fitWidth : null,
+              icon: Icons.width_full,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.digit9,
+                control: true,
+              ),
+            ),
+            const Divider(),
+            check(
+              'Left sidebar',
+              s.leftVisible,
+              (_) => s.togglePanel(left: true),
+            ),
+            check(
+              'Right sidebar',
+              s.rightVisible,
+              (_) => s.togglePanel(right: true),
+            ),
+            check(
+              'Bottom panel',
+              s.bottomVisible,
+              (_) => s.togglePanel(bottom: true),
+            ),
+            const Divider(),
+            SubmenuButton(
+              menuChildren: [
+                radio<ThemeMode>(
+                  'System',
+                  ThemeMode.system,
+                  s.themeMode,
+                  s.setThemeMode,
+                ),
+                radio<ThemeMode>(
+                  'Light',
+                  ThemeMode.light,
+                  s.themeMode,
+                  s.setThemeMode,
+                ),
+                radio<ThemeMode>(
+                  'Dark',
+                  ThemeMode.dark,
+                  s.themeMode,
+                  s.setThemeMode,
+                ),
+              ],
+              child: const Text('Theme'),
+            ),
+          ],
+          child: const Text('View'),
+        ),
+        SubmenuButton(
+          menuChildren: [
+            item(
+              'Run all stages (current page)',
+              doc && idle ? cmd.runPage : null,
+              icon: Icons.play_arrow,
+              shortcut: const SingleActivator(LogicalKeyboardKey.f5),
+            ),
+            item(
+              'Run all stages (all pages)',
+              doc && idle ? cmd.runAll : null,
+              icon: Icons.fast_forward,
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.f5,
+                shift: true,
+              ),
+            ),
+            ...recognitionMenuExtras(context, cmd),
+            item(
+              'Stop',
+              s.running ? cmd.stop : null,
+              icon: Icons.stop,
+              shortcut: const SingleActivator(LogicalKeyboardKey.escape),
+            ),
+          ],
+          child: const Text('Recognition'),
+        ),
+        SubmenuButton(
+          menuChildren: [
+            item('Metronome', s.metronome.showPanel, icon: Icons.av_timer),
+            ...toolsMenu(context, cmd),
+            item('Clear log', s.clearLog, icon: Icons.delete_sweep_outlined),
+          ],
+          child: const Text('Tools'),
+        ),
+        SubmenuButton(
+          menuChildren: [
+            item(
+              'Keyboard shortcuts',
+              () => showShortcutsDialog(context),
+              icon: Icons.keyboard,
+            ),
+            item(
+              'About NavaSync',
+              () => showAboutNavaSync(context),
+              icon: Icons.info_outline,
+            ),
+          ],
+          child: const Text('Help'),
+        ),
       ],
     );
   }
@@ -339,7 +552,11 @@ List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) {
   return [
     MenuItemButton(
       leadingIcon: const Icon(Icons.inventory_2_outlined, size: 18),
-      shortcut: const SingleActivator(LogicalKeyboardKey.keyO, control: true, shift: true),
+      shortcut: const SingleActivator(
+        LogicalKeyboardKey.keyO,
+        control: true,
+        shift: true,
+      ),
       onPressed: idle ? () => cmd.openProject() : null,
       child: const Text('Open project…'),
     ),
@@ -353,7 +570,11 @@ List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) {
     ),
     MenuItemButton(
       leadingIcon: const SizedBox(width: 18),
-      shortcut: const SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true),
+      shortcut: const SingleActivator(
+        LogicalKeyboardKey.keyS,
+        control: true,
+        shift: true,
+      ),
       onPressed: doc && idle ? () => cmd.saveProject(saveAs: true) : null,
       child: const Text('Save project as…'),
     ),
@@ -371,16 +592,24 @@ List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) {
     const Divider(),
   ];
 }
+
 List<Widget> editMenu(BuildContext context, AppCommands cmd) {
   final s = AppScope.of(context);
   final has = s.current?.symbols.isNotEmpty ?? false;
   return [
     MenuItemButton(
       key: const ValueKey('menu-correction-mode'),
-      leadingIcon: Icon(s.correcting ? Icons.check_box : Icons.check_box_outline_blank, size: 18),
+      leadingIcon: Icon(
+        s.correcting ? Icons.check_box : Icons.check_box_outline_blank,
+        size: 18,
+      ),
       shortcut: const SingleActivator(LogicalKeyboardKey.keyE, control: true),
       onPressed: s.hasDocument
-          ? () => s.setMode(s.correcting ? InteractionMode.inspection : InteractionMode.correction)
+          ? () => s.setMode(
+              s.correcting
+                  ? InteractionMode.inspection
+                  : InteractionMode.correction,
+            )
           : null,
       child: const Text('Correction mode'),
     ),
@@ -412,35 +641,50 @@ List<Widget> editMenu(BuildContext context, AppCommands cmd) {
     const Divider(),
     CheckboxMenuButton(
       value: s.tool == ViewerTool.select,
-      onChanged: (v) => s.setTool(v == true ? ViewerTool.select : ViewerTool.pan),
+      onChanged: (v) =>
+          s.setTool(v == true ? ViewerTool.select : ViewerTool.pan),
       child: const Text('Rectangle selection tool'),
     ),
-    const MenuItemButton(onPressed: null, child: Text('Recognition results are read-only')),
+    const MenuItemButton(
+      onPressed: null,
+      child: Text('Recognition results are read-only'),
+    ),
   ];
 }
+
 List<Widget> viewMenuExtras(BuildContext context) {
   final s = AppScope.of(context);
   return [
-    SubmenuButton(menuChildren: [
-      for (final l in OverlayLayer.values)
-        CheckboxMenuButton(
-          value: s.overlays[l] ?? false,
-          onChanged: (v) => s.setOverlay(l, v ?? false),
-          child: Text(l.label),
-        ),
-    ], child: const Text('Overlays')),
+    SubmenuButton(
+      menuChildren: [
+        for (final l in OverlayLayer.values)
+          CheckboxMenuButton(
+            value: s.overlays[l] ?? false,
+            onChanged: (v) => s.setOverlay(l, v ?? false),
+            child: Text(l.label),
+          ),
+      ],
+      child: const Text('Overlays'),
+    ),
   ];
 }
+
 List<Widget> recognitionMenuExtras(BuildContext context, AppCommands cmd) {
   final s = AppScope.of(context);
   final doc = s.hasDocument && !s.running;
   final sel = s.selectedStage;
   return [
     const Divider(),
-    SubmenuButton(menuChildren: [
-      for (final st in Stage.values)
-        MenuItemButton(onPressed: doc ? () => s.runCurrentPage(st, RunMode.upTo) : null, child: Text(st.label)),
-    ], child: const Text('Run up to stage')),
+    SubmenuButton(
+      menuChildren: [
+        for (final st in Stage.values)
+          MenuItemButton(
+            onPressed: doc ? () => s.runCurrentPage(st, RunMode.upTo) : null,
+            child: Text(st.label),
+          ),
+      ],
+      child: const Text('Run up to stage'),
+    ),
     MenuItemButton(
       leadingIcon: const Icon(Icons.play_circle_outline, size: 18),
       onPressed: doc ? () => s.runCurrentPage(sel, RunMode.single) : null,
@@ -454,7 +698,9 @@ List<Widget> recognitionMenuExtras(BuildContext context, AppCommands cmd) {
     const Divider(),
     MenuItemButton(
       leadingIcon: const Icon(Icons.restart_alt, size: 18),
-      onPressed: doc ? () => s.resetResults(page: s.currentPage, from: Stage.import) : null,
+      onPressed: doc
+          ? () => s.resetResults(page: s.currentPage, from: Stage.import)
+          : null,
       child: const Text('Reset results of this page'),
     ),
     MenuItemButton(
@@ -501,13 +747,18 @@ class MainToolbar extends StatelessWidget {
     final cmd = commands;
     final doc = s.hasDocument;
     final idle = !s.running;
-    Widget btn(IconData icon, String tip, VoidCallback? onPressed, {Key? key}) => IconButton(
-          key: key,
-          icon: Icon(icon, size: 20),
-          tooltip: tip,
-          onPressed: onPressed,
-          visualDensity: VisualDensity.compact,
-        );
+    Widget btn(
+      IconData icon,
+      String tip,
+      VoidCallback? onPressed, {
+      Key? key,
+    }) => IconButton(
+      key: key,
+      icon: Icon(icon, size: 20),
+      tooltip: tip,
+      onPressed: onPressed,
+      visualDensity: VisualDensity.compact,
+    );
     const gap = SizedBox(width: 6);
     const sep = SizedBox(height: 24, child: VerticalDivider(width: 12));
     return SizedBox(
@@ -517,38 +768,86 @@ class MainToolbar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
           children: [
-            btn(Icons.folder_open, 'Open document (Ctrl+O)', idle ? () => cmd.openDocument() : null,
-                key: const ValueKey('tb-open')),
-            btn(Icons.close, 'Close document (Ctrl+W)', doc && idle ? cmd.closeDocument : null,
-                key: const ValueKey('tb-close')),
+            btn(
+              Icons.folder_open,
+              'Open document (Ctrl+O)',
+              idle ? () => cmd.openDocument() : null,
+              key: const ValueKey('tb-open'),
+            ),
+            btn(
+              Icons.close,
+              'Close document (Ctrl+W)',
+              doc && idle ? cmd.closeDocument : null,
+              key: const ValueKey('tb-close'),
+            ),
             ...toolbarFileExtras(context, cmd),
             sep,
-            btn(Icons.play_arrow, 'Run all stages on this page (F5)', doc && idle ? cmd.runPage : null,
-                key: const ValueKey('tb-run')),
-            btn(Icons.stop, 'Stop after the current stage (Esc)', s.running ? cmd.stop : null,
-                key: const ValueKey('tb-stop')),
+            btn(
+              Icons.play_arrow,
+              'Run all stages on this page (F5)',
+              doc && idle ? cmd.runPage : null,
+              key: const ValueKey('tb-run'),
+            ),
+            btn(
+              Icons.stop,
+              'Stop after the current stage (Esc)',
+              s.running ? cmd.stop : null,
+              key: const ValueKey('tb-stop'),
+            ),
             sep,
-            btn(Icons.navigate_before, s.pageNavigation.previousTooltip,
-                doc && s.pageNavigation.canPrevious ? cmd.previousPage : null,
-                key: const ValueKey('tb-prev')),
+            btn(
+              Icons.navigate_before,
+              s.pageNavigation.previousTooltip,
+              doc && s.pageNavigation.canPrevious ? cmd.previousPage : null,
+              key: const ValueKey('tb-prev'),
+            ),
             _PageField(state: s),
-            btn(Icons.navigate_next, s.pageNavigation.nextTooltip,
-                doc && s.pageNavigation.canNext ? cmd.nextPage : null,
-                key: const ValueKey('tb-next')),
+            btn(
+              Icons.navigate_next,
+              s.pageNavigation.nextTooltip,
+              doc && s.pageNavigation.canNext ? cmd.nextPage : null,
+              key: const ValueKey('tb-next'),
+            ),
             sep,
-            btn(Icons.zoom_out, 'Zoom out (Ctrl+-)', doc ? () => s.zoomBy(0.8) : null),
+            btn(
+              Icons.zoom_out,
+              'Zoom out (Ctrl+-)',
+              doc ? () => s.zoomBy(0.8) : null,
+            ),
             SizedBox(
               width: 52,
-              child: Text(doc ? '${(s.zoom * 100).round()}%' : '', textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.labelMedium),
+              child: Text(
+                doc ? '${(s.zoom * 100).round()}%' : '',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
             ),
-            btn(Icons.zoom_in, 'Zoom in (Ctrl+=)', doc ? () => s.zoomBy(1.25) : null),
-            btn(Icons.fit_screen, 'Fit page (Ctrl+0)', doc ? s.fitPage : null, key: const ValueKey('tb-fit-page')),
-            btn(Icons.width_full, 'Fit width (Ctrl+9)', doc ? s.fitWidth : null, key: const ValueKey('tb-fit-width')),
+            btn(
+              Icons.zoom_in,
+              'Zoom in (Ctrl+=)',
+              doc ? () => s.zoomBy(1.25) : null,
+            ),
+            btn(
+              Icons.fit_screen,
+              'Fit page (Ctrl+0)',
+              doc ? s.fitPage : null,
+              key: const ValueKey('tb-fit-page'),
+            ),
+            btn(
+              Icons.width_full,
+              'Fit width (Ctrl+9)',
+              doc ? s.fitWidth : null,
+              key: const ValueKey('tb-fit-width'),
+            ),
             sep,
-            btn(s.sideBySide ? Icons.view_agenda_outlined : Icons.view_column_outlined,
-                s.sideBySide ? 'Single view' : 'Side-by-side comparison', doc ? () => s.setSideBySide(!s.sideBySide) : null,
-                key: const ValueKey('tb-compare')),
+            btn(
+              s.sideBySide
+                  ? Icons.view_agenda_outlined
+                  : Icons.view_column_outlined,
+              s.sideBySide ? 'Single view' : 'Side-by-side comparison',
+              doc ? () => s.setSideBySide(!s.sideBySide) : null,
+              key: const ValueKey('tb-compare'),
+            ),
             ...toolbarViewExtras(context),
             sep,
             // Step 16.5.3: viewing modes and the digital score.
@@ -556,6 +855,18 @@ class MainToolbar extends StatelessWidget {
             gap,
             const GenerateScoreButton(),
             gap,
+            btn(
+              Icons.av_timer,
+              'Metronome',
+              s.metronome.showPanel,
+              key: const ValueKey('tb-metronome'),
+            ),
+            if (s.metronome.running)
+              btn(
+                Icons.stop_circle_outlined,
+                'Stop metronome',
+                s.metronome.stop,
+              ),
           ],
         ),
       ),
@@ -575,14 +886,13 @@ List<Widget> toolbarFileExtras(BuildContext context, AppCommands cmd) {
     ),
   ];
 }
+
 List<Widget> toolbarViewExtras(BuildContext context) {
   final s = AppScope.of(context);
   return [
     const SizedBox(height: 24, child: VerticalDivider(width: 12)),
     Tooltip(
-      message: s.correcting
-          ? 'Back to read-only inspection (Ctrl+E)'
-          : 'Correct recognition results: add, move, delete and link symbols (Ctrl+E)',
+      message: s.correcting ? 'Back to read-only inspection (Ctrl+E)' : 'Correct recognition results: add, move, delete and link symbols (Ctrl+E)',
       child: FilterChip(
         key: const ValueKey('tb-correct'),
         avatar: const Icon(Icons.edit_note, size: 18),
@@ -590,23 +900,33 @@ List<Widget> toolbarViewExtras(BuildContext context) {
         selected: s.correcting,
         visualDensity: VisualDensity.compact,
         onSelected: s.hasDocument
-            ? (v) => s.setMode(v ? InteractionMode.correction : InteractionMode.inspection)
+            ? (v) => s.setMode(
+                v ? InteractionMode.correction : InteractionMode.inspection,
+              )
             : null,
       ),
     ),
     if (!s.correcting) ...[
-    const SizedBox(width: 8),
-    SegmentedButton<ViewerTool>(
-      key: const ValueKey('tb-tool'),
-      showSelectedIcon: false,
-      style: const ButtonStyle(visualDensity: VisualDensity.compact),
-      segments: const [
-        ButtonSegment(value: ViewerTool.pan, icon: Icon(Icons.pan_tool_outlined, size: 18), tooltip: 'Pan and select'),
-        ButtonSegment(value: ViewerTool.select, icon: Icon(Icons.highlight_alt, size: 18), tooltip: 'Rectangle selection'),
-      ],
-      selected: {s.tool},
-      onSelectionChanged: (v) => s.setTool(v.first),
-    ),
+      const SizedBox(width: 8),
+      SegmentedButton<ViewerTool>(
+        key: const ValueKey('tb-tool'),
+        showSelectedIcon: false,
+        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+        segments: const [
+          ButtonSegment(
+            value: ViewerTool.pan,
+            icon: Icon(Icons.pan_tool_outlined, size: 18),
+            tooltip: 'Pan and select',
+          ),
+          ButtonSegment(
+            value: ViewerTool.select,
+            icon: Icon(Icons.highlight_alt, size: 18),
+            tooltip: 'Rectangle selection',
+          ),
+        ],
+        selected: {s.tool},
+        onSelectionChanged: (v) => s.setTool(v.first),
+      ),
     ],
   ];
 }
@@ -652,7 +972,11 @@ class _PageFieldState extends State<_PageField> {
             style: Theme.of(context).textTheme.bodyMedium,
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), contentPadding: EdgeInsets.all(6)),
+            decoration: const InputDecoration(
+              isDense: true,
+              border: OutlineInputBorder(),
+              contentPadding: EdgeInsets.all(6),
+            ),
             onSubmitted: (v) {
               final n = int.tryParse(v);
               if (n != null) s.goToNavigationPage(n - 1);
@@ -663,9 +987,15 @@ class _PageFieldState extends State<_PageField> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Tooltip(
-            message: nav.isDigital ? 'Pages of the digital score' : 'Pages of the imported document',
-            child: Text(s.hasDocument ? '/ ${nav.count}${nav.isDigital ? ' (digital)' : ''}' : '',
-                style: Theme.of(context).textTheme.labelMedium),
+            message: nav.isDigital
+                ? 'Pages of the digital score'
+                : 'Pages of the imported document',
+            child: Text(
+              s.hasDocument
+                  ? '/ ${nav.count}${nav.isDigital ? ' (digital)' : ''}'
+                  : '',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
           ),
         ),
       ],
@@ -693,19 +1023,36 @@ class StatusBar extends StatelessWidget {
       child: Row(
         children: [
           if (s.running) ...[
-            const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
             const SizedBox(width: 6),
             Text(
-                '${s.activeRun!.description}${s.runStage != null ? ' — ${s.runStage!.label}' : ''}'
-                '${s.runPage != null ? ' (page ${s.runPage! + 1})' : ''}',
-                style: style),
+              '${s.activeRun!.description}${s.runStage != null ? ' — ${s.runStage!.label}' : ''}'
+              '${s.runPage != null ? ' (page ${s.runPage! + 1})' : ''}',
+              style: style,
+            ),
           ] else
-            Text(s.lastRunSummary ?? (s.engineAvailable ? 'Ready' : 'Engine not available'), style: style),
+            Text(
+              s.lastRunSummary ??
+                  (s.engineAvailable ? 'Ready' : 'Engine not available'),
+              style: style,
+            ),
           const Spacer(),
-          if (s.dirty) Text('Unsaved changes', style: style?.copyWith(color: theme.colorScheme.tertiary)),
+          if (s.dirty)
+            Text(
+              'Unsaved changes',
+              style: style?.copyWith(color: theme.colorScheme.tertiary),
+            ),
           if (s.hasDocument) ...[
             const SizedBox(width: 16),
-            Text(s.pageNavigation.statusText, key: const ValueKey('status-page'), style: style),
+            Text(
+              s.pageNavigation.statusText,
+              key: const ValueKey('status-page'),
+              style: style,
+            ),
           ],
         ],
       ),
@@ -718,12 +1065,19 @@ void showAboutNavaSync(BuildContext context) {
   showAboutDialog(
     context: context,
     applicationName: 'NavaSync',
-    applicationVersion: 'Application $kAppVersion · Engine ${s.engine?.engineVersion ?? 'not loaded'}',
+    applicationVersion:
+        'Application $kAppVersion · Engine ${s.engine?.engineVersion ?? 'not loaded'}',
     children: [
-      const Text('Offline optical music recognition. All processing runs locally in the C++ engine.'),
+      const Text(
+        'Offline optical music recognition. All processing runs locally in the C++ engine.',
+      ),
       const SizedBox(height: 8),
-      SelectableText('Engine library: ${s.engine?.libraryPath ?? s.engineLoadError ?? '—'}'),
-      Text('PDF import: ${s.engine?.pdfSupported == true ? 'available' : 'not available in this build'}'),
+      SelectableText(
+        'Engine library: ${s.engine?.libraryPath ?? s.engineLoadError ?? '—'}',
+      ),
+      Text(
+        'PDF import: ${s.engine?.pdfSupported == true ? 'available' : 'not available in this build'}',
+      ),
     ],
   );
 }
@@ -755,12 +1109,28 @@ void showShortcutsDialog(BuildContext context) {
             for (final (k, v) in rows)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(children: [SizedBox(width: 190, child: Text(k, style: const TextStyle(fontWeight: FontWeight.w600))), Expanded(child: Text(v))]),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 190,
+                      child: Text(
+                        k,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Expanded(child: Text(v)),
+                  ],
+                ),
               ),
           ],
         ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close'))],
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c),
+          child: const Text('Close'),
+        ),
+      ],
     ),
   );
 }
