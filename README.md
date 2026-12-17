@@ -70,6 +70,12 @@ application through a C ABI and Dart FFI.
 > local layers, project persistence and digital SVG export. Graphical and device
 > verification is still required. See `docs/STEP_16_8_PROGRESS.md`.
 >
+> Step 16.9 inserts empty staff lines (systems) in the digital score: at the
+> beginning, at the end, or above or below any line, with their own clef, key
+> and time, and with full note editing on them. The feature is tested
+> natively and in pure Dart; the graphical interaction is not yet verified.
+> See `docs/STEP_16_9_STAFF_LINE_INSERTION.md`.
+>
 > Voices, ties, tuplet recognition and audio synchronisation are out of scope
 > so far.
 
@@ -93,6 +99,7 @@ application through a C ABI and Dart FFI.
 | 15 | Musical pitch and octave calculation | `feature/15-pitch-octave-calculation` |
 | 16.6 | Interactive musical note editing in the digital score | `feature/16.6-interactive-note-editing` |
 | 16.7 | Musical clipboard and score layout control | `feature/16.7-clipboard-score-layout` |
+| 16.9 | Inserting empty staff lines | `feature/16.9-staff-line-insertion` |
 
 See [docs/architecture.md](docs/architecture.md) for the design,
 [docs/recognition.md](docs/recognition.md) for symbol recognition,

@@ -130,6 +130,10 @@ struct MusicXmlExport {
   /// Step 16.7: 1-based measure numbers (column order) starting a system
   /// as requested by the layout (empty without a fixed layout).
   std::vector<int> requested_system_starts;
+  /// Step 16.9: 1-based measure numbers (column order) where an inserted
+  /// staff line starts or the music after one resumes. These always start a
+  /// system (<print new-system>), whatever the layout.
+  std::vector<int> inserted_system_starts;
   /// True with a fixed measures-per-system count: the rendered system starts
   /// must equal the requested ones; otherwise (automatic with manual breaks)
   /// they must only include them.

@@ -61,6 +61,10 @@ struct Staff {
   StaffGeometry geometry;
   cv::Rect bounds;       // lines' bounding box, thickness included
   double confidence = 0.0;
+  /// Step 16.9: id ("E12") of the inserted system this synthetic staff
+  /// belongs to; empty for a detected staff. Synthetic staves have no image
+  /// evidence (see navasync/correction/inserted_systems.hpp).
+  std::string inserted_system;
 
   /// Local interline at column x.
   [[nodiscard]] double interlineAt(double x) const;

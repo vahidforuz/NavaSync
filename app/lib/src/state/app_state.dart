@@ -13,11 +13,13 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/music_edit.dart';
+import '../models/page_navigation.dart';
 import '../models/parameters.dart';
 import '../models/pipeline.dart';
 import '../models/preview.dart';
 import '../models/recognition.dart';
 import '../models/signatures.dart';
+import '../models/staff_lines.dart';
 import '../geometry/geometry_guard.dart';
 import 'annotations.dart';
 import '../native/engine.dart';
@@ -28,6 +30,8 @@ import 'preview_controller.dart';
 import 'score_editor.dart';
 
 export '../models/music_edit.dart';
+export '../models/page_navigation.dart';
+export '../models/staff_lines.dart';
 export 'preview_controller.dart';
 export 'score_editor.dart';
 
@@ -145,6 +149,9 @@ class AppState extends ChangeNotifier {
   }
   List<EditableEvent>? _musicEvents;
   String? _musicEventsKey;
+  /// Step 16.9: staff lines per scanned page, by recognition revision.
+  final Map<int, List<StaffLineSystem>> _staffLines = {};
+  String? _staffLinesRevision;
 
   /// Step 16.5: the digital score preview (derived from the recognition).
   final PreviewController preview = PreviewController();

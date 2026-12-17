@@ -5,6 +5,7 @@
 #include <set>
 
 #include "navasync/recognition/measure/measure.hpp"
+#include "navasync/correction/inserted_systems.hpp"
 #include "navasync/recognition/recognition_input.hpp"
 
 namespace navasync {
@@ -205,7 +206,16 @@ MeasureStructure buildMeasures(const SymbolGraph& graph, const StaffDetectionRes
   std::map<int, std::vector<int>> systems;
   for (const auto& st : staves.staves) systems[st.system_index].push_back(st.index);
   std::vector<std::pair<int, std::vector<int>>> ordered(systems.begin(), systems.end());
+  // Page order: detected systems top to bottom, inserted systems (step
+  // 16.9) at their stored place among them.
+  std::map<int, std::size_t> systemRank;
+  {
+    const auto orders = systemOrders(staves, graph);
+    for (std::size_t r = 0; r < orders.size(); ++r) systemRank[orders[r].first] = r;
+  }
   std::sort(ordered.begin(), ordered.end(), [&](const auto& a, const auto& b) {
+    const auto ra = systemRank.find(a.first), rb = systemRank.find(b.first);
+    if (ra != systemRank.end() && rb != systemRank.end() && ra->second != rb->second) return ra->second < rb->second;
     return *std::min_element(a.second.begin(), a.second.end()) < *std::min_element(b.second.begin(), b.second.end());
   });
 
@@ -227,6 +237,61 @@ MeasureStructure buildMeasures(const SymbolGraph& graph, const StaffDetectionRes
   for (const auto& [sysIndex, sysStaves0] : ordered) {
     std::vector<int> sysStaves = sysStaves0;
     std::sort(sysStaves.begin(), sysStaves.end());
+    // Step 16.9: an inserted system has its own measures (no barlines).
+    if (const Staff* top = staffAt(staves, sysStaves.front()); top && !top->inserted_system.empty()) {
+      const auto sid = SymbolId::parse(top->inserted_system);
+      const MusicalSymbol* sym = sid ? graph.find(*sid) : nullptr;
+      const auto ins = sym ? readInsertedSystem(*sym) : std::nullopt;
+      if (!ins) continue;
+      const double il = top->geometry.interline;
+      const double header = kInsertedHeaderInterlines * il, width = kInsertedMeasureInterlines * il;
+      SystemMeasures sm;
+      sm.system_index = sysIndex;
+      sm.staves = sysStaves;
+      const std::size_t n = ins->measures.size();
+      for (std::size_t k = 0; k <= n; ++k) {
+        MeasureBoundary b;
+        b.key = ins->id.str() + (k < n ? "m" + std::to_string(ins->measures[k]) : std::string("end"));
+        b.source = BoundarySource::kObserved;
+        b.left = b.right = header + static_cast<double>(k) * width;
+        b.type = BarlineType::kSingle;
+        b.staves = sysStaves;
+        b.complete = true;
+        b.verified = true;
+        sm.boundaries.push_back(std::move(b));
+      }
+      for (std::size_t k = 0; k < n; ++k) {
+        Measure m;
+        m.left = sm.boundaries[k];
+        m.right = sm.boundaries[k + 1];
+        m.id = "M" + m.left.key;
+        m.logical_index = logical++;
+        m.page_index = page_index;
+        m.system_index = sysIndex;
+        m.system_slot = static_cast<int>(out.systems.size());
+        m.staves = sysStaves;
+        for (int s : sysStaves) {
+          const Staff* st = staffAt(staves, s);
+          const double x0 = m.left.right + 1, x1 = m.right.left - 1;
+          const double topY = st->yForStep(0, (x0 + x1) / 2) - 1.5 * il;
+          const double bottomY = st->yForStep(8, (x0 + x1) / 2) + 1.5 * il;
+          StaffMeasure smr;
+          smr.staff_index = s;
+          smr.region = BoundingBox(static_cast<int>(std::floor(x0)), static_cast<int>(std::floor(topY)),
+                                   std::max(1, static_cast<int>(std::ceil(x1 - x0))),
+                                   std::max(1, static_cast<int>(std::ceil(bottomY - topY))));
+          smr.original_region = smr.region;  // virtual: no image counterpart
+          m.staff_measures.push_back(std::move(smr));
+        }
+        m.status = BoundaryStatus::kResolved;
+        m.verified = true;
+        sm.measures.push_back(out.measures.size());
+        out.measures.push_back(std::move(m));
+      }
+      for (int s : sysStaves) slotOfStaff[s] = out.systems.size();
+      out.systems.push_back(std::move(sm));
+      continue;
+    }
     double d = 0;
     for (int s : sysStaves) d += staffAt(staves, s)->geometry.interline;
     d = std::max(3.0, d / static_cast<double>(sysStaves.size()));
@@ -448,6 +513,11 @@ MeasureStructure buildMeasures(const SymbolGraph& graph, const StaffDetectionRes
   std::vector<const MusicalSymbol*> later;
   for (const auto& s : graph.symbols()) {
     if (s.type == SymbolType::kBarline) continue;  // boundaries themselves
+    if (isInsertedSystemSymbol(s)) continue;       // a system, not a symbol in it
+    if (isBoundToInsertedSystem(s) && s.staff_index < 0) {  // its system is gone
+      out.unassigned.push_back(s.id);
+      continue;
+    }
     const int staff = staffOf(s);
     if (staff < 0) {
       out.unassigned.push_back(s.id);

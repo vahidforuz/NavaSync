@@ -347,11 +347,27 @@ std::string musicalDataToJson(const StaffDetectionResult& staves, const MeasureS
   header(w, "navasync.musical_data/1", d.page_index);
   w.field("ordering", "graphical (left to right per staff and measure); not a verified onset; no voices or chords");
   w.key("systems").beginArray();
-  std::set<int> systems;
-  for (const auto& st : staves.staves) systems.insert(st.system_index);
+  // Systems in page order (inserted staff lines, step 16.9, at their place).
+  std::vector<int> systems;
+  for (const auto& sm : measures.systems) {
+    if (std::find(systems.begin(), systems.end(), sm.system_index) == systems.end()) systems.push_back(sm.system_index);
+  }
+  {
+    std::set<int> rest;
+    for (const auto& st : staves.staves) rest.insert(st.system_index);
+    for (int sys : rest) {
+      if (std::find(systems.begin(), systems.end(), sys) == systems.end()) systems.push_back(sys);
+    }
+  }
   for (int sys : systems) {
     w.beginObject();
     w.field("system_index", sys);
+    for (const auto& st : staves.staves) {
+      if (st.system_index == sys && !st.inserted_system.empty()) {
+        w.field("inserted_system", st.inserted_system);
+        break;
+      }
+    }
     w.key("staves").beginArray();
     for (const auto& st : staves.staves) {
       if (st.system_index != sys) continue;

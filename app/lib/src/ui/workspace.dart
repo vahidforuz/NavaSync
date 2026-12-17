@@ -528,10 +528,12 @@ class MainToolbar extends StatelessWidget {
             btn(Icons.stop, 'Stop after the current stage (Esc)', s.running ? cmd.stop : null,
                 key: const ValueKey('tb-stop')),
             sep,
-            btn(Icons.navigate_before, 'Previous page (PgUp)', doc && s.currentPage > 0 ? cmd.previousPage : null,
+            btn(Icons.navigate_before, s.pageNavigation.previousTooltip,
+                doc && s.pageNavigation.canPrevious ? cmd.previousPage : null,
                 key: const ValueKey('tb-prev')),
             _PageField(state: s),
-            btn(Icons.navigate_next, 'Next page (PgDn)', doc && s.currentPage < s.pageCount - 1 ? cmd.nextPage : null,
+            btn(Icons.navigate_next, s.pageNavigation.nextTooltip,
+                doc && s.pageNavigation.canNext ? cmd.nextPage : null,
                 key: const ValueKey('tb-next')),
             sep,
             btn(Icons.zoom_out, 'Zoom out (Ctrl+-)', doc ? () => s.zoomBy(0.8) : null),
@@ -631,7 +633,8 @@ class _PageFieldState extends State<_PageField> {
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
-    final text = s.hasDocument ? '${s.currentPage + 1}' : '';
+    final nav = s.pageNavigation;
+    final text = s.hasDocument && nav.count > 0 ? '${nav.index + 1}' : '';
     if (_controller.text != text && !_focus.hasFocus) {
       _controller.text = text;
     }
@@ -652,14 +655,18 @@ class _PageFieldState extends State<_PageField> {
             decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), contentPadding: EdgeInsets.all(6)),
             onSubmitted: (v) {
               final n = int.tryParse(v);
-              if (n != null) s.goToPage(n - 1);
-              _controller.text = '${s.currentPage + 1}';
+              if (n != null) s.goToNavigationPage(n - 1);
+              _controller.text = '${s.pageNavigation.index + 1}';
             },
           ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Text(s.hasDocument ? '/ ${s.pageCount}' : '', style: Theme.of(context).textTheme.labelMedium),
+          child: Tooltip(
+            message: nav.isDigital ? 'Pages of the digital score' : 'Pages of the imported document',
+            child: Text(s.hasDocument ? '/ ${nav.count}${nav.isDigital ? ' (digital)' : ''}' : '',
+                style: Theme.of(context).textTheme.labelMedium),
+          ),
         ),
       ],
     );
@@ -698,7 +705,7 @@ class StatusBar extends StatelessWidget {
           if (s.dirty) Text('Unsaved changes', style: style?.copyWith(color: theme.colorScheme.tertiary)),
           if (s.hasDocument) ...[
             const SizedBox(width: 16),
-            Text('Page ${s.currentPage + 1} of ${s.pageCount}', style: style),
+            Text(s.pageNavigation.statusText, key: const ValueKey('status-page'), style: style),
           ],
         ],
       ),

@@ -165,6 +165,7 @@ class AppCommands {
     _snack(err ?? 'View exported to ${p.basename(path)}', error: err != null);
   }
 
-  void previousPage() => s.goToPage(s.currentPage - 1);
-  void nextPage() => s.goToPage(s.currentPage + 1);
+  // Step 16.9: the digital score's own pages in Digital score mode.
+  void previousPage() => s.goToNavigationPage(s.pageNavigation.index - 1);
+  void nextPage() => s.goToNavigationPage(s.pageNavigation.index + 1);
 }

@@ -1,4 +1,5 @@
 #include "navasync/correction/symbol_editor.hpp"
+#include "navasync/correction/inserted_systems.hpp"
 #include "navasync/recognition/context/signature_corrections.hpp"
 
 #include "navasync/recognition/accidental/accidental_recognition.hpp"
@@ -374,7 +375,9 @@ std::vector<GraphIssue> validateGraph(const SymbolGraph& graph, int staff_count)
         break;
       default: break;
     }
-    if (s.staff_index < 0 && isSymbolKind(s.type)) {
+    // Inserted staff lines (16.9) and the events stored on them have no
+    // detected staff by design: their staves are derived when read.
+    if (s.staff_index < 0 && isSymbolKind(s.type) && !isInsertedSystemSymbol(s) && !isBoundToInsertedSystem(s)) {
       out.push_back(issue(kWarning, "symbol_without_staff", s.id.str() + " is not associated with a staff", {s.id}));
     }
   }

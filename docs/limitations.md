@@ -333,3 +333,24 @@
 - Stylus pressure is sampled where supplied by Flutter. Apple Pencil and Android stylus behavior, the finger panning toggle and palm rejection are unverified on hardware. There is no custom palm rejection.
 - Digital annotations export to separate SVG files; imported pages export to PNG. There is no PDF export writer. SVG and PNG annotation artifacts still need visual inspection.
 - A digital page anchor tied to a removed rendered page remains unresolved. Note and measure anchors depend on the renderer source mapping being present. There is no automatic transfer between original and digital score views.
+
+## Inserted staff lines (step 16.9)
+
+- **Not verified in the running application.** The dialog, the menus,
+  touch use, rendering, scrolling and zoom have not been checked. The engine
+  is covered by C++ and C API tests, and the Dart logic by pure tests.
+- **On a scanned page with musical data.** An inserted line belongs to a page
+  where Step 16 has completed. "Beginning" and "end" mean the first and last
+  such page.
+- **Digital score only.** Inserted lines are not drawn on the scanned image.
+  Their measures have a fixed virtual width.
+- **Context.** Clef, key and time are inherited only when the preceding line
+  has the same number of staves. Otherwise, explicit values are copied from
+  the following line. When they are unknown, the user chooses them.
+- **Page anchors.** Annotations anchored to a digital page number may move to
+  another rendered page. Measure and note anchors stay attached.
+- **No PDF export.** The project has no PDF export pipeline.
+- **Digital pages.** The digital score has its own pagination, derived from
+  the music. In Digital score mode, the page controls and the Pages panel
+  navigate it. The pages are shown one at a time, without continuous
+  scrolling.

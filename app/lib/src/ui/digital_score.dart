@@ -20,6 +20,7 @@ import 'actions.dart';
 import 'annotation_ui.dart';
 import 'app_scope.dart';
 import 'score_editor_ui.dart';
+import 'staff_line_ui.dart';
 
 /// "Generate Digital Score" / "Regenerate" (main toolbar and pane).
 class GenerateScoreButton extends StatelessWidget {
@@ -160,6 +161,12 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     final hit = r.score.hit(pv.page, e.localPosition.dx, e.localPosition.dy);
     final measureSlot = slotAt(s.staffSlots(pv.page), pv.page,
         e.localPosition.dx, e.localPosition.dy);
+    // Digital pages are not scanned pages (16.9): an event or staff shown
+    // here may come from another scanned page; edit that one.
+    final sourcePage = hit?.sourcePageIndex ?? measureSlot?.sourcePage;
+    if (sourcePage != null && sourcePage >= 0 && sourcePage != s.currentPage) {
+      s.goToPage(sourcePage);
+    }
     if (measureSlot != null) {
       s.scoreEditor.setLayoutMeasure(
           measureLayoutKey(measureSlot.sourcePage, measureSlot.measureId));
@@ -171,6 +178,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
           s.clickScoreEvent(hit.sourceSymbolId);
         }
         showScoreContextMenu(context, s, e.position);
+      } else if (measureSlot != null) {
+        // Empty staff space: the staff line commands (16.9).
+        showStaffLineMenu(context, s, e.position);
       }
       return;
     }

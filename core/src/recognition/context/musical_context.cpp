@@ -1,11 +1,15 @@
 #include "navasync/recognition/context/musical_context.hpp"
 
+#include <deque>
+
 #include <algorithm>
 #include <cmath>
 #include <map>
 #include <set>
 #include <type_traits>
 #include <utility>
+
+#include "navasync/correction/inserted_systems.hpp"
 
 namespace navasync {
 
@@ -134,6 +138,19 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
   std::map<int, StaffState> carry;  // established staff slot, across systems/pages
   int previous_count = -1;
   bool previous_grouped = false;
+  // Step 16.9: the context before a run of inserted systems. A detected
+  // system after the run continues from it, so that a clef, key or time
+  // chosen for an inserted staff line never changes the existing music.
+  struct Saved {
+    std::map<int, StaffState> carry;
+    int count = -1;
+    bool grouped = false;
+  };
+  std::optional<Saved> before_inserted;
+  // Header occurrences of inserted systems (addresses stay valid).
+  std::deque<MusicalSymbol> inserted_clefs;
+  std::deque<KeySignature> inserted_keys;
+  std::deque<TimeSignature> inserted_times;
   for (const auto& page : pages) {
     const auto& staves = page.staves->staves;
     const auto& measures = *page.measures;
@@ -165,6 +182,25 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
         return staves[static_cast<std::size_t>(a)].bounds.y < staves[static_cast<std::size_t>(b)].bounds.y;
       });
       const bool grouped = !system.grouping_uncertain;
+      std::optional<InsertedSystem> inserted;
+      if (!staff_list.empty() && staff_list.front() >= 0 &&
+          static_cast<std::size_t>(staff_list.front()) < staves.size()) {
+        const std::string& sid = staves[static_cast<std::size_t>(staff_list.front())].inserted_system;
+        if (!sid.empty()) {
+          const auto id = SymbolId::parse(sid);
+          const MusicalSymbol* sym = id ? graph.find(*id) : nullptr;
+          inserted = sym ? readInsertedSystem(*sym) : std::nullopt;
+          if (!inserted) inserted = InsertedSystem{};  // inherits everything
+        }
+      }
+      if (inserted && !before_inserted) {
+        before_inserted = Saved{carry, previous_count, previous_grouped};
+      } else if (!inserted && before_inserted) {
+        carry = std::move(before_inserted->carry);
+        previous_count = before_inserted->count;
+        previous_grouped = before_inserted->grouped;
+        before_inserted.reset();
+      }
       if (previous_count != static_cast<int>(staff_list.size()) || !previous_grouped || !grouped) {
         if (previous_count >= 0 && !carry.empty())
           out.warnings.push_back("staff grouping changed or is uncertain: context carry requires explicit evidence");
@@ -217,6 +253,58 @@ Result<MusicalContextResolutionResult> MusicalContextResolver::resolve(
                              : isHeader(t.bounds.x, staff, first) ? left : t.bounds.x + t.bounds.width;
             events.push_back({Event::kTime, x, static_cast<double>(t.bounds.x), qualified(measures.page_index, t.id),
                               std::string(toString(t.role)), nullptr, nullptr, &t});
+          }
+          // Inserted system: its chosen clef, key and time (absent values
+          // are inherited) open its first measure.
+          if (inserted && first) {
+            const int k = slot[staff_index];
+            const std::string base = inserted->id.valid() ? inserted->id.str() : "inserted";
+            if (k >= 0 && static_cast<std::size_t>(k) < inserted->clefs.size() && inserted->clefs[k]) {
+              MusicalSymbol c;
+              c.id = inserted->id;
+              c.type = SymbolType::kClef;
+              c.subtype = *inserted->clefs[k];
+              c.staff_index = staff_index;
+              c.origin = SymbolOrigin::kManual;
+              c.status = RecognitionStatus::kRecognized;
+              inserted_clefs.push_back(std::move(c));
+              events.push_back({Event::kClef, left, left, qualified(measures.page_index, base + ":clef"), "",
+                                &inserted_clefs.back(), nullptr, nullptr});
+            }
+            if (inserted->fifths) {
+              KeySignature key;
+              key.id = base + ":key";
+              key.staff_index = staff_index;
+              key.system_index = measure.system_index;
+              key.x_left = key.x_right = left;
+              key.fifths = inserted->fifths;
+              key.status = KeySignatureStatus::kRecognized;
+              key.role = KeySignatureRole::kInitial;
+              key.anchor = "staff_start";
+              key.provenance = "manual";
+              key.correction_id = base;
+              inserted_keys.push_back(std::move(key));
+              events.push_back({Event::kKey, left, left, qualified(measures.page_index, base + ":key"), "initial",
+                                nullptr, &inserted_keys.back(), nullptr});
+            }
+            if (inserted->meter) {
+              TimeSignature t;
+              t.id = base + ":time";
+              t.staff_index = staff_index;
+              t.system_index = measure.system_index;
+              t.bounds = BoundingBox(static_cast<int>(left), 0, 0, 0);
+              t.display = inserted->display;
+              t.meter = inserted->meter;
+              t.status = TimeSignatureStatus::kRecognized;
+              t.role = TimeSignatureRole::kInitial;
+              t.measure_id = measure.id;
+              t.measure_index = measure.logical_index;
+              t.provenance = "manual";
+              t.correction_id = base;
+              inserted_times.push_back(std::move(t));
+              events.push_back({Event::kTime, left, left, qualified(measures.page_index, base + ":time"), "initial",
+                                nullptr, nullptr, &inserted_times.back()});
+            }
           }
           std::stable_sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
             return a.x == b.x ? a.kind < b.kind : a.x < b.x;

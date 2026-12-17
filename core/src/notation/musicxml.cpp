@@ -117,6 +117,9 @@ struct PlanMeasure {
   bool pickup = false;
   bool provisional = false;
   int omitted = 0;
+  /// Step 16.9: an empty measure of an inserted staff line is written as a
+  /// full-measure rest of this length (quarters).
+  std::optional<Rational> fill_rest;
   std::vector<Event> events;
   std::vector<const MusicalContext*> contexts;  // of this staff-measure, by x
 };
@@ -181,8 +184,19 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   std::vector<std::vector<PlanMeasure>> parts(static_cast<std::size_t>(partCount));
   for (std::size_t pi = 0; pi < pages.size(); ++pi) {
     const auto& page = pages[pi];
-    std::set<int> systems;
-    for (const auto& [staff, sp] : position[pi]) systems.insert(sp.first);
+    // Systems in page order (as the measures are numbered): inserted staff
+    // lines (16.9) take their place among the detected ones.
+    std::vector<int> systems;
+    for (const auto& sm : page.measures->systems) {
+      if (std::find(systems.begin(), systems.end(), sm.system_index) == systems.end()) systems.push_back(sm.system_index);
+    }
+    {
+      std::set<int> rest;
+      for (const auto& [staff, sp] : position[pi]) rest.insert(sp.first);
+      for (int sys : rest) {
+        if (std::find(systems.begin(), systems.end(), sys) == systems.end()) systems.push_back(sys);
+      }
+    }
     bool firstOfPage = true;
     for (int sys : systems) {
       for (const auto& [staff, sp] : position[pi]) {
@@ -389,6 +403,27 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         divisions = *dv;
       }
       std::erase_if(evs, [](const Event& e) { return e.d == nullptr; });
+      // Step 16.9: an empty measure of an inserted staff line holds a
+      // full-measure rest (when its meter is known).
+      if (evs.empty() && pm.omitted == 0 && pm.staff >= 0 &&
+          static_cast<std::size_t>(pm.staff) < page.staves->staves.size() &&
+          !page.staves->staves[static_cast<std::size_t>(pm.staff)].inserted_system.empty()) {
+        std::optional<Rational> cap = capacity;
+        if (!cap) {
+          for (const auto* c : pm.contexts) {
+            if (c->meter) {
+              cap = measureCapacity(c->meter->numerator, c->meter->denominator);
+              break;
+            }
+          }
+        }
+        if (cap) {
+          if (const auto dv = divisionsFor({Rational{1, divisions}, *cap}, options.max_divisions); dv && toDivisions(*cap, *dv)) {
+            divisions = *dv;
+            pm.fill_rest = cap;
+          }
+        }
+      }
       pm.events = std::move(evs);
       pm.provisional = !strict && (!sequentialOk || pm.omitted > 0 ||
                                    std::any_of(pm.events.begin(), pm.events.end(),
@@ -441,8 +476,41 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   JsonWriter mapMeasures(2), mapEvents(2);
   std::vector<std::string> measureEntries, eventEntries;
 
+  // Step 16.9: an inserted staff line is a line of its own: its first
+  // measure, and the first measure after it, start a system.
+  std::vector<bool> insertedStarts;
+  {
+    const std::size_t columns = parts.empty() ? 0 : parts.front().size();
+    insertedStarts.assign(columns, false);
+    auto insertedAt = [&](std::size_t i) {
+      for (const auto& part : parts) {
+        const PlanMeasure& pm = part[i];
+        if (!pm.m || !pm.page || pm.staff < 0 || static_cast<std::size_t>(pm.staff) >= pm.page->staves->staves.size()) {
+          continue;
+        }
+        return std::optional<bool>(!pm.page->staves->staves[static_cast<std::size_t>(pm.staff)].inserted_system.empty());
+      }
+      return std::optional<bool>();
+    };
+    auto systemOf = [&](std::size_t i) -> std::pair<const MusicXmlPageInput*, int> {
+      for (const auto& part : parts) {
+        if (part[i].m) return {part[i].page, part[i].system};
+      }
+      return {nullptr, -1};
+    };
+    for (std::size_t i = 1; i < columns; ++i) {
+      const auto a = insertedAt(i - 1), b = insertedAt(i);
+      if (!a || !b || systemOf(i - 1) == systemOf(i)) continue;
+      if (*a || *b) insertedStarts[i] = true;
+    }
+    for (std::size_t i = 0; i < columns; ++i) {
+      if (insertedStarts[i]) out.inserted_system_starts.push_back(static_cast<int>(i) + 1);
+    }
+  }
+
   // Step 16.7 layout: system starts per measure column (stable keys).
   std::vector<bool> systemStarts;
+  ScoreLayout effectiveLayout = options.layout.value_or(ScoreLayout{});
   if (options.layout) {
     const std::size_t columns = parts.empty() ? 0 : parts.front().size();
     std::vector<std::string> keys(columns);
@@ -454,9 +522,16 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         }
       }
     }
-    systemStarts = layoutSystemStarts(keys, *options.layout);
+    // Inserted staff lines (16.9) act as manual breaks.
+    for (std::size_t i = 0; i < columns && i < insertedStarts.size(); ++i) {
+      if (insertedStarts[i] && !keys[i].empty() &&
+          std::find(effectiveLayout.breaks.begin(), effectiveLayout.breaks.end(), keys[i]) == effectiveLayout.breaks.end()) {
+        effectiveLayout.breaks.push_back(keys[i]);
+      }
+    }
+    systemStarts = layoutSystemStarts(keys, effectiveLayout);
     out.requested_exact = options.layout->measures_per_system > 0;
-    if (options.layout->fixedBreaks()) {
+    if (effectiveLayout.fixedBreaks()) {
       for (std::size_t i = 0; i < systemStarts.size(); ++i) {
         if (systemStarts[i]) out.requested_system_starts.push_back(static_cast<int>(i) + 1);
       }
@@ -495,7 +570,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
       if (options.layout) {
         // Layout directives only (the scanned systems are not reproduced).
         Attrs pa;
-        if (i > 0 && i < systemStarts.size() && systemStarts[i] && options.layout->fixedBreaks()) {
+        if (i > 0 && i < systemStarts.size() && systemStarts[i] && effectiveLayout.fixedBreaks()) {
           pa.emplace_back("new-system", "yes");
         }
         if (i == 0 && !options.layout->measure_numbers) {
@@ -746,6 +821,13 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
           ++out.notes;
           source(xid, "note", n.id, n.notehead.str(), ni > 0, pitchText(n) + " — " + d.label());
         }
+      }
+      if (pm.fill_rest) {
+        x.open("note");
+        x.empty("rest", {{"measure", "yes"}});
+        x.leaf("duration", std::to_string(toDivisions(*pm.fill_rest, divisions).value_or(0)));
+        x.leaf("voice", "1");
+        x.close();
       }
       if (pm.m) {
         const BarlineType t = pm.m->right.type;

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
 import '../models/score_layout.dart';
+import 'staff_line_ui.dart';
 
 /// Edits score presentation without changing musical events.
 Future<void> showScoreLayoutPanel(BuildContext context, AppState state) async {
@@ -220,6 +221,21 @@ class ScoreEditToolbar extends StatelessWidget {
               : null,
               key: 'edit-dots'),
           Text('${ed.dots}', style: theme.textTheme.labelSmall),
+          sep(),
+          // Step 16.9: staff lines.
+          btn(Icons.playlist_add, 'Insert Staff Line…',
+              can && s.staffLinePage(StaffLinePosition.start) != null
+                  ? () => showInsertStaffLineDialog(context, s)
+                  : null,
+              key: 'edit-insert-staff-line'),
+          PopupMenuButton<String>(
+            key: const ValueKey('edit-staff-line-menu'),
+            tooltip: 'Staff line commands (on the selected staff line: click a measure first)',
+            enabled: can,
+            icon: const Icon(Icons.view_stream_outlined, size: 18),
+            itemBuilder: (_) => staffLineMenuItems(s),
+            onSelected: (v) => runStaffLineCommand(context, s, v),
+          ),
           sep(),
           btn(Icons.undo, 'Undo (Ctrl+Z)', can && s.corrections.canUndo ? s.undoMusicEdit : null, key: 'edit-undo'),
           btn(Icons.redo, 'Redo (Ctrl+Shift+Z / Ctrl+Y)', can && s.corrections.canRedo ? s.redoMusicEdit : null, key: 'edit-redo'),

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../models/pipeline.dart';
+import '../preview/svg_scene.dart';
+import '../state/app_state.dart';
 import 'app_scope.dart';
 import 'pipeline_panel.dart';
 import 'theme.dart';
@@ -37,6 +39,9 @@ class PagesPanel extends StatelessWidget {
     if (!s.hasDocument) {
       return Center(child: Text('No document', style: theme.textTheme.bodySmall));
     }
+    // Step 16.9: in Digital score mode, the pages of the digital score
+    // (their number follows the music, not the imported document).
+    if (s.pageNavigation.isDigital) return _DigitalPages(state: s);
     return ListView.builder(
       key: const ValueKey('pages-list'),
       padding: const EdgeInsets.all(8),
@@ -89,6 +94,93 @@ class PagesPanel extends StatelessWidget {
       },
     );
   }
+}
+
+/// Thumbnails of the digital score's rendered pages.
+class _DigitalPages extends StatelessWidget {
+  const _DigitalPages({required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final theme = Theme.of(context);
+    final pv = s.preview;
+    final r = pv.result!;
+    return ListView.builder(
+      key: const ValueKey('digital-pages-list'),
+      padding: const EdgeInsets.all(8),
+      itemCount: pv.pageCount + 1,
+      itemBuilder: (context, k) {
+        if (k == 0) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Digital score: ${pv.pageCount} ${pv.pageCount == 1 ? 'page' : 'pages'} '
+              '(imported document: ${s.pageCount})',
+              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+            ),
+          );
+        }
+        final page = k;
+        final scene = r.scene(page);
+        final selected = page == pv.page;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Material(
+            color: selected ? theme.colorScheme.primaryContainer : theme.colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(6),
+            child: InkWell(
+              key: ValueKey('digital-page-thumb-$page'),
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => pv.setPage(page),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: 150,
+                      child: scene == null
+                          ? Center(child: Icon(Icons.broken_image_outlined, color: theme.colorScheme.outline))
+                          : FittedBox(
+                              fit: BoxFit.contain,
+                              child: SizedBox(
+                                width: scene.width,
+                                height: scene.height,
+                                child: RepaintBoundary(child: CustomPaint(painter: _ThumbnailPainter(scene))),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Text('Digital page $page', style: theme.textTheme.labelMedium),
+                        const Spacer(),
+                        if (pv.status == PreviewStatus.outdated)
+                          Text('outdated',
+                              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ThumbnailPainter extends CustomPainter {
+  _ThumbnailPainter(this.scene);
+  final SvgScene scene;
+
+  @override
+  void paint(Canvas canvas, Size size) => paintSvgScene(canvas, scene);
+
+  @override
+  bool shouldRepaint(_ThumbnailPainter old) => !identical(old.scene, scene);
 }
 
 /// Compact stage state indicator.

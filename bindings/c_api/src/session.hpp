@@ -20,6 +20,7 @@
 
 #include "navasync/common/result.hpp"
 #include "navasync/correction/correction_persistence.hpp"
+#include "navasync/correction/inserted_systems.hpp"
 #include "navasync/correction/symbol_editor.hpp"
 #include "navasync/document/document.hpp"
 #include "navasync/notation/musicxml.hpp"
@@ -72,9 +73,20 @@ CorrectionSet currentCorrections(const PageData& d);
 /// what JSON, overlays and exports show.
 SymbolRecognitionResult effectiveRecognition(const PageData& d);
 
+/// Step 16.9: the page's inserted staff lines and their synthetic geometry
+/// (from its corrected graph).
+InsertedLayout insertedLayout(const PageData& d);
+/// Detected staves followed by the synthetic staves of inserted staff lines:
+/// what measures, context, pitches, durations and exports use (image views
+/// and overlays use the detected staves only).
+StaffDetectionResult effectiveStaves(const PageData& d);
+
 /// Highest completed recognition stage of a page (0 if none); its entry in
 /// PageData::recognition is the page's current recognition result.
 int recognitionStageOf(const PageData& d);
+
+/// True for the staff line operations handled by Session::staffLines.
+bool isStaffLineOp(const std::string& op);
 
 /// Error codes private to the C ABI layer (outside navasync::ErrorCode's
 /// range): mapped to NS_ERR_STATE and NS_ERR_CANCELLED.
@@ -133,6 +145,10 @@ class Session {
   /// Step 16.7: copy / cut / paste / duplicate / validate_clipboard (called
   /// by musicEdit; see music_clipboard_session.cpp).
   Result<std::string> musicClipboard(int page, const JsonValue& request);
+  /// Step 16.9: inserted staff lines — list_systems / insert_system /
+  /// delete_system / set_system_measures / insert_measure / delete_measure /
+  /// set_system_context (called by musicEdit; see staff_line_session.cpp).
+  Result<std::string> staffLines(int page, const JsonValue& request);
   Result<std::string> recalculateDurations(int page);
   // Step 16.5: MusicXML preview of one page (page >= 0) or of every page
   // whose 'duration' stage completed (page == -1). Request: {"policy":

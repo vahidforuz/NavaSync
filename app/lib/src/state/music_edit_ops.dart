@@ -599,6 +599,124 @@ extension MusicEditOps on AppState {
     );
   }
 
+  // --- Step 16.9: inserted staff lines -------------------------------------------
+
+  /// Scanned pages whose musical data can be edited (Step 16 completed).
+  List<int> get musicPages => [
+        for (var i = 0; i < pageCount; i++)
+          if (page(i)?.state(Stage.duration) == StageState.completed) i,
+      ];
+
+  /// The staff lines of scanned page [page] in score order (cached per
+  /// recognition revision).
+  List<StaffLineSystem> staffLinesOf(int page) {
+    final e = _engine;
+    if (e == null || !hasDocument || running) return const [];
+    if (this.page(page)?.state(Stage.duration) != StageState.completed) return const [];
+    if (_staffLinesRevision != recognitionRevision) {
+      _staffLines.clear();
+      _staffLinesRevision = recognitionRevision;
+    }
+    return _staffLines.putIfAbsent(page, () {
+      try {
+        return parseStaffLines(e.musicEdit(page, StaffLineRequests.list()));
+      } on EngineException catch (ex) {
+        addLog(LogLevel.warning, 'staff-lines', ex.message);
+        return const [];
+      }
+    });
+  }
+
+  /// The staff line of the selected measure (the measure last clicked or
+  /// right-clicked in the digital score), with its scanned page.
+  ({int page, StaffLineSystem line})? get selectedStaffLine {
+    final key = scoreEditor.layoutMeasure;
+    if (key == null) return null;
+    final m = RegExp(r'^p(\d+):(.+)$').firstMatch(key);
+    if (m == null) return null;
+    final page = int.parse(m.group(1)!);
+    final line = staffLineOfMeasure(staffLinesOf(page), m.group(2)!);
+    return line == null ? null : (page: page, line: line);
+  }
+
+  /// The scanned page receiving lines inserted at [position]: the first or
+  /// last page with musical data, or the selected line's page.
+  int? staffLinePage(StaffLinePosition position) {
+    if (position.needsAnchor) return selectedStaffLine?.page;
+    final pages = musicPages;
+    if (pages.isEmpty) return null;
+    return position == StaffLinePosition.start ? pages.first : pages.last;
+  }
+
+  /// Applies a staff line request on scanned page [page] (one undo step).
+  MusicEditResult? staffLineEdit(int page, Map<String, dynamic> request) {
+    if (page != currentPage) goToPage(page);
+    if (page != currentPage) return null;
+    final result = musicEdit(request);
+    if (result != null) {
+      _staffLines.remove(page);
+      // The created ids are staff lines, not notes or rests.
+      selection.removeWhere((id) => result.created.contains(id) || result.changed.contains(id));
+    }
+    return result;
+  }
+
+  /// Inserts new staff lines at [position] (the selected line for above /
+  /// below) with [settings].
+  MusicEditResult? insertStaffLines(StaffLinePosition position, StaffLineSettings settings) {
+    final problem = settings.validate();
+    final page = staffLinePage(position);
+    if (problem != null || page == null) {
+      _feedback(
+          problem ??
+              (position.needsAnchor
+                  ? 'Select a staff line first: click a measure of the digital score.'
+                  : 'Inserting staff lines needs Step 16 (Duration) on a page.'),
+          error: true);
+      notifyListeners();
+      return null;
+    }
+    final anchor = position.needsAnchor ? selectedStaffLine?.line : null;
+    return staffLineEdit(page, settings.request(position, anchor: anchor));
+  }
+
+  /// Deletes an inserted staff line; [confirm] when it holds notes or rests.
+  MusicEditResult? deleteStaffLine(int page, StaffLineSystem line, {bool confirm = false}) {
+    if (!line.inserted || line.id == null) {
+      _feedback('Staff lines of the scanned page come from the image and cannot be deleted.', error: true);
+      notifyListeners();
+      return null;
+    }
+    return staffLineEdit(page, StaffLineRequests.delete(line.id!, confirm: confirm));
+  }
+
+  /// Sets the number of measures of an inserted line ([confirm]: removing
+  /// measures that hold notes or rests).
+  MusicEditResult? setStaffLineMeasures(int page, StaffLineSystem line, int measures, {bool confirm = false}) =>
+      line.id == null ? null : staffLineEdit(page, StaffLineRequests.setMeasures(line.id!, measures, confirm: confirm));
+
+  /// Changes clef, key or time of an inserted line.
+  MusicEditResult? setStaffLineContext(int page, StaffLineSystem line,
+          {List<String?>? clefs, int? fifths, StaffLineTime? time, Set<String> inherit = const {}}) =>
+      line.id == null
+          ? null
+          : staffLineEdit(
+              page, StaffLineRequests.setContext(line.id!, clefs: clefs, fifths: fifths, time: time, inherit: inherit));
+
+  /// Why [request] on scanned page [page] would be refused (null: it
+  /// would be accepted), without changing anything; used to ask for a
+  /// confirmation before removing content.
+  String? checkStaffLineEdit(int page, Map<String, dynamic> request) {
+    final e = _engine;
+    if (e == null) return 'No document is open.';
+    try {
+      e.musicEdit(page, {...request, 'validate_only': true});
+      return null;
+    } on EngineException catch (ex) {
+      return ex.message;
+    }
+  }
+
   /// Commits a drag: one transaction for every dragged note.
   MusicEditResult? commitDrag(DragProposal p) {
     final result = musicEdit(

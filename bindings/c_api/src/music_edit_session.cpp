@@ -10,6 +10,7 @@
 #include <set>
 
 #include "navasync/common/logging.hpp"
+#include "navasync/correction/inserted_systems.hpp"
 #include "navasync/correction/manual_symbols.hpp"
 #include "navasync/correction/music_edit.hpp"
 #include "navasync/correction/symbol_editor.hpp"
@@ -64,6 +65,7 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
   if (op == "copy" || op == "cut" || op == "paste" || op == "duplicate" || op == "validate_clipboard") {
     return musicClipboard(page, req);
   }
+  if (isStaffLineOp(op)) return staffLines(page, req);
   std::lock_guard lock(mutex_);
   if (!document_) return stateError("no document is open");
   if (auto st = checkPage(page); !st) return st.error();
@@ -199,6 +201,9 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
   if (!ed) return ed.error();
   CorrectionEditor& editor = **ed;
   const MeasureStructure measures = measuresLocked(page);
+  // Detected staves and those of inserted staff lines (step 16.9).
+  const StaffDetectionResult staves = effectiveStaves(d);
+  const InsertedLayout inserted = insertedLayout(d);
   std::vector<std::string> created, changed, deleted, warnings;
   std::string label = req["label"].asString();
   CorrectionDraft draft = editor.begin("Music edit");
@@ -281,7 +286,7 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
     Place p;
     p.staff = staff;
     const Staff* st = nullptr;
-    for (const auto& s : d.staves.staves) {
+    for (const auto& s : staves.staves) {
       if (s.index == staff) st = &s;
     }
     if (!st) return bad("unknown staff " + std::to_string(staff));
@@ -327,6 +332,7 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
     s.center = Point{p.x, p.y};
     for (const auto& [k, v] : attrs) setSymbolAttribute(s, k, v);
     setSymbolAttribute(s, std::string(kEventMeasureAttr), p.measure->logical_index);
+    (void)bindToInsertedStaff(s, inserted, p.staff, p.x);  // stored by place on an inserted line
     s.user_edited = true;
     auto id = draft.add(std::move(s), true);
     if (!id) return id.error();
@@ -614,10 +620,12 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
                    kWrittenAccidentalAttr}) {
       keys.emplace_back(k);
     }
-    std::vector<SymbolId> inserted, edited;
+    std::vector<SymbolId> insertedEvents, edited;
     for (const auto& s : draft.graph().symbols()) {
       if (s.type == SymbolType::kMusicalEvent) {
-        inserted.push_back(s.id);
+        // Inserted staff lines (16.9) are structure: they are deleted on
+        // their own (their notes and rests are reset here).
+        if (!isInsertedSystemSymbol(s)) insertedEvents.push_back(s.id);
       } else if (s.type == SymbolType::kNotehead || s.type == SymbolType::kRest) {
         for (const auto& k : keys) {
           if (std::any_of(s.attributes.begin(), s.attributes.end(), [&](const auto& a) { return a.first == k; })) {
@@ -627,7 +635,7 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
         }
       }
     }
-    for (const auto& id : inserted) {
+    for (const auto& id : insertedEvents) {
       if (st = draft.remove(id); !st) return st.error();
       deleted.push_back(id.str());
     }

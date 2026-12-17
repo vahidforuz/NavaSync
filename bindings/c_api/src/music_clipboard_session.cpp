@@ -188,9 +188,12 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
   // reference lifetime extension of effectiveRecognition()'s temporary).
   const SymbolRecognitionResult recognition = effectiveRecognition(d);
   const SymbolGraph& graph = recognition.graph;
+  // Detected staves and those of inserted staff lines (step 16.9).
+  const StaffDetectionResult pageStaves = effectiveStaves(d);
+  const InsertedLayout inserted = insertedLayout(d);
 
   auto staffOf = [&](int index) -> const Staff* {
-    for (const auto& s : d.staves.staves) {
+    for (const auto& s : pageStaves.staves) {
       if (s.index == index) return &s;
     }
     return nullptr;
@@ -198,7 +201,7 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
   // Staves of a system, top to bottom.
   auto systemStaves = [&](int system) {
     std::vector<int> out;
-    for (const auto& s : d.staves.staves) {
+    for (const auto& s : pageStaves.staves) {
       if (s.system_index == system) out.push_back(s.index);
     }
     std::sort(out.begin(), out.end());
@@ -495,6 +498,7 @@ Result<std::string> Session::musicClipboard(int page, const JsonValue& req) {
           s.center = Point{x, y};
           for (const auto& [k, v] : attrs) setSymbolAttribute(s, k, v);
           setSymbolAttribute(s, std::string(kEventMeasureAttr), m->logical_index);
+          (void)bindToInsertedStaff(s, inserted, staff, x);  // stored by place on an inserted line
           s.user_edited = true;
           auto id = draft.add(std::move(s), true);
           if (!id) return id.error();

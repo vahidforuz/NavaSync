@@ -5,6 +5,29 @@ part of 'app_state.dart';
 /// engine's corrected recognition stays authoritative; MusicXML and SVG are
 /// regenerated from it, never edited.
 extension PreviewOps on AppState {
+  /// Step 16.9: what the application's page controls navigate: the digital
+  /// score's rendered pages in Digital score mode, the scanned pages
+  /// otherwise (see PageNavigation).
+  PageNavigation get pageNavigation => PageNavigation.of(
+        digitalMode: preview.mode == ScoreMode.digital,
+        scannedPage: currentPage,
+        scannedCount: hasDocument ? pageCount : 0,
+        digitalPage: preview.page,
+        digitalCount: preview.result == null ? 0 : preview.pageCount,
+      );
+
+  /// Shows page [index] (0-based) of [pageNavigation]'s pages.
+  void goToNavigationPage(int index) {
+    final nav = pageNavigation;
+    final i = nav.clamp(index);
+    if (i == null) return;
+    if (nav.isDigital) {
+      preview.setPage(i + 1);
+    } else {
+      goToPage(i);
+    }
+  }
+
   /// Identifies the recognition state: changes with every engine result
   /// (stage runs, restores) and every correction, undo and redo.
   String get recognitionRevision {

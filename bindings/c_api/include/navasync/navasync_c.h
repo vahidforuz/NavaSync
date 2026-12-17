@@ -469,6 +469,27 @@ NS_API ns_status ns_session_duration_correction(ns_session* session, int32_t pag
      duplicate {events, destination (optional; default after the last
          selected event)} → like copy + paste;
      validate_clipboard {clipboard}.
+   Step 16.9 (additive, ABI unchanged) — inserted staff lines. An inserted
+   staff line (system) is a correction of the page: an "E" symbol with
+   subtype "system" carrying its staves, measures and its own clef/key/time
+   (absent = inherited from the music before it). Its staves get synthetic
+   staff indices after the detected ones (stable), its measures the ids
+   "ME<id>m<k>"; notes and rests are edited on it with the ops above.
+     list_systems → navasync.staff_lines/1 {systems: [{position, system_index,
+         inserted, id (null: scanned line), order, staves, measures [{id,
+         logical_index}], events, start_context, end_context ({clefs[],
+         fifths, time {beats, beat_type, symbol}}, null = unknown),
+         settings (inserted lines; null entries = inherited)}]} in page order;
+     insert_system {position: start|end|above|below, system_index | system
+         (id) | measure_id (anchor of above/below), count (1..32), measures
+         (1..64, default 4), staves (default: as the anchor or 1), clefs [],
+         fifths, time {beats, beat_type, symbol: numeric|common|cut}};
+     delete_system {system | systems [], confirm (needed when it holds notes
+         or rests)} (scanned lines are refused);
+     set_system_measures {system, measures, confirm};
+     insert_measure {system, at | before | after};
+     delete_measure {system, measure_id, confirm} (one measure remains);
+     set_system_context {system, clefs, fifths, time} (null = inherited).
    Pitch is absolute (C4 stays C4 in any clef); no onsets or voices are
    invented. */
 NS_API ns_status ns_session_music_edit(ns_session* session, int32_t page, const char* request_json,

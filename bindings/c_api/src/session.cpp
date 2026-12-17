@@ -148,8 +148,24 @@ SymbolRecognitionResult effectiveRecognition(const PageData& d) {
   // Key/time signature corrections are symbols of the corrected graph: the
   // effective occurrences (and so context and exports) follow them.
   applySignatureCorrections(r, d.staves);
+  // Step 16.9: events on inserted staff lines get their synthetic staff and
+  // coordinates.
+  if (const InsertedLayout layout = layoutInsertedSystems(r.graph, d.staves); !layout.empty() ||
+      std::any_of(r.graph.symbols().begin(), r.graph.symbols().end(),
+                  [](const MusicalSymbol& s) { return isBoundToInsertedSystem(s); })) {
+    bindInsertedSymbols(r.graph, layout);
+  }
   return r;
 }
+
+InsertedLayout insertedLayout(const PageData& d) {
+  if (recognitionStageOf(d) == 0) return layoutInsertedSystems(SymbolGraph{}, d.staves);
+  const SymbolGraph& g = d.editor ? d.editor->graph()
+                                  : d.recognition[static_cast<std::size_t>(recognitionStageOf(d))].graph;
+  return layoutInsertedSystems(g, d.staves);
+}
+
+StaffDetectionResult effectiveStaves(const PageData& d) { return withInsertedStaves(d.staves, insertedLayout(d)); }
 
 CorrectionSet currentCorrections(const PageData& d) {
   if (d.editor) {
@@ -699,12 +715,12 @@ MeasureStructure Session::measuresLocked(int page) const {
       provisional = true;
       continue;
     }
-    first += static_cast<int>(buildMeasures(effectiveRecognition(e).graph, e.staves, e.deskew.transform,
+    first += static_cast<int>(buildMeasures(effectiveRecognition(e).graph, effectiveStaves(e), e.deskew.transform,
                                             static_cast<std::size_t>(p), first, p == 0)
                                   .measures.size());
   }
   const PageData& d = pages_[static_cast<std::size_t>(page)];
-  MeasureStructure ms = buildMeasures(effectiveRecognition(d).graph, d.staves, d.deskew.transform,
+  MeasureStructure ms = buildMeasures(effectiveRecognition(d).graph, effectiveStaves(d), d.deskew.transform,
                                       static_cast<std::size_t>(page), first, page == 0);
   ms.numbering_provisional = provisional;
   return ms;
@@ -721,6 +737,7 @@ Result<MusicalContextResolutionResult> Session::contextLocked(int page) const {
   snapshots.reserve(static_cast<std::size_t>(page - start + 1));
   for (int i = start; i <= page; ++i) {
     snapshots.push_back(assemble(pages_[static_cast<std::size_t>(i)]));
+    snapshots.back().staves = effectiveStaves(pages_[static_cast<std::size_t>(i)]);
     snapshots.back().measures = measuresLocked(i);
   }
   std::vector<MusicalContextPage> inputs;
@@ -842,7 +859,8 @@ Result<std::string> Session::json(int page, int kind) const {
       }
       const SymbolRecognitionResult rec = effectiveRecognition(d);
       const MeasureStructure ms = measuresLocked(page);
-      const MusicalContextPage input{&d.staves, &ms, &rec, &d.deskew.transform};
+      const StaffDetectionResult staves = effectiveStaves(d);
+      const MusicalContextPage input{&staves, &ms, &rec, &d.deskew.transform};
       if (kind == NS_JSON_KEY_SIGNATURES) return recognizedKeySignaturesToJson(input);
       if (kind == NS_JSON_TIME_SIGNATURES) return recognizedTimeSignaturesToJson(input);
       auto result = contextLocked(page);
@@ -915,7 +933,7 @@ Result<std::string> Session::json(int page, int kind) const {
       if (kind == NS_JSON_MEASURE_RHYTHM) return measureRhythmReportToJson(du);
       auto all = contextLocked(page);
       if (!all) return all.error();
-      return musicalDataToJson(d.staves, measuresLocked(page), &*all, notes, du);
+      return musicalDataToJson(effectiveStaves(d), measuresLocked(page), &*all, notes, du);
     }
     default: return makeError(ErrorCode::kInvalidArgument, "unknown JSON kind");
   }
@@ -946,11 +964,12 @@ Result<PitchInterpretation> Session::pitchesLocked(int page) const {
   const MeasureStructure measures = measuresLocked(page);
   PitchInterpretationConfig cfg = config_.pitch;
   cfg.ledger_evidence_expected = d.stages[NS_STAGE_LEDGER_LINES].state == NS_STATE_COMPLETED;
-  auto notes = interpretPitches(rec.graph, d.staves, d.deskew.transform, static_cast<std::size_t>(page), measures,
+  const StaffDetectionResult staves = effectiveStaves(d);
+  auto notes = interpretPitches(rec.graph, staves, d.deskew.transform, static_cast<std::size_t>(page), measures,
                                 &*context, cfg);
   if (!notes) return notes;
   // Step 16.6: notes inserted in the digital score, and requested accidentals.
-  appendInsertedNotes(rec.graph, d.staves, static_cast<std::size_t>(page), measures, &*context, *notes);
+  appendInsertedNotes(rec.graph, staves, static_cast<std::size_t>(page), measures, &*context, *notes);
   return notes;
 }
 
@@ -1069,7 +1088,7 @@ Result<std::pair<PitchInterpretation, DurationInterpretation>> Session::duration
   const PageData& d = pages_[static_cast<std::size_t>(page)];
   const SymbolRecognitionResult rec = effectiveRecognition(d);
   PitchInterpretation notes = std::move(p).value();
-  auto du = interpretDurations(rec.graph, d.staves, static_cast<std::size_t>(page), measuresLocked(page), &*context,
+  auto du = interpretDurations(rec.graph, effectiveStaves(d), static_cast<std::size_t>(page), measuresLocked(page), &*context,
                                notes, config_.duration);
   if (!du) return du.error();
   return std::make_pair(std::move(notes), std::move(du).value());
@@ -1459,6 +1478,7 @@ Status Session::exportDocument(const std::string& directory, bool debug, bool ov
       pitchedPages[i] = pages_[i].stages[NS_STAGE_PITCH].state == NS_STATE_COMPLETED;
       timedPages[i] = pitchedPages[i] && pages_[i].stages[NS_STAGE_DURATION].state == NS_STATE_COMPLETED;
       snapshots.push_back(assemble(pages_[i]));
+      snapshots.back().staves = effectiveStaves(pages_[i]);  // with inserted staff lines (16.9)
       snapshots.back().measures = measuresLocked(static_cast<int>(i));
     }
     // Step 16.5: draft MusicXML preview of the pages with durations.
@@ -1983,6 +2003,7 @@ Result<MusicXmlExport> Session::previewLocked(const std::vector<int>& pages, con
   std::deque<MusicalContextResolutionResult> contexts;
   std::deque<std::pair<PitchInterpretation, DurationInterpretation>> durations;
   std::deque<SymbolRecognitionResult> recognitions;
+  std::deque<StaffDetectionResult> staves;
   std::vector<MusicXmlPageInput> inputs;
   std::vector<std::string> skipped;
   for (int p : pages) {
@@ -1995,7 +2016,8 @@ Result<MusicXmlExport> Session::previewLocked(const std::vector<int>& pages, con
     contexts.push_back(std::move(ctx).value());
     durations.push_back(std::move(du).value());
     recognitions.push_back(effectiveRecognition(d));
-    inputs.push_back({static_cast<std::size_t>(p), &d.staves, &measures.back(), &contexts.back(),
+    staves.push_back(effectiveStaves(d));
+    inputs.push_back({static_cast<std::size_t>(p), &staves.back(), &measures.back(), &contexts.back(),
                       &durations.back().first, &durations.back().second, &recognitions.back().graph});
   }
   auto out = exportMusicXml(inputs, options);
@@ -2109,6 +2131,8 @@ Result<std::string> Session::renderPreview(int page, const std::string& request)
     auto out = previewLocked(req->first, req->second);
     if (!out) return out.error();
     preview = std::move(out).value();
+    // Step 16.9: inserted staff lines are encoded as system breaks.
+    if (!preview.inserted_system_starts.empty()) options->breaks = "smart";
   }
   std::lock_guard renderLock(render_mutex_);
   if (!renderer_ || !resources.empty()) {

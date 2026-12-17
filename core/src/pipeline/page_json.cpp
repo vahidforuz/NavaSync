@@ -39,6 +39,7 @@ void writePageMetadata(JsonWriter& w, const PageMetadata& m) {
 void writeStaff(JsonWriter& w, const Staff& s) {
   w.beginObject();
   w.field("index", s.index).field("system", s.system_index).field("confidence", s.confidence);
+  if (!s.inserted_system.empty()) w.field("inserted_system", s.inserted_system);  // step 16.9: synthetic
   w.key("bounds").beginObject().field("x", s.bounds.x).field("y", s.bounds.y).field("width", s.bounds.width)
       .field("height", s.bounds.height).endObject();
   const auto& g = s.geometry;
