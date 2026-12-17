@@ -42,12 +42,25 @@ class SvgFormatException implements Exception {
 
 String _decodeEntities(String s) {
   if (!s.contains('&')) return s;
-  return s.replaceAllMapped(RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);'), (m) {
-    final e = m.group(1)!;
-    if (e.startsWith('#x')) return String.fromCharCode(int.parse(e.substring(2), radix: 16));
-    if (e.startsWith('#')) return String.fromCharCode(int.parse(e.substring(1)));
-    return const {'amp': '&', 'lt': '<', 'gt': '>', 'quot': '"', 'apos': "'"}[e]!;
-  });
+  return s.replaceAllMapped(
+    RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);'),
+    (m) {
+      final e = m.group(1)!;
+      if (e.startsWith('#x')) {
+        return String.fromCharCode(int.parse(e.substring(2), radix: 16));
+      }
+      if (e.startsWith('#')) {
+        return String.fromCharCode(int.parse(e.substring(1)));
+      }
+      return const {
+        'amp': '&',
+        'lt': '<',
+        'gt': '>',
+        'quot': '"',
+        'apos': "'",
+      }[e]!;
+    },
+  );
 }
 
 /// Parses an XML document into its root element. Throws
@@ -57,14 +70,20 @@ XmlNode parseXml(String source) {
   XmlNode? root;
   var i = 0;
   final n = source.length;
-  final attr = RegExp(r'''([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)')''');
+  final attr = RegExp(
+    r'''([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)')''',
+  );
   while (i < n) {
     final lt = source.indexOf('<', i);
     if (lt < 0) {
-      if (stack.isNotEmpty) stack.last.text.write(_decodeEntities(source.substring(i)));
+      if (stack.isNotEmpty) {
+        stack.last.text.write(_decodeEntities(source.substring(i)));
+      }
       break;
     }
-    if (lt > i && stack.isNotEmpty) stack.last.text.write(_decodeEntities(source.substring(i, lt)));
+    if (lt > i && stack.isNotEmpty) {
+      stack.last.text.write(_decodeEntities(source.substring(i, lt)));
+    }
     if (source.startsWith('<!--', lt)) {
       final end = source.indexOf('-->', lt + 4);
       if (end < 0) throw SvgFormatException('unterminated comment');
@@ -72,7 +91,9 @@ XmlNode parseXml(String source) {
     } else if (source.startsWith('<![CDATA[', lt)) {
       final end = source.indexOf(']]>', lt + 9);
       if (end < 0) throw SvgFormatException('unterminated CDATA');
-      if (stack.isNotEmpty) stack.last.text.write(source.substring(lt + 9, end));
+      if (stack.isNotEmpty) {
+        stack.last.text.write(source.substring(lt + 9, end));
+      }
       i = end + 3;
     } else if (source.startsWith('<?', lt) || source.startsWith('<!', lt)) {
       final end = source.indexOf('>', lt);
@@ -82,7 +103,9 @@ XmlNode parseXml(String source) {
       final end = source.indexOf('>', lt);
       if (end < 0) throw SvgFormatException('unterminated end tag');
       final name = source.substring(lt + 2, end).trim();
-      if (stack.isEmpty || stack.last.name != name) throw SvgFormatException('unexpected </$name>');
+      if (stack.isEmpty || stack.last.name != name) {
+        throw SvgFormatException('unexpected </$name>');
+      }
       stack.removeLast();
       i = end + 1;
     } else {
@@ -113,7 +136,9 @@ XmlNode parseXml(String source) {
             m.group(1)!: _decodeEntities(m.group(3) ?? m.group(4) ?? ''),
       });
       if (stack.isEmpty) {
-        if (root != null) throw SvgFormatException('more than one root element');
+        if (root != null) {
+          throw SvgFormatException('more than one root element');
+        }
         root = node;
       } else {
         stack.last.children.add(node);
@@ -123,7 +148,9 @@ XmlNode parseXml(String source) {
     }
   }
   if (root == null) throw SvgFormatException('no root element');
-  if (stack.isNotEmpty) throw SvgFormatException('unclosed <${stack.last.name}>');
+  if (stack.isNotEmpty) {
+    throw SvgFormatException('unclosed <${stack.last.name}>');
+  }
   return root;
 }
 
@@ -135,29 +162,42 @@ class Affine {
   static const identity = Affine(1, 0, 0, 1, 0, 0);
   final double a, b, c, d, e, f;
 
+  bool get isFinite =>
+      a.isFinite &&
+      b.isFinite &&
+      c.isFinite &&
+      d.isFinite &&
+      e.isFinite &&
+      f.isFinite;
+
   Affine operator *(Affine o) => Affine(
-        a * o.a + c * o.b,
-        b * o.a + d * o.b,
-        a * o.c + c * o.d,
-        b * o.c + d * o.d,
-        a * o.e + c * o.f + e,
-        b * o.e + d * o.f + f,
-      );
+    a * o.a + c * o.b,
+    b * o.a + d * o.b,
+    a * o.c + c * o.d,
+    b * o.c + d * o.d,
+    a * o.e + c * o.f + e,
+    b * o.e + d * o.f + f,
+  );
 
   static Affine translate(double x, double y) => Affine(1, 0, 0, 1, x, y);
   static Affine scale(double x, double y) => Affine(x, 0, 0, y, 0, 0);
 
-  Offset apply(Offset p) => Offset(a * p.dx + c * p.dy + e, b * p.dx + d * p.dy + f);
+  Offset apply(Offset p) =>
+      Offset(a * p.dx + c * p.dy + e, b * p.dx + d * p.dy + f);
 
   /// Mean linear scale (for stroke widths).
   double get meanScale => math.sqrt((a * d - b * c).abs());
 
-  Float64List get matrix4 => Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1]);
+  Float64List get matrix4 =>
+      Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1]);
 }
 
 List<double> _numbers(String s) => [
-      for (final m in RegExp(r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?').allMatches(s)) double.parse(m.group(0)!),
-    ];
+  for (final m in RegExp(
+    r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?',
+  ).allMatches(s))
+    double.parse(m.group(0)!),
+];
 
 /// Parses an SVG transform list ("translate(1, 2) scale(0.5)").
 Affine parseTransform(String? s) {
@@ -165,18 +205,32 @@ Affine parseTransform(String? s) {
   var t = Affine.identity;
   for (final m in RegExp(r'([a-zA-Z]+)\s*\(([^)]*)\)').allMatches(s)) {
     final v = _numbers(m.group(2)!);
+    if (v.any((n) => !n.isFinite)) {
+      throw SvgFormatException('non-finite SVG transform');
+    }
     final Affine next = switch (m.group(1)) {
-      'translate' => Affine.translate(v.isNotEmpty ? v[0] : 0, v.length > 1 ? v[1] : 0),
-      'scale' => Affine.scale(v.isNotEmpty ? v[0] : 1, v.length > 1 ? v[1] : (v.isNotEmpty ? v[0] : 1)),
+      'translate' => Affine.translate(
+        v.isNotEmpty ? v[0] : 0,
+        v.length > 1 ? v[1] : 0,
+      ),
+      'scale' => Affine.scale(
+        v.isNotEmpty ? v[0] : 1,
+        v.length > 1 ? v[1] : (v.isNotEmpty ? v[0] : 1),
+      ),
       'matrix' when v.length == 6 => Affine(v[0], v[1], v[2], v[3], v[4], v[5]),
       'rotate' when v.isNotEmpty => () {
-          final r = v[0] * math.pi / 180, cs = math.cos(r), sn = math.sin(r);
-          final rot = Affine(cs, sn, -sn, cs, 0, 0);
-          return v.length == 3 ? Affine.translate(v[1], v[2]) * rot * Affine.translate(-v[1], -v[2]) : rot;
-        }(),
+        final r = v[0] * math.pi / 180, cs = math.cos(r), sn = math.sin(r);
+        final rot = Affine(cs, sn, -sn, cs, 0, 0);
+        return v.length == 3
+            ? Affine.translate(v[1], v[2]) *
+                  rot *
+                  Affine.translate(-v[1], -v[2])
+            : rot;
+      }(),
       _ => Affine.identity,
     };
     t = t * next;
+    if (!t.isFinite) throw SvgFormatException('non-finite SVG transform');
   }
   return t;
 }
@@ -185,14 +239,18 @@ Affine parseTransform(String? s) {
 /// Throws [SvgFormatException] on malformed data.
 Path parsePathData(String d) {
   final path = Path();
-  final tokens = RegExp(r'[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?').allMatches(d).map((m) => m.group(0)!).toList();
+  final tokens = RegExp(
+    r'[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?',
+  ).allMatches(d).map((m) => m.group(0)!).toList();
   var i = 0;
   var cmd = '';
   var cur = Offset.zero, start = Offset.zero, ctrl = Offset.zero;
   var lastCmd = '';
   bool isCmd(String t) => RegExp(r'^[A-Za-z]$').hasMatch(t);
   double num() {
-    if (i >= tokens.length || isCmd(tokens[i])) throw SvgFormatException('path: number expected in "$d"');
+    if (i >= tokens.length || isCmd(tokens[i])) {
+      throw SvgFormatException('path: number expected in "$d"');
+    }
     return double.parse(tokens[i++]);
   }
 
@@ -222,7 +280,9 @@ Path parsePathData(String d) {
         cur = Offset(cur.dx, rel ? cur.dy + y : y);
         path.lineTo(cur.dx, cur.dy);
       case 'C':
-        final c1 = pt(num(), num()), c2 = pt(num(), num()), p = pt(num(), num());
+        final c1 = pt(num(), num()),
+            c2 = pt(num(), num()),
+            p = pt(num(), num());
         path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p.dx, p.dy);
         ctrl = c2;
         cur = p;
@@ -244,9 +304,19 @@ Path parsePathData(String d) {
         ctrl = c1;
         cur = p;
       case 'A':
-        final rx = num(), ry = num(), rot = num(), large = num() != 0, sweep = num() != 0;
+        final rx = num(),
+            ry = num(),
+            rot = num(),
+            large = num() != 0,
+            sweep = num() != 0;
         final p = pt(num(), num());
-        path.arcToPoint(p, radius: Radius.elliptical(rx, ry), rotation: rot, largeArc: large, clockwise: sweep);
+        path.arcToPoint(
+          p,
+          radius: Radius.elliptical(rx, ry),
+          rotation: rot,
+          largeArc: large,
+          clockwise: sweep,
+        );
         cur = p;
       case 'Z':
         path.close();
@@ -284,17 +354,31 @@ Color? parseColor(String value, {required Color current, Color? fallback}) {
     var h = v.substring(1);
     if (h.length == 3) h = h.split('').map((c) => '$c$c').join();
     if (h.length == 6) return Color(0xFF000000 | int.parse(h, radix: 16));
-    if (h.length == 8) return Color(int.parse(h.substring(6) + h.substring(0, 6), radix: 16));
+    if (h.length == 8) {
+      return Color(int.parse(h.substring(6) + h.substring(0, 6), radix: 16));
+    }
   }
-  final rgb = RegExp(r'^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$').firstMatch(v);
+  final rgb = RegExp(r'^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$')
+      .firstMatch(v);
   if (rgb != null) {
-    return Color.fromARGB(255, int.parse(rgb.group(1)!), int.parse(rgb.group(2)!), int.parse(rgb.group(3)!));
+    return Color.fromARGB(
+      255,
+      int.parse(rgb.group(1)!),
+      int.parse(rgb.group(2)!),
+      int.parse(rgb.group(3)!),
+    );
   }
   return _named[v] ?? fallback;
 }
 
 class _Style {
-  const _Style({required this.fill, required this.color, required this.strokeWidth, this.stroke, this.fontSize = 16});
+  const _Style({
+    required this.fill,
+    required this.color,
+    required this.strokeWidth,
+    this.stroke,
+    this.fontSize = 16,
+  });
   final String fill; // raw paint value, resolved against color when drawn
   final Color color;
   final String? stroke; // explicit stroke attribute, if any
@@ -303,7 +387,9 @@ class _Style {
 
   _Style inherit(XmlNode n) {
     final c = n['color'];
-    final color2 = c == null ? color : (parseColor(c, current: color, fallback: color) ?? color);
+    final color2 = c == null
+        ? color
+        : (parseColor(c, current: color, fallback: color) ?? color);
     final fs = n['font-size'];
     final fsv = fs == null ? null : _numbers(fs);
     return _Style(
@@ -321,16 +407,22 @@ class _Style {
 /// One drawable: a filled and/or stroked path, or a text run.
 class SvgItem {
   SvgItem.shape(this.path, this.fill, this.stroke, this.strokeWidth)
-      : text = null,
-        transform = Affine.identity,
-        origin = Offset.zero,
-        fontSize = 0,
-        anchor = 'start';
-  SvgItem.text(this.text, this.transform, this.origin, this.fontSize, this.anchor, Color color)
-      : path = null,
-        fill = color,
-        stroke = null,
-        strokeWidth = 0;
+    : text = null,
+      transform = Affine.identity,
+      origin = Offset.zero,
+      fontSize = 0,
+      anchor = 'start';
+  SvgItem.text(
+    this.text,
+    this.transform,
+    this.origin,
+    this.fontSize,
+    this.anchor,
+    Color color,
+  ) : path = null,
+      fill = color,
+      stroke = null,
+      strokeWidth = 0;
 
   final Path? path; // in page (outer viewBox) units
   final Color? fill;
@@ -347,7 +439,13 @@ class SvgItem {
 /// `<g class="staff">`): its line ordinates and horizontal extent in page
 /// units. [ordinal] is the staff's place in the measure (the part order).
 class SvgStaffRegion {
-  const SvgStaffRegion(this.measureId, this.ordinal, this.lineYs, this.left, this.right);
+  const SvgStaffRegion(
+    this.measureId,
+    this.ordinal,
+    this.lineYs,
+    this.left,
+    this.right,
+  );
   final String measureId;
   final int ordinal;
   final List<double> lineYs;
@@ -356,8 +454,14 @@ class SvgStaffRegion {
 
 /// A rendered SVG page as a display list in its own units (the outer viewBox).
 class SvgScene {
-  SvgScene(this.width, this.height, this.items, this.skipped, this.viewBoxOrigin,
-      [this.staffRegions = const []]);
+  SvgScene(
+    this.width,
+    this.height,
+    this.items,
+    this.skipped,
+    this.viewBoxOrigin, [
+    this.staffRegions = const [],
+  ]);
 
   /// Staff geometry per rendered measure (editing: snapping and hit tests).
   final List<SvgStaffRegion> staffRegions;
@@ -379,18 +483,26 @@ class SvgScene {
 List<double>? _viewBox(String? s) {
   if (s == null) return null;
   final v = _numbers(s);
-  return v.length == 4 && v[2] > 0 && v[3] > 0 ? v : null;
+  return v.length == 4 && v.every((n) => n.isFinite) && v[2] > 0 && v[3] > 0
+      ? v
+      : null;
 }
 
 /// Builds the display list of one SVG document. Throws
 /// [SvgFormatException] when it is not an SVG document.
 SvgScene buildSvgScene(String svgText) {
   final root = parseXml(svgText);
-  if (root.name != 'svg') throw SvgFormatException('root element is <${root.name}>, not <svg>');
+  if (root.name != 'svg') {
+    throw SvgFormatException('root element is <${root.name}>, not <svg>');
+  }
   final vb = _viewBox(root['viewBox']);
   final w = vb?[2] ?? double.tryParse(root['width'] ?? '') ?? 0;
   final h = vb?[3] ?? double.tryParse(root['height'] ?? '') ?? 0;
-  if (w <= 0 || h <= 0) throw SvgFormatException('page size unknown (no viewBox, width or height)');
+  if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
+    throw SvgFormatException(
+      'page size unknown or invalid (no finite positive viewBox, width or height)',
+    );
+  }
   final defs = <String, XmlNode>{};
   void collect(XmlNode n) {
     final id = n['id'];
@@ -407,14 +519,22 @@ SvgScene buildSvgScene(String svgText) {
   String? measureId;
   var staffOrdinal = 0;
   final base = vb == null ? Affine.identity : Affine.translate(-vb[0], -vb[1]);
-  const initial = _Style(fill: 'black', color: Color(0xFF000000), strokeWidth: 1);
+  const initial = _Style(
+    fill: 'black',
+    color: Color(0xFF000000),
+    strokeWidth: 1,
+  );
   var depth = 0;
 
   void shape(Path local, Affine t, _Style st, {bool fillable = true}) {
     final path = local.transform(t.matrix4);
-    final fill = fillable ? parseColor(st.fill, current: st.color, fallback: st.color) : null;
+    final fill = fillable
+        ? parseColor(st.fill, current: st.color, fallback: st.color)
+        : null;
     // Verovio's style sheet strokes every shape with currentColor.
-    final stroke = st.stroke != null ? parseColor(st.stroke!, current: st.color) : st.color;
+    final stroke = st.stroke != null
+        ? parseColor(st.stroke!, current: st.color)
+        : st.color;
     final sw = st.strokeWidth * t.meanScale;
     items.add(SvgItem.shape(path, fill, sw > 0 ? stroke : null, sw));
   }
@@ -423,20 +543,43 @@ SvgScene buildSvgScene(String svgText) {
     if (++depth > 64) throw SvgFormatException('nesting too deep');
     try {
       final cls = n['class'] ?? '';
-      if (cls.split(' ').contains('placeholder') || n['visibility'] == 'hidden' || n['display'] == 'none') return;
+      if (cls.split(' ').contains('placeholder') ||
+          n['visibility'] == 'hidden' ||
+          n['display'] == 'none') {
+        return;
+      }
       final st = inherited.inherit(n);
       var t = parent * parseTransform(n['transform']);
-      double num(String k, [double dflt = 0]) => double.tryParse(n[k] ?? '') ?? dflt;
+      double num(String k, [double dflt = 0]) =>
+          double.tryParse(n[k] ?? '') ?? dflt;
       switch (n.name) {
         case 'svg':
           // Nested viewport: x, y, width, height (default: the parent's), viewBox meet.
           final x = num('x'), y = num('y');
-          final cw = double.tryParse(n['width'] ?? '') ?? vw, ch = double.tryParse(n['height'] ?? '') ?? vh;
+          final cw = double.tryParse(n['width'] ?? '') ?? vw,
+              ch = double.tryParse(n['height'] ?? '') ?? vh;
+          if (!cw.isFinite ||
+              !ch.isFinite ||
+              cw <= 0 ||
+              ch <= 0 ||
+              !x.isFinite ||
+              !y.isFinite) {
+            throw SvgFormatException(
+              'nested SVG has invalid viewport geometry',
+            );
+          }
           final v = _viewBox(n['viewBox']);
           if (v != null) {
             final s = math.min(cw / v[2], ch / v[3]);
+            if (!s.isFinite || s <= 0) {
+              throw SvgFormatException('nested SVG has invalid scale');
+            }
             final ox = x + (cw - v[2] * s) / 2, oy = y + (ch - v[3] * s) / 2;
-            t = t * Affine.translate(ox, oy) * Affine.scale(s, s) * Affine.translate(-v[0], -v[1]);
+            t =
+                t *
+                Affine.translate(ox, oy) *
+                Affine.scale(s, s) *
+                Affine.translate(-v[0], -v[1]);
           } else {
             t = t * Affine.translate(x, y);
           }
@@ -446,7 +589,8 @@ SvgScene buildSvgScene(String svgText) {
         case 'g' || 'a':
           final classes = cls.split(' ');
           final isMeasure = n.name == 'g' && classes.contains('measure');
-          final isStaff = n.name == 'g' && classes.contains('staff') && measureId != null;
+          final isStaff =
+              n.name == 'g' && classes.contains('staff') && measureId != null;
           final outerMeasure = measureId;
           if (isMeasure) {
             measureId = n['id'] ?? '';
@@ -462,26 +606,50 @@ SvgScene buildSvgScene(String svgText) {
             final lines = <Rect>[];
             for (var k = first; k < items.length; k++) {
               final b = items[k].path?.getBounds();
-              if (b != null && b.height < 1e-6 && b.width > 0 && items[k].stroke != null) lines.add(b);
+              if (b != null &&
+                  b.height < 1e-6 &&
+                  b.width > 0 &&
+                  items[k].stroke != null) {
+                lines.add(b);
+              }
             }
-            final widest = lines.fold<double>(0, (m, b) => math.max(m, b.width));
+            final widest = lines.fold<double>(
+              0,
+              (m, b) => math.max(m, b.width),
+            );
             final ys = <double>{
               for (final b in lines)
-                if (b.width >= 0.9 * widest) b.top
-            }.toList()
-              ..sort();
+                if (b.width >= 0.9 * widest) b.top,
+            }.toList()..sort();
             if (ys.isNotEmpty) {
               final kept = lines.where((b) => b.width >= 0.9 * widest);
-              regions.add(SvgStaffRegion(measureId!, staffOrdinal, ys,
-                  kept.map((b) => b.left).reduce(math.min), kept.map((b) => b.right).reduce(math.max)));
+              regions.add(
+                SvgStaffRegion(
+                  measureId!,
+                  staffOrdinal,
+                  ys,
+                  kept.map((b) => b.left).reduce(math.min),
+                  kept.map((b) => b.right).reduce(math.max),
+                ),
+              );
             }
             staffOrdinal++;
           }
           if (isMeasure) measureId = outerMeasure;
-        case 'defs' || 'desc' || 'title' || 'style' || 'metadata' || 'symbol' || 'clipPath' || 'mask':
+        case 'defs' ||
+            'desc' ||
+            'title' ||
+            'style' ||
+            'metadata' ||
+            'symbol' ||
+            'clipPath' ||
+            'mask':
           return; // drawn only through <use>, or not drawn
         case 'use':
-          final ref = (n['xlink:href'] ?? n['href'] ?? '').replaceFirst('#', '');
+          final ref = (n['xlink:href'] ?? n['href'] ?? '').replaceFirst(
+            '#',
+            '',
+          );
           final target = defs[ref];
           if (target == null) {
             skipped['use#missing'] = (skipped['use#missing'] ?? 0) + 1;
@@ -511,29 +679,52 @@ SvgScene buildSvgScene(String svgText) {
             shape(p, t, st);
           }
         case 'rect':
-          final r = Rect.fromLTWH(num('x'), num('y'), num('width'), num('height'));
+          final r = Rect.fromLTWH(
+            num('x'),
+            num('y'),
+            num('width'),
+            num('height'),
+          );
           if (!r.isEmpty) shape(Path()..addRect(r), t, st);
         case 'ellipse' || 'circle':
-          final rx = n.name == 'circle' ? num('r') : num('rx'), ry = n.name == 'circle' ? num('r') : num('ry');
+          final rx = n.name == 'circle' ? num('r') : num('rx'),
+              ry = n.name == 'circle' ? num('r') : num('ry');
           if (rx > 0 && ry > 0) {
-            shape(Path()..addOval(Rect.fromCenter(center: Offset(num('cx'), num('cy')), width: 2 * rx, height: 2 * ry)), t,
-                st);
+            shape(
+              Path()..addOval(
+                Rect.fromCenter(
+                  center: Offset(num('cx'), num('cy')),
+                  width: 2 * rx,
+                  height: 2 * ry,
+                ),
+              ),
+              t,
+              st,
+            );
           }
         case 'line':
-          shape(Path()
-                ..moveTo(num('x1'), num('y1'))
-                ..lineTo(num('x2'), num('y2')),
-              t, st,
-              fillable: false);
+          shape(
+            Path()
+              ..moveTo(num('x1'), num('y1'))
+              ..lineTo(num('x2'), num('y2')),
+            t,
+            st,
+            fillable: false,
+          );
         case 'text':
           // Text runs: the innermost font size and the text's anchor point.
           final anchor = n['text-anchor'] ?? 'start';
           void runs(XmlNode e, _Style es, Offset at) {
             final s2 = identical(e, n) ? es : es.inherit(e);
-            final here = Offset(double.tryParse(e['x'] ?? '') ?? at.dx, double.tryParse(e['y'] ?? '') ?? at.dy);
+            final here = Offset(
+              double.tryParse(e['x'] ?? '') ?? at.dx,
+              double.tryParse(e['y'] ?? '') ?? at.dy,
+            );
             final txt = e.text.toString().trim();
             if (txt.isNotEmpty && s2.fontSize > 0) {
-              final color = parseColor(s2.fill, current: s2.color, fallback: s2.color) ?? s2.color;
+              final color =
+                  parseColor(s2.fill, current: s2.color, fallback: s2.color) ??
+                  s2.color;
               items.add(SvgItem.text(txt, t, here, s2.fontSize, anchor, color));
             }
             for (final c in e.children) {
@@ -552,13 +743,27 @@ SvgScene buildSvgScene(String svgText) {
   for (final c in root.children) {
     visit(c, base, initial, w, h);
   }
-  return SvgScene(w, h, items, skipped, vb == null ? Offset.zero : Offset(vb[0], vb[1]), regions);
+  return SvgScene(
+    w,
+    h,
+    items,
+    skipped,
+    vb == null ? Offset.zero : Offset(vb[0], vb[1]),
+    regions,
+  );
 }
 
 /// Draws [scene] in its own units (scale the canvas to fit). The drawing is
 /// recorded once into a picture and replayed.
-void paintSvgScene(Canvas canvas, SvgScene scene, {Color background = const Color(0xFFFFFFFF)}) {
-  canvas.drawRect(Rect.fromLTWH(0, 0, scene.width, scene.height), Paint()..color = background);
+void paintSvgScene(
+  Canvas canvas,
+  SvgScene scene, {
+  Color background = const Color(0xFFFFFFFF),
+}) {
+  canvas.drawRect(
+    Rect.fromLTWH(0, 0, scene.width, scene.height),
+    Paint()..color = background,
+  );
   scene._picture ??= _record(scene);
   canvas.drawPicture(scene._picture!);
 }
@@ -574,19 +779,34 @@ ui.Picture _record(SvgScene scene) {
     if (it.path != null) {
       if (it.fill != null) c.drawPath(it.path!, fillPaint..color = it.fill!);
       if (it.stroke != null && it.strokeWidth > 0) {
-        c.drawPath(it.path!, strokePaint
-          ..color = it.stroke!
-          ..strokeWidth = it.strokeWidth);
+        c.drawPath(
+          it.path!,
+          strokePaint
+            ..color = it.stroke!
+            ..strokeWidth = it.strokeWidth,
+        );
       }
     } else if (it.text != null) {
       final tp = TextPainter(
         text: TextSpan(
-            text: it.text,
-            style: TextStyle(fontSize: it.fontSize, color: it.fill, fontFamily: 'serif', height: 1)),
+          text: it.text,
+          style: TextStyle(
+            fontSize: it.fontSize,
+            color: it.fill,
+            fontFamily: 'serif',
+            height: 1,
+          ),
+        ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final dx = switch (it.anchor) { 'middle' => -tp.width / 2, 'end' => -tp.width, _ => 0.0 };
-      final baseline = tp.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+      final dx = switch (it.anchor) {
+        'middle' => -tp.width / 2,
+        'end' => -tp.width,
+        _ => 0.0,
+      };
+      final baseline = tp.computeDistanceToActualBaseline(
+        TextBaseline.alphabetic,
+      );
       c.save();
       c.transform(it.transform.matrix4);
       tp.paint(c, it.origin + Offset(dx, -baseline));

@@ -162,4 +162,13 @@ void appendInsertedNotes(const SymbolGraph& graph, const StaffDetectionResult& s
   });
 }
 
+std::optional<SymbolId> eventChordKey(const SymbolGraph& graph, const SymbolId& notehead) {
+  if (notehead.type != SymbolType::kMusicalEvent) return std::nullopt;
+  const MusicalSymbol* s = graph.find(notehead);
+  if (!s) return std::nullopt;
+  const auto v = attrInt(*s, kEventChordAttr);
+  if (!v || *v <= 0) return std::nullopt;
+  return SymbolId{SymbolType::kMusicalEvent, static_cast<std::uint32_t>(*v)};
+}
+
 }  // namespace navasync

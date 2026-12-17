@@ -306,3 +306,30 @@
 - **Clean score.** It hides the editing colours and the provisional
   colouring. Colours are never written to exported files except the optional
   provisional colour of draft exports.
+
+## Musical clipboard and score layout (step 16.7)
+
+- **Not verified in the running application.** The graphical clipboard and
+  layout interactions have not been exercised in the running application:
+  the paste marker, the destination click, the context menus, the shortcuts
+  and the Score Layout panel. Their engine operations are covered by C++ and
+  C API tests and their Dart logic by pure tests.
+- **No onsets or voices.** Pasted events are ordered within their measure.
+  Overfilled measures, which may be polyphonic conflicts, are reported and
+  not repaired. Voices belong to Step 17.
+- **Destinations must exist.** A passage over several measures or staves
+  needs the same number of following measures and lower staves at the
+  destination; otherwise it is refused.
+- **Wide measures.** When a fixed number of measures per system does not fit,
+  the layout page is widened by up to 2×. Beyond that, the request is
+  reported as not achieved.
+- **In-memory clipboard.** The clipboard is not saved and is separate from the
+  system clipboard.
+
+## Score annotations (step 16.8)
+
+- The implemented annotation path has static analysis and existing native layout regression results, but no graphical or hardware verification. The new pure Dart annotation tests were added but could not be run in this sandbox because the Flutter SDK cache is read only.
+- Multi-selection move and delete and sampled partial erasing are implemented but have not been graphically verified. Resizing applies to one selected annotation at a time.
+- Stylus pressure is sampled where supplied by Flutter. Apple Pencil and Android stylus behavior, the finger panning toggle and palm rejection are unverified on hardware. There is no custom palm rejection.
+- Digital annotations export to separate SVG files; imported pages export to PNG. There is no PDF export writer. SVG and PNG annotation artifacts still need visual inspection.
+- A digital page anchor tied to a removed rendered page remains unresolved. Note and measure anchors depend on the renderer source mapping being present. There is no automatic transfer between original and digital score views.

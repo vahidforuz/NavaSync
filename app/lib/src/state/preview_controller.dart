@@ -18,8 +18,14 @@ import '../preview/svg_scene.dart';
 enum ScoreMode {
   original('Original', 'The scanned page without recognition overlays'),
   recognition('Recognition', 'The page with recognition overlays and views'),
-  digital('Digital score', 'The score rendered from the recognised musical data'),
-  sideBySide('Side by side', 'Original with overlays on the left, digital score on the right');
+  digital(
+    'Digital score',
+    'The score rendered from the recognised musical data',
+  ),
+  sideBySide(
+    'Side by side',
+    'Original with overlays on the left, digital score on the right',
+  );
 
   const ScoreMode(this.label, this.description);
   final String label;
@@ -60,12 +66,19 @@ class RecognitionCounts {
   });
 
   /// Interpreted notes (one per recognised notehead) and rests.
-  final int notes, rests, unresolvedPitches, unresolvedDurations, pagesWithDurations;
+  final int notes,
+      rests,
+      unresolvedPitches,
+      unresolvedDurations,
+      pagesWithDurations;
 
   /// Notes whose pitch is resolved / has alternatives; notes whose duration
   /// is resolved; notes with both a pitch and a usable duration (what the
   /// draft export can write).
-  final int resolvedPitches, ambiguousPitches, resolvedDurations, exportableNotes;
+  final int resolvedPitches,
+      ambiguousPitches,
+      resolvedDurations,
+      exportableNotes;
 }
 
 /// Groups of omission reasons shown in the diagnostics.
@@ -82,9 +95,15 @@ enum OmissionCategory {
 
   static OmissionCategory of(String reason) {
     if (reason.startsWith('pitch unknown')) return pitch;
-    if (reason.contains('(strict)') || reason.contains('strict mode')) return strict;
-    if (reason.contains('association') || reason.contains('exported layout')) return association;
-    if (reason.contains('not representable') || reason.contains('multi-measure') || reason.contains('differs from')) {
+    if (reason.contains('(strict)') || reason.contains('strict mode')) {
+      return strict;
+    }
+    if (reason.contains('association') || reason.contains('exported layout')) {
+      return association;
+    }
+    if (reason.contains('not representable') ||
+        reason.contains('multi-measure') ||
+        reason.contains('differs from')) {
       return unsupported;
     }
     if (reason.contains('duration')) return duration;
@@ -124,19 +143,28 @@ class PreviewDiagnostics {
     this.rendererRejections = 0,
   });
 
-  factory PreviewDiagnostics.of(ScorePreview? export, RenderedScore? render, RecognitionCounts counts,
-      {Map<String, int> skippedSvg = const {}}) {
+  factory PreviewDiagnostics.of(
+    ScorePreview? export,
+    RenderedScore? render,
+    RecognitionCounts counts, {
+    Map<String, int> skippedSvg = const {},
+  }) {
     final omitted = export?.omitted ?? const <PreviewOmission>[];
     final warnings = <String>[
       ...?export?.warnings,
-      for (final m in export?.missingContext ?? const <String>[]) 'missing context: $m',
+      for (final m in export?.missingContext ?? const <String>[])
+        'missing context: $m',
       ...?render?.importWarnings,
       ...?render?.renderWarnings,
       ...?render?.unsupported.map((u) => 'not rendered: $u'),
       ...?render?.errors,
-      for (final e in skippedSvg.entries) 'SVG element <${e.key}> not drawn (${e.value}×)',
+      for (final e in skippedSvg.entries)
+        'SVG element <${e.key}> not drawn (${e.value}×)',
     ];
-    final provisional = export?.provisionalMeasures.length ?? render?.provisionalMeasures.length ?? 0;
+    final provisional =
+        export?.provisionalMeasures.length ??
+        render?.provisionalMeasures.length ??
+        0;
     final omittedNotes = omitted.where((o) => o.kind == 'note').length;
     final omittedRests = omitted.where((o) => o.kind == 'rest').length;
     final rendered = render?.hasNotation ?? false;
@@ -147,28 +175,34 @@ class PreviewDiagnostics {
       (groups[OmissionCategory.of(o.reason)] ??= []).add(o);
     }
     String topReasons() {
-      final g = groups.entries.toList()..sort((a, b) => b.value.length.compareTo(a.value.length));
-      return g.take(2).map((e) => '${e.value.length} × ${e.key.label.toLowerCase()}').join(', ');
+      final g = groups.entries.toList()
+        ..sort((a, b) => b.value.length.compareTo(a.value.length));
+      return g
+          .take(2)
+          .map((e) => '${e.value.length} × ${e.key.label.toLowerCase()}')
+          .join(', ');
     }
+
     final renderedNotes = render?.mappedNotes ?? 0;
     final String? empty = !rendered
         ? counts.pagesWithDurations == 0
-            ? 'No page has musical data yet: run the pipeline through Step 16 (Duration) first.'
-            : (export?.events.isEmpty ?? true)
-                ? 'No renderable musical events: no note or rest has both a pitch and a duration'
+              ? 'No page has musical data yet: run the pipeline through Step 16 (Duration) first.'
+              : (export?.events.isEmpty ?? true)
+              ? 'No renderable musical events: no note or rest has both a pitch and a duration'
                     '${policy == 'strict' ? ' in a complete measure (strict policy; try draft)' : ''}.'
-                : 'The renderer produced no notation (see the warnings).'
+              : 'The renderer produced no notation (see the warnings).'
         // Rests (or empty measures) alone are not a successful preview of a
         // score whose noteheads were all omitted.
         : counts.notes > 0 && renderedNotes == 0
-            ? 'No musical notes could be rendered. Check pitch interpretation, duration calculation and '
-                'export diagnostics.${groups.isEmpty ? '' : ' Omitted: ${topReasons()}.'}'
-            : null;
+        ? 'No musical notes could be rendered. Check pitch interpretation, duration calculation and '
+              'export diagnostics.${groups.isEmpty ? '' : ' Omitted: ${topReasons()}.'}'
+        : null;
     return PreviewDiagnostics(
       policy: policy,
       counts: counts,
       omissions: groups,
-      rendererRejections: (render?.errors.length ?? 0) + (render?.unsupported.length ?? 0),
+      rendererRejections:
+          (render?.errors.length ?? 0) + (render?.unsupported.length ?? 0),
       recognizedNotes: counts.notes,
       exportedNotes: export?.counts['notes'] ?? 0,
       exportedRests: export?.counts['rests'] ?? 0,
@@ -182,7 +216,8 @@ class PreviewDiagnostics {
       unmapped: render?.unmappedIds.length ?? 0,
       renderedPages: render?.pages.length ?? 0,
       warnings: warnings,
-      draftIncomplete: policy == 'draft' &&
+      draftIncomplete:
+          policy == 'draft' &&
           (export?.status != 'complete' ||
               omitted.isNotEmpty ||
               provisional > 0 ||
@@ -192,8 +227,16 @@ class PreviewDiagnostics {
     );
   }
 
-  final int recognizedNotes, exportedNotes, exportedRests, renderedNotes, renderedRests;
-  final int omittedNotes, omittedRests, unresolvedPitches, unresolvedDurations, provisionalMeasures;
+  final int recognizedNotes,
+      exportedNotes,
+      exportedRests,
+      renderedNotes,
+      renderedRests;
+  final int omittedNotes,
+      omittedRests,
+      unresolvedPitches,
+      unresolvedDurations,
+      provisionalMeasures;
   final int unmapped, renderedPages;
   final List<String> warnings;
 
@@ -223,24 +266,29 @@ class PreviewDiagnostics {
       'Draft score — recognition is incomplete. Some musical events may be missing or incorrect.';
 
   bool get hasWarnings =>
-      warnings.isNotEmpty || draftIncomplete || omittedNotes + omittedRests > 0 || unmapped > 0 || emptyReason != null;
+      warnings.isNotEmpty ||
+      draftIncomplete ||
+      omittedNotes + omittedRests > 0 ||
+      unmapped > 0 ||
+      emptyReason != null;
 
   List<String> get lines => [
-        'Export policy: $policy',
-        'Recognised noteheads (interpreted notes): $recognizedNotes',
-        'Pitches: ${counts.resolvedPitches} resolved, ${counts.ambiguousPitches} with alternatives, '
-            '$unresolvedPitches unknown',
-        'Durations: ${counts.resolvedDurations} of $recognizedNotes notes resolved',
-        'Exportable notes (pitch and duration known): ${counts.exportableNotes}',
-        'Exported: $exportedNotes notes, $exportedRests rests',
-        'Rendered: $renderedNotes notes, $renderedRests rests on $renderedPages page(s)',
-        'Omitted: $omittedNotes notes, $omittedRests rests',
-        'Unresolved: $unresolvedPitches pitches, $unresolvedDurations durations',
-        'Provisional staff-measures: $provisionalMeasures',
-        if (unmapped > 0) 'Unmapped rendered elements (not selectable): $unmapped',
-        if (rendererRejections > 0) 'Renderer rejections: $rendererRejections',
-        if (restOnly) 'Only rests were recognised on the pages in scope (no noteheads).',
-      ];
+    'Export policy: $policy',
+    'Recognised noteheads (interpreted notes): $recognizedNotes',
+    'Pitches: ${counts.resolvedPitches} resolved, ${counts.ambiguousPitches} with alternatives, '
+        '$unresolvedPitches unknown',
+    'Durations: ${counts.resolvedDurations} of $recognizedNotes notes resolved',
+    'Exportable notes (pitch and duration known): ${counts.exportableNotes}',
+    'Exported: $exportedNotes notes, $exportedRests rests',
+    'Rendered: $renderedNotes notes, $renderedRests rests on $renderedPages page(s)',
+    'Omitted: $omittedNotes notes, $omittedRests rests',
+    'Unresolved: $unresolvedPitches pitches, $unresolvedDurations durations',
+    'Provisional staff-measures: $provisionalMeasures',
+    if (unmapped > 0) 'Unmapped rendered elements (not selectable): $unmapped',
+    if (rendererRejections > 0) 'Renderer rejections: $rendererRejections',
+    if (restOnly)
+      'Only rests were recognised on the pages in scope (no noteheads).',
+  ];
 }
 
 /// One completed render.
@@ -253,6 +301,7 @@ class PreviewResult {
     required this.score,
     required this.svgPages,
     required this.counts,
+    required this.request,
   });
 
   final String documentKey;
@@ -262,13 +311,18 @@ class PreviewResult {
   final RenderedScore score;
   final List<String> svgPages;
   final RecognitionCounts counts;
+  final Map<String, dynamic> request;
   final Map<int, SvgScene> _scenes = {};
   final Map<int, String> _sceneErrors = {};
 
   /// Display list of rendered page [number] (1-based), built on first use;
   /// null when the SVG cannot be drawn ([sceneError] tells why).
   SvgScene? scene(int number) {
-    if (number < 1 || number > svgPages.length || _sceneErrors.containsKey(number)) return null;
+    if (number < 1 ||
+        number > svgPages.length ||
+        _sceneErrors.containsKey(number)) {
+      return null;
+    }
     final cached = _scenes[number];
     if (cached != null) return cached;
     try {
@@ -281,16 +335,29 @@ class PreviewResult {
 
   String? sceneError(int number) => _sceneErrors[number];
 
-  PreviewDiagnostics get diagnostics => PreviewDiagnostics.of(export, score, counts,
-      skippedSvg: {for (final s in _scenes.values) ...s.skipped});
+  PreviewDiagnostics get diagnostics => PreviewDiagnostics.of(
+    export,
+    score,
+    counts,
+    skippedSvg: {for (final s in _scenes.values) ...s.skipped},
+  );
 }
 
-typedef PreviewExportFn = Future<Map<String, dynamic>> Function(int scope, Map<String, dynamic> request);
-typedef PreviewRenderFn = Future<(Map<String, dynamic>, List<String>)> Function(int scope, Map<String, dynamic> request);
+typedef PreviewExportFn = Future<Map<String, dynamic>> Function(
+  int scope,
+  Map<String, dynamic> request,
+);
+typedef PreviewRenderFn = Future<(Map<String, dynamic>, List<String>)> Function(
+  int scope,
+  Map<String, dynamic> request,
+);
 
 class PreviewController extends ChangeNotifier {
   PreviewStatus status = PreviewStatus.notGenerated;
   String? error;
+  String? failureStage;
+  int requestId = 0;
+  Duration lastDuration = Duration.zero;
   PreviewResult? result;
   ScoreMode mode = ScoreMode.recognition;
   RenderConfig config = const RenderConfig();
@@ -311,7 +378,19 @@ class PreviewController extends ChangeNotifier {
 
   bool get busy => status.busy;
   bool get outdated => status == PreviewStatus.outdated;
+  bool get settingsChanged =>
+      result != null &&
+      (!mapEquals(result!.request, config.toRequest()) ||
+          allPages != (result!.scope == -1));
   int get pageCount => result?.svgPages.length ?? 0;
+
+  void reportFailure(String stage, String message) {
+    _token++;
+    status = PreviewStatus.failed;
+    failureStage = stage;
+    error = message;
+    notifyListeners();
+  }
 
   /// A new document (or none): forget the preview.
   void reset(String documentKey) {
@@ -319,6 +398,7 @@ class PreviewController extends ChangeNotifier {
     _documentKey = documentKey;
     status = PreviewStatus.notGenerated;
     error = null;
+    failureStage = null;
     result = null;
     page = 1;
     selectedMusicXmlId = null;
@@ -331,7 +411,9 @@ class PreviewController extends ChangeNotifier {
     final r = result;
     if (r == null || busy) return;
     final stale = r.sourceRevision != revision;
-    if (stale && status != PreviewStatus.outdated && status != PreviewStatus.failed) {
+    if (stale &&
+        status != PreviewStatus.outdated &&
+        status != PreviewStatus.failed) {
       status = PreviewStatus.outdated;
       notifyListeners();
     }
@@ -347,32 +429,73 @@ class PreviewController extends ChangeNotifier {
     required PreviewExportFn exportMusicXml,
     required PreviewRenderFn render,
   }) async {
-    final problem = config.validate();
-    if (problem != null) {
-      status = PreviewStatus.failed;
-      error = 'Invalid render settings: $problem';
-      notifyListeners();
-      return false;
-    }
+    final watch = Stopwatch()..start();
+    requestId++;
     final token = ++_token;
     _documentKey = documentKey;
     bool current() => token == _token && documentKey == _documentKey;
+    final problem = config.validate();
+    if (problem != null) {
+      status = PreviewStatus.failed;
+      failureStage = 'settings';
+      error = 'Invalid render settings: $problem';
+      lastDuration = watch.elapsed;
+      notifyListeners();
+      return false;
+    }
     error = null;
+    failureStage = null;
+    var stage = 'MusicXML export';
     status = PreviewStatus.generatingMusicXml;
     notifyListeners();
     try {
       final request = config.toRequest();
       // The same request (policy, omission marks, title) for the exported
       // MusicXML and the render; the policy used is read back from the report.
-      final export = ScorePreview.fromJson(await exportMusicXml(scope, request));
+      final export = ScorePreview.fromJson(
+        await exportMusicXml(scope, request),
+      );
       if (!current()) return false;
+      if (export == null) {
+        throw const FormatException(
+          'the engine returned no navasync.preview/1 result',
+        );
+      }
       status = PreviewStatus.rendering;
       notifyListeners();
+      stage = 'score rendering';
       final (json, svgs) = await render(scope, request);
       if (!current()) return false;
       final score = RenderedScore.fromJson(json);
-      if (score == null) throw const FormatException('the engine returned no navasync.preview_render/1 result');
-      result = PreviewResult(
+      if (score == null) {
+        throw const FormatException(
+          'the engine returned no navasync.preview_render/1 result',
+        );
+      }
+      stage = 'render validation';
+      if (score.status == 'rendered' && score.pages.isEmpty) {
+        throw const FormatException('the render manifest has no pages');
+      }
+      if (score.pages.length != svgs.length) {
+        throw FormatException(
+          'the render manifest lists ${score.pages.length} pages but the engine returned ${svgs.length} SVG pages',
+        );
+      }
+      for (var i = 0; i < score.pages.length; i++) {
+        final p = score.pages[i];
+        if (p.number != i + 1 ||
+            p.id.isEmpty ||
+            !p.width.isFinite ||
+            !p.height.isFinite ||
+            p.width <= 0 ||
+            p.height <= 0 ||
+            svgs[i].trim().isEmpty) {
+          throw FormatException(
+            'rendered page ${i + 1} has invalid metadata or an empty SVG',
+          );
+        }
+      }
+      final candidate = PreviewResult(
         documentKey: documentKey,
         sourceRevision: revision,
         scope: scope,
@@ -380,22 +503,36 @@ class PreviewController extends ChangeNotifier {
         score: score,
         svgPages: svgs,
         counts: counts,
+        request: request,
       );
+      if (svgs.isNotEmpty &&
+          candidate.scene(page.clamp(1, svgs.length)) == null) {
+        throw FormatException(
+          'rendered page cannot be displayed: ${candidate.sceneError(page.clamp(1, svgs.length))}',
+        );
+      }
+      result = candidate;
       page = page.clamp(1, svgs.isEmpty ? 1 : svgs.length);
       // Keep the selection when the event still exists.
-      if (selectedMusicXmlId != null && entry(selectedMusicXmlId!) == null) selectedMusicXmlId = null;
-      result!.scene(page); // validate the first page now
+      if (selectedMusicXmlId != null && entry(selectedMusicXmlId!) == null) {
+        selectedMusicXmlId = null;
+      }
       final d = result!.diagnostics;
       status = d.emptyReason != null
           ? PreviewStatus.noRenderableEvents
           : d.hasWarnings
-              ? PreviewStatus.readyWithWarnings
-              : PreviewStatus.ready;
+          ? PreviewStatus.readyWithWarnings
+          : PreviewStatus.ready;
+      lastDuration = watch.elapsed;
       return true;
     } catch (e) {
       if (!current()) return false;
       status = PreviewStatus.failed;
-      error = e is Exception ? e.toString().replaceFirst(RegExp(r'^\w+Exception: '), '') : '$e';
+      failureStage = stage;
+      error = e is Exception
+          ? e.toString().replaceFirst(RegExp(r'^\w+Exception: '), '')
+          : '$e';
+      lastDuration = watch.elapsed;
       return false;
     } finally {
       if (current()) notifyListeners();
@@ -418,6 +555,7 @@ class PreviewController extends ChangeNotifier {
 
   void setConfig(RenderConfig c) {
     config = c;
+    if (!busy && settingsChanged) status = PreviewStatus.outdated;
     notifyListeners();
   }
 
@@ -433,6 +571,7 @@ class PreviewController extends ChangeNotifier {
 
   void setAllPages(bool v) {
     allPages = v;
+    if (!busy && settingsChanged) status = PreviewStatus.outdated;
     notifyListeners();
   }
 
@@ -445,7 +584,8 @@ class PreviewController extends ChangeNotifier {
     return null;
   }
 
-  RenderMapEntry? get selectedEntry => selectedMusicXmlId == null ? null : entry(selectedMusicXmlId!);
+  RenderMapEntry? get selectedEntry =>
+      selectedMusicXmlId == null ? null : entry(selectedMusicXmlId!);
 
   /// Rendered element at (x, y) of the shown page (SVG units); selects it.
   RenderMapEntry? selectAt(double x, double y) {
@@ -459,9 +599,13 @@ class PreviewController extends ChangeNotifier {
   /// scanned page [sourcePage]: selects it and shows its page. Returns null
   /// (and clears the selection) when it was omitted or has no mapping.
   RenderMapEntry? selectSource(int sourcePage, String symbolId) {
-    final candidates = result?.score.bySourceSymbol(sourcePage, symbolId) ?? const <RenderMapEntry>[];
+    final candidates =
+        result?.score.bySourceSymbol(sourcePage, symbolId) ??
+        const <RenderMapEntry>[];
     final e = candidates.where((c) => c.isMapped).firstOrNull;
-    final changed = selectedMusicXmlId != e?.musicXmlId || (e != null && e.renderedPage > 0 && e.renderedPage != page);
+    final changed =
+        selectedMusicXmlId != e?.musicXmlId ||
+        (e != null && e.renderedPage > 0 && e.renderedPage != page);
     selectedMusicXmlId = e?.musicXmlId;
     if (e != null && e.renderedPage > 0) page = e.renderedPage;
     if (changed) notifyListeners();
@@ -471,12 +615,12 @@ class PreviewController extends ChangeNotifier {
   // --- persistence (derived artifacts are not saved) -----------------------------------
 
   Map<String, dynamic> toJson() => {
-        'mode': mode.name,
-        'fit': fit.name,
-        'auto_regenerate': autoRegenerate,
-        'all_pages': allPages,
-        'render': config.toRequest()..remove('title'),
-      };
+    'mode': mode.name,
+    'fit': fit.name,
+    'auto_regenerate': autoRegenerate,
+    'all_pages': allPages,
+    'render': config.toRequest()..remove('title'),
+  };
 
   void applyJson(Map<String, dynamic>? j) {
     if (j == null) return;
@@ -486,7 +630,9 @@ class PreviewController extends ChangeNotifier {
     for (final f in PreviewFit.values) {
       if (f.name == j['fit']) fit = f;
     }
-    if (j['auto_regenerate'] is bool) autoRegenerate = j['auto_regenerate'] as bool;
+    if (j['auto_regenerate'] is bool) {
+      autoRegenerate = j['auto_regenerate'] as bool;
+    }
     if (j['all_pages'] is bool) allPages = j['all_pages'] as bool;
     final r = j['render'];
     if (r is Map<String, dynamic>) {
@@ -499,10 +645,13 @@ class PreviewController extends ChangeNotifier {
         margin: i('margin_top') ?? config.margin,
         spacingStaff: i('spacing_staff'),
         spacingSystem: i('spacing_system'),
-        adjustPageHeight: r['adjust_page_height'] as bool? ?? config.adjustPageHeight,
+        adjustPageHeight:
+            r['adjust_page_height'] as bool? ?? config.adjustPageHeight,
         font: r['font'] as String? ?? config.font,
         omissionMarks: r['omission_marks'] as bool? ?? config.omissionMarks,
-        colorProvisional: r['color_provisional'] as bool? ?? config.colorProvisional,
+        colorProvisional:
+            r['color_provisional'] as bool? ?? config.colorProvisional,
+        layout: ScoreLayoutConfig.fromJson(r['layout']),
       );
       if (c.validate() == null) config = c;
     }

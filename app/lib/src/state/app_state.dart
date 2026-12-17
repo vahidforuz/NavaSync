@@ -18,6 +18,8 @@ import '../models/pipeline.dart';
 import '../models/preview.dart';
 import '../models/recognition.dart';
 import '../models/signatures.dart';
+import '../geometry/geometry_guard.dart';
+import 'annotations.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
 import 'correction.dart';
@@ -72,35 +74,28 @@ enum OverlayLayer {
   final String label;
 
   static OverlayLayer? forKind(SymbolKind k) => switch (k) {
-        SymbolKind.notehead => OverlayLayer.noteheads,
-        SymbolKind.stem => OverlayLayer.stems,
-        SymbolKind.beam => OverlayLayer.beams,
-        SymbolKind.flag => OverlayLayer.flags,
-        SymbolKind.clef => OverlayLayer.clefs,
-        SymbolKind.rest => OverlayLayer.rests,
-        SymbolKind.accidental => OverlayLayer.accidentals,
-        SymbolKind.barline => OverlayLayer.barlines,
-        SymbolKind.repeatDot => OverlayLayer.repeatDots,
-        SymbolKind.ledgerLine => OverlayLayer.ledgerLines,
-        SymbolKind.augmentationDot => OverlayLayer.augmentationDots,
-        SymbolKind.other => null,
-      };
+    SymbolKind.notehead => OverlayLayer.noteheads,
+    SymbolKind.stem => OverlayLayer.stems,
+    SymbolKind.beam => OverlayLayer.beams,
+    SymbolKind.flag => OverlayLayer.flags,
+    SymbolKind.clef => OverlayLayer.clefs,
+    SymbolKind.rest => OverlayLayer.rests,
+    SymbolKind.accidental => OverlayLayer.accidentals,
+    SymbolKind.barline => OverlayLayer.barlines,
+    SymbolKind.repeatDot => OverlayLayer.repeatDots,
+    SymbolKind.ledgerLine => OverlayLayer.ledgerLines,
+    SymbolKind.augmentationDot => OverlayLayer.augmentationDots,
+    SymbolKind.other => null,
+  };
 }
 
 enum ViewerTool { pan, select }
 
 /// State of an image requested from the engine.
 class ImageSlot {
-  ImageSlot.loading()
-      : image = null,
-        error = null,
-        loading = true;
-  ImageSlot.ready(this.image)
-      : error = null,
-        loading = false;
-  ImageSlot.failed(this.error)
-      : image = null,
-        loading = false;
+  ImageSlot.loading() : image = null, error = null, loading = true;
+  ImageSlot.ready(this.image) : error = null, loading = false;
+  ImageSlot.failed(this.error) : image = null, loading = false;
   final ui.Image? image;
   final String? error;
   final bool loading;
@@ -118,19 +113,36 @@ typedef EngineFactory = NativeEngine Function();
 
 Future<ui.Image> decodeRgba(RgbaImage img) {
   final c = Completer<ui.Image>();
-  ui.decodeImageFromPixels(img.pixels, img.width, img.height, ui.PixelFormat.rgba8888, c.complete);
+  ui.decodeImageFromPixels(
+    img.pixels,
+    img.width,
+    img.height,
+    ui.PixelFormat.rgba8888,
+    c.complete,
+  );
   return c.future;
 }
 
 class AppState extends ChangeNotifier {
-  AppState({EngineFactory? engineFactory}) : _engineFactory = engineFactory ?? NativeEngine.create {
+  AppState({EngineFactory? engineFactory})
+    : _engineFactory = engineFactory ?? NativeEngine.create {
     preview.addListener(notifyListeners);
     scoreEditor.addListener(notifyListeners);
+    annotations.addListener(_annotationChanged);
     _initEngine();
   }
 
   /// Step 16.6: interaction state of the digital score editor.
   final ScoreEditController scoreEditor = ScoreEditController();
+  final AnnotationController annotations = AnnotationController();
+  int _lastAnnotationRevision = 0;
+  void _annotationChanged() {
+    if (_lastAnnotationRevision != annotations.contentRevision) {
+      _lastAnnotationRevision = annotations.contentRevision;
+      dirty = true;
+    }
+    notifyListeners();
+  }
   List<EditableEvent>? _musicEvents;
   String? _musicEventsKey;
 
@@ -202,11 +214,13 @@ class AppState extends ChangeNotifier {
   ScoreView secondaryView = ScoreView.deskewed;
   bool sideBySide = false;
   final Map<OverlayLayer, bool> overlays = {
-    for (final l in OverlayLayer.values) l: l != OverlayLayer.confidence && l != OverlayLayer.musicalContext
+    for (final l in OverlayLayer.values)
+      l: l != OverlayLayer.confidence && l != OverlayLayer.musicalContext,
   };
   double overlayOpacity = 0.85;
   ViewerTool tool = ViewerTool.pan;
   final TransformationController transform = TransformationController();
+  bool _invalidViewerGeometryReported = false;
   Size viewportSize = Size.zero;
   ThemeMode themeMode = ThemeMode.system;
   bool leftVisible = true, rightVisible = true, bottomVisible = true;
@@ -229,17 +243,22 @@ class AppState extends ChangeNotifier {
   InteractionMode mode = InteractionMode.inspection;
   CorrectionTool correctionTool = CorrectionTool.select;
   OverlayColorMode colorMode = OverlayColorMode.symbolType;
-  final Map<CorrectionStatus, bool> statusLayers = {for (final c in CorrectionStatus.values) c: true};
+  final Map<CorrectionStatus, bool> statusLayers = {
+    for (final c in CorrectionStatus.values) c: true,
+  };
   bool get correcting => mode == InteractionMode.correction;
 
   /// Feedback of the last correction operation (shown in the toolbar).
   String? correctionMessage;
 
   /// Correction history of the current page.
-  CorrectionInfo get corrections => _correctionInfo[currentPage] ?? CorrectionInfo.empty;
+  CorrectionInfo get corrections =>
+      _correctionInfo[currentPage] ?? CorrectionInfo.empty;
 
   /// True when panning the page with the primary button is active.
-  bool get panActive => correcting ? correctionTool == CorrectionTool.pan : tool == ViewerTool.pan;
+  bool get panActive => correcting
+      ? correctionTool == CorrectionTool.pan
+      : tool == ViewerTool.pan;
   double minConfidence = 0.0;
   double lowConfidenceThreshold = 0.6;
 
@@ -270,9 +289,12 @@ class AppState extends ChangeNotifier {
   void _initEngine() {
     try {
       _engine = _engineFactory();
-      addLog(LogLevel.info, 'app',
-          'NavaSync engine ${_engine!.engineVersion} loaded from ${_engine!.libraryPath} '
-          '(PDF ${_engine!.pdfSupported ? 'supported' : 'not supported'})');
+      addLog(
+        LogLevel.info,
+        'app',
+        'NavaSync engine ${_engine!.engineVersion} loaded from ${_engine!.libraryPath} '
+            '(PDF ${_engine!.pdfSupported ? 'supported' : 'not supported'})',
+      );
       _loadParameters();
     } catch (e) {
       engineLoadError = '$e';
@@ -296,7 +318,14 @@ class AppState extends ChangeNotifier {
     final e = _engine;
     if (e == null || e.disposed) return;
     for (final entry in e.drainLogs()) {
-      log.add(LogEntry(parseLogLevel(entry.level), entry.component, entry.message, entry.time));
+      log.add(
+        LogEntry(
+          parseLogLevel(entry.level),
+          entry.component,
+          entry.message,
+          entry.time,
+        ),
+      );
     }
     if (log.length > _maxLog) log.removeRange(0, log.length - _maxLog);
   }
@@ -312,7 +341,11 @@ class AppState extends ChangeNotifier {
 
   /// Opens a document through the engine. Results of a previous document are
   /// discarded (callers confirm unsaved changes first).
-  Future<bool> openDocument(String path, {bool keepProject = false, bool autoImport = true}) async {
+  Future<bool> openDocument(
+    String path, {
+    bool keepProject = false,
+    bool autoImport = true,
+  }) async {
     final e = _engine;
     if (e == null) return false;
     if (running) {
@@ -337,14 +370,19 @@ class AppState extends ChangeNotifier {
         projectPath = null;
         dirty = false;
       }
-      addLog(LogLevel.info, 'app', 'Opened ${p.basename(path)} ($pageCount page${pageCount == 1 ? '' : 's'})');
+      addLog(
+        LogLevel.info,
+        'app',
+        'Opened ${p.basename(path)} ($pageCount page${pageCount == 1 ? '' : 's'})',
+      );
       _drainEngineLog();
       opening = false;
       notifyListeners();
       if (autoImport) unawaited(ensurePageImported(0));
       return true;
     } on EngineException catch (ex) {
-      lastError = 'Cannot open ${p.basename(path)}: ${ex.message} (${ex.codeName})';
+      lastError =
+          'Cannot open ${p.basename(path)}: ${ex.message} (${ex.codeName})';
       addLog(LogLevel.error, 'app', lastError!);
       _drainEngineLog();
       opening = false;
@@ -357,6 +395,12 @@ class AppState extends ChangeNotifier {
     _documentSerial++;
     _previewDebounce?.cancel();
     preview.reset('$_documentSerial');
+    scoreEditor.history.clear();
+    scoreEditor.setLayoutMeasure(null);
+    scoreEditor.cancelPaste();
+    annotations.load(null);
+    _lastAnnotationRevision = annotations.contentRevision;
+    scoreEditor.cancelDrag();
     _pages.clear();
     _pageRevision.clear();
     thumbnails.clear();
@@ -404,7 +448,10 @@ class AppState extends ChangeNotifier {
     final e = _engine;
     if (e == null || !hasDocument || running) return;
     if (e.stageState(index, Stage.import) == StageState.completed) return;
-    await runStages(RunPlan([index], Stage.import, RunMode.upTo, 'Import page ${index + 1}'), markDirty: false);
+    await runStages(
+      RunPlan([index], Stage.import, RunMode.upTo, 'Import page ${index + 1}'),
+      markDirty: false,
+    );
   }
 
   void requestThumbnail(int index) {
@@ -412,13 +459,21 @@ class AppState extends ChangeNotifier {
     if (e == null || _thumbnailRequested.contains(index)) return;
     _thumbnailRequested.add(index);
     final path = documentPath;
-    e.thumbnail(index, maxDimension: 200).then(decodeRgba).then((img) {
-      if (documentPath != path) return;
-      thumbnails[index] = img;
-      notifyListeners();
-    }).catchError((Object err) {
-      addLog(LogLevel.warning, 'app', 'Thumbnail of page ${index + 1}: $err');
-    });
+    e
+        .thumbnail(index, maxDimension: 200)
+        .then(decodeRgba)
+        .then((img) {
+          if (documentPath != path) return;
+          thumbnails[index] = img;
+          notifyListeners();
+        })
+        .catchError((Object err) {
+          addLog(
+            LogLevel.warning,
+            'app',
+            'Thumbnail of page ${index + 1}: $err',
+          );
+        });
   }
 
   // ===========================================================================
@@ -435,8 +490,12 @@ class AppState extends ChangeNotifier {
       symbols: e.tryJson(index, JsonKind.symbols),
       relationships: e.tryJson(index, JsonKind.relationships),
       report: e.tryJson(index, JsonKind.report),
-      measures: e.stageState(index, Stage.barlines) == StageState.completed ? e.tryJson(index, JsonKind.measures) : null,
-      signatures: e.stageState(index, Stage.barlines) == StageState.completed ? _readSignatures(index) : null,
+      measures: e.stageState(index, Stage.barlines) == StageState.completed
+          ? e.tryJson(index, JsonKind.measures)
+          : null,
+      signatures: e.stageState(index, Stage.barlines) == StageState.completed
+          ? _readSignatures(index)
+          : null,
       ledger: _readLedger(index),
       pitch: _readPitch(index),
     );
@@ -476,7 +535,9 @@ class AppState extends ChangeNotifier {
   /// engine from the corrected graph, so they follow every correction.
   Map<String, dynamic>? _readLedger(int index) {
     final e = _engine!;
-    if (e.stageState(index, Stage.ledgerLines) != StageState.completed) return null;
+    if (e.stageState(index, Stage.ledgerLines) != StageState.completed) {
+      return null;
+    }
     final kinds = {
       'extended_staff_geometry': JsonKind.extendedStaffGeometry,
       'staff_assignment': JsonKind.staffAssignment,
@@ -514,7 +575,9 @@ class AppState extends ChangeNotifier {
     if (e == null || !hasDocument) return;
     final live = _readPage(index);
     final old = _pages[index];
-    final liveProcessed = live.stages.values.any((s) => s.stage != Stage.import && s.state != StageState.notStarted);
+    final liveProcessed = live.stages.values.any(
+      (s) => s.stage != Stage.import && s.state != StageState.notStarted,
+    );
     if (old != null && old.restored && !liveProcessed) {
       final stages = Map<Stage, StageStatus>.of(old.stages);
       stages[Stage.import] = live.stages[Stage.import]!;
@@ -537,7 +600,11 @@ class AppState extends ChangeNotifier {
       );
     } else {
       if (old != null && old.restored) {
-        addLog(LogLevel.info, 'app', 'Page ${index + 1}: restored results replaced by new engine results');
+        addLog(
+          LogLevel.info,
+          'app',
+          'Page ${index + 1}: restored results replaced by new engine results',
+        );
       }
       _pages[index] = live;
     }
@@ -545,10 +612,14 @@ class AppState extends ChangeNotifier {
     _images.removeWhere((k, _) => k.startsWith('$index:'));
     _loadCorrectionInfo(index);
     selection.removeWhere((id) => _pages[index]?.symbol(id) == null);
-    if (index == currentPage && selectedMeasure != null && _pages[index]?.measures?.byId(selectedMeasure!) == null) {
+    if (index == currentPage &&
+        selectedMeasure != null &&
+        _pages[index]?.measures?.byId(selectedMeasure!) == null) {
       selectedMeasure = null;
     }
-    if (hovered != null && _pages[index]?.symbol(hovered!) == null) hovered = null;
+    if (hovered != null && _pages[index]?.symbol(hovered!) == null) {
+      hovered = null;
+    }
     if (index == currentPage) _dropStaleSignatureSelection();
     // Measure numbers continue across pages: later pages are renumbered.
     for (var j = index + 1; j < pageCount; j++) {
@@ -561,7 +632,9 @@ class AppState extends ChangeNotifier {
   void _reloadMeasures(int index) {
     final e = _engine;
     final pr = _pages[index];
-    if (e == null || pr == null || pr.restored || pr.measuresJson == null) return;
+    if (e == null || pr == null || pr.restored || pr.measuresJson == null) {
+      return;
+    }
     if (e.stageState(index, Stage.barlines) != StageState.completed) return;
     final m = e.tryJson(index, JsonKind.measures);
     if (m == null) return;
@@ -596,12 +669,16 @@ class AppState extends ChangeNotifier {
     if (e == null || !hasDocument) return null;
     final state = e.stageState(pageIndex, view.requires);
     if (state != StageState.completed) return null;
-    if (view == ScoreView.allSymbols && (page(pageIndex)?.symbols.isEmpty ?? true) &&
+    if (view == ScoreView.allSymbols &&
+        (page(pageIndex)?.symbols.isEmpty ?? true) &&
         e.stageState(pageIndex, Stage.noteheads) != StageState.completed) {
       return null;
     }
-    final overlayRev = view.requires.index >= Stage.noteheads.index ? '.${_overlayRevision[pageIndex] ?? 0}' : '';
-    final key = '$pageIndex:${view.code}:${_pageRevision[pageIndex] ?? 0}$overlayRev';
+    final overlayRev = view.requires.index >= Stage.noteheads.index
+        ? '.${_overlayRevision[pageIndex] ?? 0}'
+        : '';
+    final key =
+        '$pageIndex:${view.code}:${_pageRevision[pageIndex] ?? 0}$overlayRev';
     final existing = _images.remove(key);
     if (existing != null) {
       _images[key] = existing; // most recently used
@@ -612,13 +689,17 @@ class AppState extends ChangeNotifier {
     while (_images.length > _imageCacheSize) {
       _images.remove(_images.keys.first);
     }
-    e.image(pageIndex, view).then(decodeRgba).then((img) {
-      if (_images.containsKey(key)) _images[key] = ImageSlot.ready(img);
-      notifyListeners();
-    }).catchError((Object err) {
-      if (_images.containsKey(key)) _images[key] = ImageSlot.failed('$err');
-      notifyListeners();
-    });
+    e
+        .image(pageIndex, view)
+        .then(decodeRgba)
+        .then((img) {
+          if (_images.containsKey(key)) _images[key] = ImageSlot.ready(img);
+          notifyListeners();
+        })
+        .catchError((Object err) {
+          if (_images.containsKey(key)) _images[key] = ImageSlot.failed('$err');
+          notifyListeners();
+        });
     return slot;
   }
 
@@ -676,7 +757,10 @@ class AppState extends ChangeNotifier {
       final pg = runPage;
       if (pg != null && pg >= 0) {
         final done = _completedOf(pg, plan.stage) - completedBefore;
-        runStagesDone = (_doneOnFinishedPages + (done < 0 ? 0 : done)).clamp(0, runStagesPlanned);
+        runStagesDone = (_doneOnFinishedPages + (done < 0 ? 0 : done)).clamp(
+          0,
+          runStagesPlanned,
+        );
       }
       _drainEngineLog();
       notifyListeners();
@@ -702,7 +786,11 @@ class AppState extends ChangeNotifier {
           await e.run(pg, plan.stage, plan.mode);
         } on EngineException catch (ex) {
           if (ex.cancelled) {
-            addLog(LogLevel.warning, 'app', 'Page ${pg + 1}: recognition cancelled');
+            addLog(
+              LogLevel.warning,
+              'app',
+              'Page ${pg + 1}: recognition cancelled',
+            );
             ok = false;
             refreshPage(pg);
             break;
@@ -724,10 +812,15 @@ class AppState extends ChangeNotifier {
       final outcome = cancelRequested
           ? 'cancelled'
           : failures > 0
-              ? 'finished with $failures failed page${failures == 1 ? '' : 's'}'
-              : 'completed';
-      lastRunSummary = '${plan.description}: $outcome in ${(elapsed.inMilliseconds / 1000).toStringAsFixed(2)} s';
-      addLog(failures > 0 ? LogLevel.error : LogLevel.info, 'app', lastRunSummary!);
+          ? 'finished with $failures failed page${failures == 1 ? '' : 's'}'
+          : 'completed';
+      lastRunSummary =
+          '${plan.description}: $outcome in ${(elapsed.inMilliseconds / 1000).toStringAsFixed(2)} s';
+      addLog(
+        failures > 0 ? LogLevel.error : LogLevel.info,
+        'app',
+        lastRunSummary!,
+      );
       activeRun = null;
       runPage = null;
       runStage = null;
@@ -743,11 +836,16 @@ class AppState extends ChangeNotifier {
   /// completed by the run = completed now - kept.
   int _keptBefore(int pg, RunPlan plan) {
     final e = _engine!;
-    final targetDone = e.stageState(pg, plan.stage) == StageState.completed ? 1 : 0;
+    final targetDone = e.stageState(pg, plan.stage) == StageState.completed
+        ? 1
+        : 0;
     return switch (plan.mode) {
       RunMode.upTo => _completedOf(pg, plan.stage),
       RunMode.single => _completedOf(pg, plan.stage) - targetDone,
-      RunMode.rerun => plan.stage.id == 1 ? 0 : _completedOf(pg, Stage.byId(plan.stage.id - 1)),
+      RunMode.rerun =>
+        plan.stage.id == 1
+            ? 0
+            : _completedOf(pg, Stage.byId(plan.stage.id - 1)),
     };
   }
 
@@ -755,8 +853,11 @@ class AppState extends ChangeNotifier {
     if (!running) return;
     cancelRequested = true;
     _engine?.cancel();
-    addLog(LogLevel.warning, 'app',
-        'Cancellation requested: the run stops after the current stage (a stage cannot be interrupted).');
+    addLog(
+      LogLevel.warning,
+      'app',
+      'Cancellation requested: the run stops after the current stage (a stage cannot be interrupted).',
+    );
     notifyListeners();
   }
 
@@ -766,12 +867,20 @@ class AppState extends ChangeNotifier {
       RunMode.single => 'Run ${stage.label} only',
       RunMode.rerun => 'Re-run ${stage.label}',
     };
-    return runStages(RunPlan([currentPage], stage, mode, '$what (page ${currentPage + 1})'));
+    return runStages(
+      RunPlan([currentPage], stage, mode, '$what (page ${currentPage + 1})'),
+    );
   }
 
   Future<bool> runAllPages([Stage? stage]) => _runAllPages(stage ?? Stage.last);
-  Future<bool> _runAllPages(Stage stage) => runStages(RunPlan(
-      [for (var i = 0; i < pageCount; i++) i], stage, RunMode.upTo, 'Run up to ${stage.label} (all $pageCount pages)'));
+  Future<bool> _runAllPages(Stage stage) => runStages(
+    RunPlan(
+      [for (var i = 0; i < pageCount; i++) i],
+      stage,
+      RunMode.upTo,
+      'Run up to ${stage.label} (all $pageCount pages)',
+    ),
+  );
 
   /// Discards results from [from] onwards (page -1 = all pages).
   void resetResults({int page = -1, Stage from = Stage.preprocessing}) {
@@ -786,12 +895,17 @@ class AppState extends ChangeNotifier {
     final pages = page == -1 ? [for (var i = 0; i < pageCount; i++) i] : [page];
     for (final pg in pages) {
       final old = _pages[pg];
-      if (old != null && old.restored) _pages.remove(pg); // drop restored results too
+      if (old != null && old.restored) {
+        _pages.remove(pg); // drop restored results too
+      }
       refreshPage(pg);
     }
     dirty = true;
-    addLog(LogLevel.info, 'app',
-        'Results from ${from.label} discarded (${page == -1 ? 'all pages' : 'page ${page + 1}'})');
+    addLog(
+      LogLevel.info,
+      'app',
+      'Results from ${from.label} discarded (${page == -1 ? 'all pages' : 'page ${page + 1}'})',
+    );
     notifyListeners();
   }
 
@@ -810,7 +924,10 @@ class AppState extends ChangeNotifier {
     final e = _engine;
     if (e == null) return 'engine not available';
     if (running) return 'parameters cannot change during a run';
-    final before = parameters.firstWhere((x) => x.name == name, orElse: () => throw ArgumentError(name));
+    final before = parameters.firstWhere(
+      (x) => x.name == name,
+      orElse: () => throw ArgumentError(name),
+    );
     try {
       e.setParameter(name, value);
     } on EngineException catch (ex) {
@@ -819,7 +936,11 @@ class AppState extends ChangeNotifier {
     _loadParameters();
     final after = parameters.firstWhere((x) => x.name == name);
     if (after.value != before.value) {
-      addLog(LogLevel.info, 'app', 'Parameter $name = ${after.value} (results from ${after.stage.label} outdated)');
+      addLog(
+        LogLevel.info,
+        'app',
+        'Parameter $name = ${after.value} (results from ${after.stage.label} outdated)',
+      );
       _markRestoredStale(after.stage);
       if (hasDocument) refreshAllPages();
       dirty = true;
@@ -852,7 +973,9 @@ class AppState extends ChangeNotifier {
       if (!pr.restored) continue;
       final stages = {
         for (final s in pr.stages.entries)
-          s.key: s.key.id >= from.id && s.value.state == StageState.restored ? s.value.withState(StageState.stale) : s.value,
+          s.key: s.key.id >= from.id && s.value.state == StageState.restored
+              ? s.value.withState(StageState.stale)
+              : s.value,
       };
       _pages[entry.key] = PageRecognition(
         pageIndex: pr.pageIndex,
@@ -874,7 +997,10 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Map<String, String> get nonDefaultParameters => {for (final x in parameters) if (!x.isDefault) x.name: x.value};
+  Map<String, String> get nonDefaultParameters => {
+    for (final x in parameters)
+      if (!x.isDefault) x.name: x.value,
+  };
 
   // ===========================================================================
   // View
@@ -920,7 +1046,13 @@ class AppState extends ChangeNotifier {
     draft = null;
     linkSource = null;
     regionResult = null;
-    addLog(LogLevel.info, 'app', m == InteractionMode.correction ? 'Correction mode on' : 'Correction mode off');
+    addLog(
+      LogLevel.info,
+      'app',
+      m == InteractionMode.correction
+          ? 'Correction mode on'
+          : 'Correction mode off',
+    );
     notifyListeners();
   }
 
@@ -967,7 +1099,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void togglePanel({bool left = false, bool right = false, bool bottom = false}) {
+  void togglePanel({
+    bool left = false,
+    bool right = false,
+    bool bottom = false,
+  }) {
     if (left) leftVisible = !leftVisible;
     if (right) rightVisible = !rightVisible;
     if (bottom) bottomVisible = !bottomVisible;
@@ -996,27 +1132,63 @@ class AppState extends ChangeNotifier {
   }
 
   Size get _contentSize =>
-      spaceSize(currentPage, primaryView.space) ?? spaceSize(currentPage, CoordinateSpace.original) ?? Size.zero;
+      spaceSize(currentPage, primaryView.space) ??
+      spaceSize(currentPage, CoordinateSpace.original) ??
+      Size.zero;
 
   double get zoom => transform.value.getMaxScaleOnAxis();
 
+  void _viewerGeometryUnavailable(String operation) {
+    if (_invalidViewerGeometryReported) return;
+    _invalidViewerGeometryReported = true;
+    addLog(
+      LogLevel.warning,
+      'geometry',
+      '$operation deferred: page or viewport geometry is unavailable.',
+    );
+  }
+
   void _setTransform(double scale, Offset translation) {
-    transform.value = Matrix4.identity()
+    if (!hasPositiveFiniteScale(scale) || !hasFiniteOffset(translation)) {
+      _viewerGeometryUnavailable('Viewer transform');
+      return;
+    }
+    final matrix = Matrix4.identity()
       ..translateByDouble(translation.dx, translation.dy, 0, 1)
       ..scaleByDouble(scale, scale, 1, 1);
+    if (!hasInvertibleFiniteMatrix(matrix.storage, matrix.determinant())) {
+      _viewerGeometryUnavailable('Viewer transform');
+      return;
+    }
+    _invalidViewerGeometryReported = false;
+    transform.value = matrix;
     notifyListeners();
   }
 
   void fitPage() {
     final c = _contentSize;
-    if (c.isEmpty || viewportSize.isEmpty) return;
-    final s = (viewportSize.width / c.width).clamp(0.0, viewportSize.height / c.height).toDouble();
-    _setTransform(s, Offset((viewportSize.width - c.width * s) / 2, (viewportSize.height - c.height * s) / 2));
+    if (!hasPositiveFiniteSize(c) || !hasPositiveFiniteSize(viewportSize)) {
+      _viewerGeometryUnavailable('Fit page');
+      return;
+    }
+    final s = (viewportSize.width / c.width)
+        .clamp(0.0, viewportSize.height / c.height)
+        .toDouble();
+    _setTransform(
+      s,
+      Offset(
+        (viewportSize.width - c.width * s) / 2,
+        (viewportSize.height - c.height * s) / 2,
+      ),
+    );
   }
 
   void fitWidth() {
     final c = _contentSize;
-    if (c.isEmpty || viewportSize.isEmpty) return;
+    if (!hasPositiveFiniteSize(c) || !hasPositiveFiniteSize(viewportSize)) {
+      _viewerGeometryUnavailable('Fit width');
+      return;
+    }
     final s = viewportSize.width / c.width;
     _setTransform(s, Offset(0, 0));
   }
@@ -1024,6 +1196,13 @@ class AppState extends ChangeNotifier {
   void zoomBy(double factor) {
     final m = transform.value;
     final s = m.getMaxScaleOnAxis();
+    if (!hasPositiveFiniteSize(viewportSize) ||
+        !hasPositiveFiniteScale(s) ||
+        !hasPositiveFiniteScale(factor) ||
+        !hasInvertibleFiniteMatrix(m.storage, m.determinant())) {
+      _viewerGeometryUnavailable('Zoom');
+      return;
+    }
     final ns = (s * factor).clamp(0.02, 16.0);
     final f = ns / s;
     final center = Offset(viewportSize.width / 2, viewportSize.height / 2);
@@ -1033,12 +1212,24 @@ class AppState extends ChangeNotifier {
 
   /// Centres the viewport on a rectangle of the primary view's space.
   void centerOn(Rect r) {
-    if (viewportSize.isEmpty) return;
+    if (!hasPositiveFiniteSize(viewportSize) || !hasFiniteRect(r)) {
+      _viewerGeometryUnavailable('Center on selection');
+      return;
+    }
     var s = zoom;
-    if (r.width * s > viewportSize.width * 0.8 || r.height * s > viewportSize.height * 0.8 || s < 0.3) {
+    if (!hasPositiveFiniteScale(s)) {
+      _viewerGeometryUnavailable('Center on selection');
+      return;
+    }
+    if (r.width * s > viewportSize.width * 0.8 ||
+        r.height * s > viewportSize.height * 0.8 ||
+        s < 0.3) {
       s = 1.0;
     }
-    _setTransform(s, Offset(viewportSize.width / 2, viewportSize.height / 2) - r.center * s);
+    _setTransform(
+      s,
+      Offset(viewportSize.width / 2, viewportSize.height / 2) - r.center * s,
+    );
   }
 
   // ===========================================================================
@@ -1046,16 +1237,22 @@ class AppState extends ChangeNotifier {
   // ===========================================================================
 
   bool symbolVisible(RecognizedSymbol s) {
-    if (s.isSignatureCorrection) return false;  // drawn by the signature layers
+    if (s.isSignatureCorrection) return false; // drawn by the signature layers
     if (!visibleKinds.contains(s.kind)) return false;
     // Manual symbols have no confidence: the threshold does not apply.
     if (s.hasConfidence && s.confidence < minConfidence) return false;
-    if (!(statusLayers[CorrectionStatus.of(s, lowConfidenceThreshold)] ?? true)) return false;
+    if (!(statusLayers[CorrectionStatus.of(s, lowConfidenceThreshold)] ??
+        true)) {
+      return false;
+    }
     final layer = OverlayLayer.forKind(s.kind);
     return layer == null || (overlays[layer] ?? true);
   }
 
-  List<RecognizedSymbol> get visibleSymbols => [for (final s in current?.symbols ?? const <RecognizedSymbol>[]) if (symbolVisible(s)) s];
+  List<RecognizedSymbol> get visibleSymbols => [
+    for (final s in current?.symbols ?? const <RecognizedSymbol>[])
+      if (symbolVisible(s)) s,
+  ];
 
   void setHovered(String? id) {
     if (hovered == id) return;
@@ -1073,7 +1270,9 @@ class AppState extends ChangeNotifier {
       selection.add(id);
     }
     // Show the rendered counterpart in the digital score (16.5.4).
-    if (preview.result != null && !additive && !toggle) preview.selectSource(currentPage, id);
+    if (preview.result != null && !additive && !toggle) {
+      preview.selectSource(currentPage, id);
+    }
     notifyListeners();
   }
 
@@ -1088,7 +1287,11 @@ class AppState extends ChangeNotifier {
   void selectAll() => selectMany(visibleSymbols.map((s) => s.id));
 
   void clearSelection() {
-    if (selection.isEmpty && selectedMeasure == null && selectedSignature == null) return;
+    if (selection.isEmpty &&
+        selectedMeasure == null &&
+        selectedSignature == null) {
+      return;
+    }
     selection.clear();
     selectedMeasure = null;
     selectedSignature = null;
@@ -1105,30 +1308,45 @@ class AppState extends ChangeNotifier {
   }
 
   /// The selected measure of the current page.
-  Measure? get currentMeasure => selectedMeasure == null ? null : current?.measures?.byId(selectedMeasure!);
+  Measure? get currentMeasure => selectedMeasure == null
+      ? null
+      : current?.measures?.byId(selectedMeasure!);
 
   /// The measure whose staff region contains [point] (shown measures only).
   String? measureAt(Offset point, CoordinateSpace space) {
     if (!(overlays[OverlayLayer.measures] ?? false)) return null;
     for (final m in current?.measures?.measures ?? const <Measure>[]) {
       for (final r in m.regions) {
-        if ((space == CoordinateSpace.original ? r.originalBounds : r.bounds).contains(point)) return m.id;
+        if ((space == CoordinateSpace.original ? r.originalBounds : r.bounds)
+            .contains(point)) {
+          return m.id;
+        }
       }
     }
     return null;
   }
 
   /// Symbols whose box in [space] intersects [r].
-  List<String> symbolsIn(Rect r, CoordinateSpace space) =>
-      [for (final s in visibleSymbols) if (s.boundsIn(space).overlaps(r)) s.id];
+  List<String> symbolsIn(Rect r, CoordinateSpace space) => [
+    for (final s in visibleSymbols)
+      if (s.boundsIn(space).overlaps(r)) s.id,
+  ];
 
   /// Topmost visible symbol at [point] (smallest box wins).
-  String? symbolAt(Offset point, CoordinateSpace space, {double tolerance = 2}) {
+  String? symbolAt(
+    Offset point,
+    CoordinateSpace space, {
+    double tolerance = 2,
+  }) {
     RecognizedSymbol? best;
     for (final s in visibleSymbols) {
       final b = s.boundsIn(space).inflate(tolerance);
       if (!b.contains(point)) continue;
-      if (best == null || b.width * b.height < best.boundsIn(space).width * best.boundsIn(space).height) best = s;
+      if (best == null ||
+          b.width * b.height <
+              best.boundsIn(space).width * best.boundsIn(space).height) {
+        best = s;
+      }
     }
     return best?.id;
   }
@@ -1145,7 +1363,9 @@ class AppState extends ChangeNotifier {
 
   void setMinConfidence(double v) {
     minConfidence = v.clamp(0, 1);
-    selection.removeWhere((id) => (current?.symbol(id)?.confidence ?? 1) < minConfidence);
+    selection.removeWhere(
+      (id) => (current?.symbol(id)?.confidence ?? 1) < minConfidence,
+    );
     notifyListeners();
   }
 
@@ -1157,7 +1377,10 @@ class AppState extends ChangeNotifier {
   List<RecognizedSymbol> get lowConfidenceSymbols {
     final list = [
       for (final s in visibleSymbols)
-        if (!s.verified && s.hasConfidence && (s.confidence < lowConfidenceThreshold || s.status != 'recognized')) s
+        if (!s.verified &&
+            s.hasConfidence &&
+            (s.confidence < lowConfidenceThreshold || s.status != 'recognized'))
+          s,
     ];
     list.sort((a, b) {
       final sa = a.staffIndex.compareTo(b.staffIndex);
@@ -1196,27 +1419,29 @@ class AppState extends ChangeNotifier {
   // ===========================================================================
 
   Map<String, dynamic> workspaceToJson() => {
-        'current_page': currentPage,
-        'color_mode': colorMode.name,
-        'status_layers': {for (final e in statusLayers.entries) e.key.name: e.value},
-        'primary_view': primaryView.name,
-        'secondary_view': secondaryView.name,
-        'side_by_side': sideBySide,
-        'overlays': {for (final e in overlays.entries) e.key.name: e.value},
-        'overlay_opacity': overlayOpacity,
-        'theme': themeMode.name,
-        'left_visible': leftVisible,
-        'right_visible': rightVisible,
-        'bottom_visible': bottomVisible,
-        'left_width': leftWidth,
-        'right_width': rightWidth,
-        'bottom_height': bottomHeight,
-        'visible_kinds': [for (final k in visibleKinds) k.engineName],
-        'min_confidence': minConfidence,
-        'low_confidence_threshold': lowConfidenceThreshold,
-        'selected_stage': selectedStage.engineName,
-        'preview': preview.toJson(),
-      };
+    'current_page': currentPage,
+    'color_mode': colorMode.name,
+    'status_layers': {
+      for (final e in statusLayers.entries) e.key.name: e.value,
+    },
+    'primary_view': primaryView.name,
+    'secondary_view': secondaryView.name,
+    'side_by_side': sideBySide,
+    'overlays': {for (final e in overlays.entries) e.key.name: e.value},
+    'overlay_opacity': overlayOpacity,
+    'theme': themeMode.name,
+    'left_visible': leftVisible,
+    'right_visible': rightVisible,
+    'bottom_visible': bottomVisible,
+    'left_width': leftWidth,
+    'right_width': rightWidth,
+    'bottom_height': bottomHeight,
+    'visible_kinds': [for (final k in visibleKinds) k.engineName],
+    'min_confidence': minConfidence,
+    'low_confidence_threshold': lowConfidenceThreshold,
+    'selected_stage': selectedStage.engineName,
+    'preview': preview.toJson(),
+  };
 
   void applyWorkspace(Map<String, dynamic> w) {
     T? pick<T>(String k) => w[k] is T ? w[k] as T : null;
@@ -1244,32 +1469,52 @@ class AppState extends ChangeNotifier {
         if (ov[l.name] is bool) overlays[l] = ov[l.name] as bool;
       }
     }
-    overlayOpacity = (pick<num>('overlay_opacity') ?? overlayOpacity).toDouble().clamp(0.05, 1.0);
+    overlayOpacity = (pick<num>('overlay_opacity') ?? overlayOpacity)
+        .toDouble()
+        .clamp(0.05, 1.0);
     for (final m in ThemeMode.values) {
       if (m.name == pick<String>('theme')) themeMode = m;
     }
     leftVisible = pick<bool>('left_visible') ?? leftVisible;
     rightVisible = pick<bool>('right_visible') ?? rightVisible;
     bottomVisible = pick<bool>('bottom_visible') ?? bottomVisible;
-    leftWidth = (pick<num>('left_width') ?? leftWidth).toDouble().clamp(180, 520);
-    rightWidth = (pick<num>('right_width') ?? rightWidth).toDouble().clamp(220, 600);
-    bottomHeight = (pick<num>('bottom_height') ?? bottomHeight).toDouble().clamp(90, 600);
+    leftWidth = (pick<num>('left_width') ?? leftWidth).toDouble().clamp(
+      180,
+      520,
+    );
+    rightWidth = (pick<num>('right_width') ?? rightWidth).toDouble().clamp(
+      220,
+      600,
+    );
+    bottomHeight = (pick<num>('bottom_height') ?? bottomHeight)
+        .toDouble()
+        .clamp(90, 600);
     final kinds = pick<List<dynamic>>('visible_kinds');
     if (kinds != null) {
       visibleKinds
         ..clear()
         ..addAll(kinds.whereType<String>().map(SymbolKind.parse));
     }
-    minConfidence = (pick<num>('min_confidence') ?? minConfidence).toDouble().clamp(0, 1);
-    lowConfidenceThreshold = (pick<num>('low_confidence_threshold') ?? lowConfidenceThreshold).toDouble().clamp(0, 1);
-    selectedStage = Stage.byName(pick<String>('selected_stage') ?? '') ?? selectedStage;
+    minConfidence = (pick<num>('min_confidence') ?? minConfidence)
+        .toDouble()
+        .clamp(0, 1);
+    lowConfidenceThreshold =
+        (pick<num>('low_confidence_threshold') ?? lowConfidenceThreshold)
+            .toDouble()
+            .clamp(0, 1);
+    selectedStage =
+        Stage.byName(pick<String>('selected_stage') ?? '') ?? selectedStage;
   }
 
   /// The page's manual corrections (navasync.correction_set/1), or null
   /// when it has none.
   Map<String, dynamic>? correctionSetOf(int page) {
     final set = _engine?.tryJson(page, JsonKind.correctionSet);
-    if (set == null || set['empty'] == true && (set['history'] as List<dynamic>? ?? const []).isEmpty) return null;
+    if (set == null ||
+        set['empty'] == true &&
+            (set['history'] as List<dynamic>? ?? const []).isEmpty) {
+      return null;
+    }
     return set;
   }
 
@@ -1283,49 +1528,65 @@ class AppState extends ChangeNotifier {
       if (pr == null) {
         // Corrections waiting for recognition to run again are kept too.
         if (corrections != null) {
-          pages.add(ProjectPage(index: i, status: e.json(i, JsonKind.status), corrections: corrections));
+          pages.add(
+            ProjectPage(
+              index: i,
+              status: e.json(i, JsonKind.status),
+              corrections: corrections,
+            ),
+          );
         }
         continue;
       }
       if (pr.restored) {
         final pp = projectPageFromRecognition(pr);
-        pages.add(ProjectPage(
-          index: i,
-          status: pp.status,
-          page: pp.page,
-          symbols: pp.symbols,
-          relationships: pp.relationships,
-          report: pp.report,
-          measures: pp.measures,
-          signatures: pp.signatures,
-          ledger: pp.ledger,
-          pitch: pp.pitch,
-          corrections: corrections,
-        ));
+        pages.add(
+          ProjectPage(
+            index: i,
+            status: pp.status,
+            page: pp.page,
+            symbols: pp.symbols,
+            relationships: pp.relationships,
+            report: pp.report,
+            measures: pp.measures,
+            signatures: pp.signatures,
+            ledger: pp.ledger,
+            pitch: pp.pitch,
+            corrections: corrections,
+          ),
+        );
       } else {
-        pages.add(ProjectPage(
-          index: i,
-          status: e.json(i, JsonKind.status),
-          page: e.tryJson(i, JsonKind.page),
-          symbols: e.tryJson(i, JsonKind.symbols),
-          relationships: e.tryJson(i, JsonKind.relationships),
-          report: e.tryJson(i, JsonKind.report),
-          measures: _pages[i]?.measuresJson,
-          signatures: e.stageState(i, Stage.barlines) == StageState.completed ? _readSignatures(i) : null,
-          ledger: _readLedger(i),
-          pitch: _readPitch(i),
-          corrections: corrections,
-        ));
+        pages.add(
+          ProjectPage(
+            index: i,
+            status: e.json(i, JsonKind.status),
+            page: e.tryJson(i, JsonKind.page),
+            symbols: e.tryJson(i, JsonKind.symbols),
+            relationships: e.tryJson(i, JsonKind.relationships),
+            report: e.tryJson(i, JsonKind.report),
+            measures: _pages[i]?.measuresJson,
+            signatures: e.stageState(i, Stage.barlines) == StageState.completed
+                ? _readSignatures(i)
+                : null,
+            ledger: _readLedger(i),
+            pitch: _readPitch(i),
+            corrections: corrections,
+          ),
+        );
       }
     }
     return ProjectFile(
-      document: documentRefFor(documentPath!, path,
-          contentHash: info['content_hash'] as String? ?? '',
-          pageCount: pageCount,
-          sourceFormat: info['source_format'] as String? ?? ''),
+      document: documentRefFor(
+        documentPath!,
+        path,
+        contentHash: info['content_hash'] as String? ?? '',
+        pageCount: pageCount,
+        sourceFormat: info['source_format'] as String? ?? '',
+      ),
       parameters: nonDefaultParameters,
       pages: pages,
       workspace: workspaceToJson(),
+      annotations: annotations.toJson(),
       engineVersion: e.engineVersion,
       appVersion: kAppVersion,
     );
@@ -1333,8 +1594,12 @@ class AppState extends ChangeNotifier {
 
   Future<void> saveProject(String path) async {
     if (!hasDocument) throw ProjectException('No document is open.');
-    if (running) throw ProjectException('Wait for the running recognition to finish.');
-    if (!path.endsWith('.$kProjectExtension')) path = '$path.$kProjectExtension';
+    if (running) {
+      throw ProjectException('Wait for the running recognition to finish.');
+    }
+    if (!path.endsWith('.$kProjectExtension')) {
+      path = '$path.$kProjectExtension';
+    }
     await buildProject(path).save(path);
     projectPath = path;
     dirty = false;
@@ -1344,13 +1609,20 @@ class AppState extends ChangeNotifier {
 
   /// Opens a project. [locateDocument] is asked for the document when it
   /// was moved; returning null aborts. Returns warnings to show the user.
-  Future<List<String>> openProject(String path, {Future<String?> Function(ProjectDocumentRef ref)? locateDocument}) async {
+  Future<List<String>> openProject(
+    String path, {
+    Future<String?> Function(ProjectDocumentRef ref)? locateDocument,
+  }) async {
     final project = await ProjectFile.load(path); // throws ProjectException
     final warnings = <String>[];
     var docPath = project.document.resolve(path);
-    if (docPath == null && locateDocument != null) docPath = await locateDocument(project.document);
+    if (docPath == null && locateDocument != null) {
+      docPath = await locateDocument(project.document);
+    }
     if (docPath == null) {
-      throw ProjectException('The score document of this project was not found:\n${project.document.path}');
+      throw ProjectException(
+        'The score document of this project was not found:\n${project.document.path}',
+      );
     }
     // No automatic import yet: parameters (including import options) are
     // applied first, and the engine refuses parameter changes during a run.
@@ -1364,18 +1636,27 @@ class AppState extends ChangeNotifier {
       try {
         e.setParameter(entry.key, entry.value);
       } on EngineException catch (ex) {
-        warnings.add('Parameter ${entry.key} = ${entry.value} was not applied: ${ex.message}');
+        warnings.add(
+          'Parameter ${entry.key} = ${entry.value} was not applied: ${ex.message}',
+        );
       }
     }
     _loadParameters();
     // Results: only when the document is the one they were computed from.
     final hash = documentInfo?['content_hash'] as String? ?? '';
-    final sameDocument = project.document.contentHash.isEmpty || project.document.contentHash == hash;
+    final sameDocument =
+        project.document.contentHash.isEmpty ||
+        project.document.contentHash == hash;
     if (!sameDocument) {
-      warnings.add('The score document changed since the project was saved; '
-          'saved recognition results were not restored. Run recognition again.');
-    } else if (project.document.pageCount != pageCount && project.document.pageCount != 0) {
-      warnings.add('Page count differs (${project.document.pageCount} saved, $pageCount now); results not restored.');
+      warnings.add(
+        'The score document changed since the project was saved; '
+        'saved recognition results were not restored. Run recognition again.',
+      );
+    } else if (project.document.pageCount != pageCount &&
+        project.document.pageCount != 0) {
+      warnings.add(
+        'Page count differs (${project.document.pageCount} saved, $pageCount now); results not restored.',
+      );
     } else {
       var restored = 0, corrected = 0;
       for (final pg in project.pages) {
@@ -1388,7 +1669,9 @@ class AppState extends ChangeNotifier {
             e.importCorrections(pg.index, corrections);
             corrected++;
           } on EngineException catch (ex) {
-            warnings.add('Manual corrections of page ${pg.index + 1} could not be read: ${ex.message}');
+            warnings.add(
+              'Manual corrections of page ${pg.index + 1} could not be read: ${ex.message}',
+            );
           }
         }
         try {
@@ -1409,7 +1692,10 @@ class AppState extends ChangeNotifier {
             final imported = e.stageState(pg.index, Stage.import);
             final stages = Map<Stage, StageStatus>.of(pr.stages);
             stages[Stage.import] = stages[Stage.import]!.withState(
-                imported == StageState.completed ? StageState.completed : StageState.restored);
+              imported == StageState.completed
+                  ? StageState.completed
+                  : StageState.restored,
+            );
             _pages[pg.index] = PageRecognition(
               pageIndex: pr.pageIndex,
               stages: stages,
@@ -1430,21 +1716,40 @@ class AppState extends ChangeNotifier {
             restored++;
           }
         } catch (err) {
-          warnings.add('Results of page ${pg.index + 1} could not be read and were skipped ($err).');
+          warnings.add(
+            'Results of page ${pg.index + 1} could not be read and were skipped ($err).',
+          );
         }
       }
       if (restored > 0) {
-        addLog(LogLevel.info, 'app', 'Restored saved results of $restored page${restored == 1 ? '' : 's'}');
+        addLog(
+          LogLevel.info,
+          'app',
+          'Restored saved results of $restored page${restored == 1 ? '' : 's'}',
+        );
       }
       if (corrected > 0) {
-        addLog(LogLevel.info, 'app',
-            'Restored manual corrections of $corrected page${corrected == 1 ? '' : 's'}; they are kept when recognition runs again');
+        addLog(
+          LogLevel.info,
+          'app',
+          'Restored manual corrections of $corrected page${corrected == 1 ? '' : 's'}; they are kept when recognition runs again',
+        );
       }
     }
-    if (project.engineVersion.isNotEmpty && project.engineVersion != e.engineVersion) {
-      warnings.add('The project was saved with engine ${project.engineVersion}; this is ${e.engineVersion}.');
+    if (project.engineVersion.isNotEmpty &&
+        project.engineVersion != e.engineVersion) {
+      warnings.add(
+        'The project was saved with engine ${project.engineVersion}; this is ${e.engineVersion}.',
+      );
     }
     applyWorkspace(project.workspace);
+    annotations.load(project.annotations);
+    _lastAnnotationRevision = annotations.contentRevision;
+    warnings.addAll(annotations.loadWarnings);
+    if (!sameDocument && annotations.items.isNotEmpty) {
+      annotations.setVisible(false);
+      warnings.add('Annotations were preserved but hidden because the score document changed.');
+    }
     final cp = project.workspace['current_page'];
     currentPage = cp is int ? cp.clamp(0, pageCount - 1) : 0;
     projectPath = path;
@@ -1464,8 +1769,12 @@ class AppState extends ChangeNotifier {
 
   /// Exports engine artifacts of [pages] into `<dir>/page-NNN/`. Restored
   /// pages that are not in engine memory export their saved JSON documents.
-  Future<List<String>> exportResults(String dir, List<int> pages,
-      {bool intermediates = true, bool overlays = true}) async {
+  Future<List<String>> exportResults(
+    String dir,
+    List<int> pages, {
+    bool intermediates = true,
+    bool overlays = true,
+  }) async {
     final e = _engine!;
     final messages = <String>[];
     await Directory(dir).create(recursive: true);
@@ -1474,8 +1783,14 @@ class AppState extends ChangeNotifier {
       final pr = _pages[pg];
       if (e.stageState(pg, Stage.staffRemoval) == StageState.completed) {
         try {
-          await e.exportArtifacts(pg, out, debug: intermediates, overlays: overlays);
-          await File(p.join(out, 'page_status.json')).writeAsString(e.jsonText(pg, JsonKind.status));
+          await e.exportArtifacts(
+            pg,
+            out,
+            debug: intermediates,
+            overlays: overlays,
+          );
+          await File(p.join(out, 'page_status.json'))
+              .writeAsString(e.jsonText(pg, JsonKind.status));
           messages.add('Page ${pg + 1}: engine artifacts written to $out');
         } on EngineException catch (ex) {
           messages.add('Page ${pg + 1}: export failed: ${ex.message}');
@@ -1484,32 +1799,44 @@ class AppState extends ChangeNotifier {
         await Directory(p.join(out, 'recognition')).create(recursive: true);
         final pp = projectPageFromRecognition(pr);
         final enc = _jsonIndent;
-        if (pp.page != null) await File(p.join(out, 'staff_geometry.json')).writeAsString(enc.convert(pp.page));
+        if (pp.page != null) {
+          await File(p.join(out, 'staff_geometry.json'))
+              .writeAsString(enc.convert(pp.page));
+        }
         if (pp.symbols != null) {
-          await File(p.join(out, 'recognition', 'recognized_symbols.json')).writeAsString(enc.convert(pp.symbols));
+          await File(p.join(out, 'recognition', 'recognized_symbols.json'))
+              .writeAsString(enc.convert(pp.symbols));
         }
         if (pp.relationships != null) {
           await File(p.join(out, 'recognition', 'symbol_relationships.json'))
               .writeAsString(enc.convert(pp.relationships));
         }
         if (pp.report != null) {
-          await File(p.join(out, 'recognition', 'recognition_report.json')).writeAsString(enc.convert(pp.report));
+          await File(p.join(out, 'recognition', 'recognition_report.json'))
+              .writeAsString(enc.convert(pp.report));
         }
         if (pp.measures != null) {
-          await File(p.join(out, 'recognition', 'recognized_measures.json')).writeAsString(enc.convert(pp.measures));
+          await File(p.join(out, 'recognition', 'recognized_measures.json'))
+              .writeAsString(enc.convert(pp.measures));
         }
         final corrections = correctionSetOf(pg);
         if (corrections != null) {
-          await File(p.join(out, 'recognition', 'manual_corrections.json')).writeAsString(enc.convert(corrections));
+          await File(p.join(out, 'recognition', 'manual_corrections.json'))
+              .writeAsString(enc.convert(corrections));
         }
-        messages.add('Page ${pg + 1}: saved (restored) results written to $out; '
-            're-run recognition to export images');
+        messages.add(
+          'Page ${pg + 1}: saved (restored) results written to $out; '
+          're-run recognition to export images',
+        );
       } else {
-        messages.add('Page ${pg + 1}: skipped (needs staff removal or restored results)');
+        messages.add(
+          'Page ${pg + 1}: skipped (needs staff removal or restored results)',
+        );
       }
     }
     if (documentInfo != null) {
-      await File(p.join(dir, 'document.json')).writeAsString(_jsonIndent.convert(documentInfo));
+      await File(p.join(dir, 'document.json'))
+          .writeAsString(_jsonIndent.convert(documentInfo));
     }
     for (final m in messages) {
       addLog(m.contains('failed') ? LogLevel.error : LogLevel.info, 'app', m);
@@ -1527,6 +1854,8 @@ class AppState extends ChangeNotifier {
     preview.dispose();
     scoreEditor.removeListener(notifyListeners);
     scoreEditor.dispose();
+    annotations.removeListener(_annotationChanged);
+    annotations.dispose();
     transform.dispose();
     final e = _engine;
     _engine = null;
@@ -1552,13 +1881,20 @@ PageRecognition pageFromEngineJson({
   bool restored = false,
 }) {
   final stages = <Stage, StageStatus>{};
-  for (final s in (status['stages'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>()) {
+  for (final s
+      in (status['stages'] as List<dynamic>? ?? const [])
+          .cast<Map<String, dynamic>>()) {
     var st = StageStatus.fromJson(s);
-    if (restored && st.state == StageState.completed) st = st.withState(StageState.restored);
+    if (restored && st.state == StageState.completed) {
+      st = st.withState(StageState.restored);
+    }
     stages[st.stage] = st;
   }
   for (final s in Stage.values) {
-    stages.putIfAbsent(s, () => StageStatus(s, StageState.notStarted, 0, 0, '', const []));
+    stages.putIfAbsent(
+      s,
+      () => StageStatus(s, StageState.notStarted, 0, 0, '', const []),
+    );
   }
   Size? size(Object? m) => m is Map<String, dynamic>
       ? Size((m['width'] as num).toDouble(), (m['height'] as num).toDouble())
@@ -1571,11 +1907,15 @@ PageRecognition pageFromEngineJson({
     processedSize: size(status['processed_size']) ?? geometry?.processedSize,
     geometry: geometry,
     symbols: [
-      for (final s in (symbols?['symbols'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+      for (final s
+          in (symbols?['symbols'] as List<dynamic>? ?? const [])
+              .cast<Map<String, dynamic>>())
         RecognizedSymbol.fromJson(s),
     ],
     relationships: [
-      for (final r in (relationships?['relationships'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+      for (final r
+          in (relationships?['relationships'] as List<dynamic>? ?? const [])
+              .cast<Map<String, dynamic>>())
         SymbolRelationship.fromJson(r),
     ],
     report: report,
@@ -1594,12 +1934,20 @@ ProjectPage projectPageFromRecognition(PageRecognition pr) {
   final status = <String, dynamic>{
     'format': 'navasync.page_status/1',
     'page_index': pr.pageIndex,
-    if (pr.originalSize != null) 'original_size': {'width': pr.originalSize!.width, 'height': pr.originalSize!.height},
+    if (pr.originalSize != null)
+      'original_size': {
+        'width': pr.originalSize!.width,
+        'height': pr.originalSize!.height,
+      },
     if (pr.processedSize != null)
-      'processed_size': {'width': pr.processedSize!.width, 'height': pr.processedSize!.height},
+      'processed_size': {
+        'width': pr.processedSize!.width,
+        'height': pr.processedSize!.height,
+      },
     'stages': [
       for (final s in Stage.values)
-        (pr.stages[s] ?? StageStatus(s, StageState.notStarted, 0, 0, '', const []))
+        (pr.stages[s] ??
+                StageStatus(s, StageState.notStarted, 0, 0, '', const []))
             .withState(switch (pr.stages[s]?.state) {
               StageState.restored => StageState.completed,
               final x? => x,

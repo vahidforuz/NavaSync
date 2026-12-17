@@ -1,4 +1,5 @@
 #include "navasync/recognition/duration/duration.hpp"
+#include "navasync/correction/music_edit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -829,10 +830,12 @@ Result<DurationInterpretation> interpretDurations(const SymbolGraph& graph, cons
     ++counts[key].first;
     const auto& d = *n.duration;
     const bool firmStem = d.stem && headsOfStem.contains(*d.stem);
+    // Inserted chords (step 16.7) share a chord key instead of a stem.
+    const std::optional<SymbolId> chordKey = firmStem ? d.stem : eventChordKey(graph, n.notehead);
     auto& list = events[key];
     const bool ok = d.effective && (d.status == DurationStatus::kResolved);
-    if (firmStem) {
-      const auto ck = std::make_tuple(n.measure_id, n.staff_index, *d.stem);
+    if (chordKey) {
+      const auto ck = std::make_tuple(n.measure_id, n.staff_index, *chordKey);
       if (auto it = chordEvent.find(ck); it != chordEvent.end()) {
         Event& e = list[it->second];
         e.left = std::min<double>(e.left, n.bounds.x);

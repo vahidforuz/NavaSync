@@ -26,6 +26,7 @@
 #include "navasync/notation/score_renderer.hpp"
 #include "navasync/pipeline/omr_pipeline.hpp"
 #include "navasync/recognition/measure/measure.hpp"
+#include "navasync/io/json_reader.hpp"
 
 namespace navasync::capi {
 
@@ -129,6 +130,9 @@ class Session {
   /// Step 16.6: musical editing of notes and rests (one transaction per
   /// request; "list" returns the editable events). See navasync_c.h.
   Result<std::string> musicEdit(int page, const std::string& request);
+  /// Step 16.7: copy / cut / paste / duplicate / validate_clipboard (called
+  /// by musicEdit; see music_clipboard_session.cpp).
+  Result<std::string> musicClipboard(int page, const JsonValue& request);
   Result<std::string> recalculateDurations(int page);
   // Step 16.5: MusicXML preview of one page (page >= 0) or of every page
   // whose 'duration' stage completed (page == -1). Request: {"policy":

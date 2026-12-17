@@ -437,3 +437,46 @@ On the Dart side:
   mapped to native staves and measures through the preview source map.
 
 Details: `docs/STEP_16_6_INTERACTIVE_NOTE_EDITING.md`.
+
+## Musical clipboard and score layout (step 16.7)
+
+**Clipboard.** `copy`, `cut`, `paste`, `duplicate` and `validate_clipboard`
+are additional `ns_session_music_edit` ops. They are dispatched to
+`Session::musicClipboard` in `bindings/c_api/src/music_clipboard_session.cpp`.
+The ABI stays 10; the JSON is additive.
+
+- Copy produces `navasync.music_clipboard/1`: absolute pitches, written
+  accidentals, durations, relative measures and staves, and chord groups. It
+  holds no ids or image data.
+- Paste creates `kMusicalEvent` symbols in one `CorrectionDraft`
+  transaction.
+- Chord groups become `event_chord` attributes. `eventChordKey`
+  (`core/src/correction/music_edit.cpp`) makes the duration stage and the
+  MusicXML exporter treat each group as one chord.
+
+**Layout.** `ScoreLayout` (`core/include/navasync/notation/musicxml.hpp`) is
+an export option.
+
+- `layoutSystemStarts` applies the precedence (manual break, then
+  per-system override, then measures per system, then automatic) to stable
+  `p<page>:<measure id>` keys.
+- The exporter writes `<print new-system>` and `<measure-numbering>`
+  elements.
+- The renderer (`score_renderer.cpp`) runs Verovio with
+  `breaks: "smart"` and `breaksSmartSb: 0`, and reports rendered systems
+  read from the SVG. When a fixed count is not achieved, the session widens
+  the layout page.
+
+On the Dart side, `ScoreLayoutConfig` is part of `RenderConfig`, so it is
+persisted with the preview settings. `ScoreHistory` (pure) joins music and
+layout undo in the score pane.
+
+Details: `docs/STEP_16_7_CLIPBOARD_SCORE_LAYOUT.md`.
+
+## Score annotations (step 16.8, partial)
+
+The C++ engine remains authoritative for all musical events and MusicXML. Annotations are a separate Dart project model in `app/lib/src/models/annotations.dart`, saved as an optional `annotations` object in the existing version 2 project JSON. The object has its own schema version. The application rejects an unknown annotation schema to avoid overwriting it and warns when individual malformed records are skipped.
+
+The Flutter canvas overlays imported image pages and Verovio SVG pages without modifying the underlying documents. Page anchors use normalized page coordinates. Measure anchors use existing `p<source page>:<measure ID>` keys and the rendered `StaffSlot` geometry. Note anchors use existing stable source symbol IDs and `RenderedScore.entries` boxes. Original, processed recognition and digital coordinate spaces remain separate. Unresolved anchors stay in the project. Annotation undo/redo is a separate in-memory journal from native correction and score layout history. No FFI call occurs per pointer event.
+
+Digital SVG annotations are added to separate exported SVG files after the native export. The native MusicXML and clean SVG remain untouched. Imported image and PDF pages can be exported as PNG with annotations through the existing view PNG export. See `docs/STEP_16_8_SCORE_ANNOTATIONS.md` for status and limitations.

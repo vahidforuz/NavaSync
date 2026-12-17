@@ -140,6 +140,7 @@ class ProjectFile {
     required this.parameters,
     required this.pages,
     required this.workspace,
+    this.annotations,
     this.engineVersion = '',
     this.appVersion = '',
     DateTime? savedAt,
@@ -149,6 +150,8 @@ class ProjectFile {
   final Map<String, String> parameters; // non-default values by name
   final List<ProjectPage> pages;
   final Map<String, dynamic> workspace;
+  /// Vector annotations are project data, independent of musical corrections.
+  final Map<String, dynamic>? annotations;
   final String engineVersion;
   final String appVersion;
   final DateTime savedAt;
@@ -163,6 +166,7 @@ class ProjectFile {
         'parameters': parameters,
         'pages': [for (final page in pages) page.toJson()],
         'workspace': workspace,
+        if (annotations != null) 'annotations': annotations,
       };
 
   /// Parses a project; throws [ProjectException] for anything that is not a
@@ -185,6 +189,11 @@ class ProjectFile {
           'this version reads up to $kProjectFormatVersion).');
     }
     if (version < 1) throw ProjectException('Unsupported project format version $version.');
+    final annotationData = root['annotations'];
+    if (annotationData != null &&
+        (annotationData is! Map<String, dynamic> || annotationData['version'] != 1)) {
+      throw ProjectException('The project contains an unsupported annotation schema. Open it with a compatible NavaSync version.');
+    }
     try {
       final doc = root['document'];
       if (doc is! Map<String, dynamic>) throw ProjectException('The project has no document reference.');
@@ -198,6 +207,7 @@ class ProjectFile {
             ProjectPage.fromJson(pg),
         ],
         workspace: root['workspace'] as Map<String, dynamic>? ?? const {},
+        annotations: annotationData as Map<String, dynamic>?,
         engineVersion: root['engine_version'] as String? ?? '',
         appVersion: root['app_version'] as String? ?? '',
         savedAt: DateTime.tryParse(root['saved_at'] as String? ?? ''),

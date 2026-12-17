@@ -287,6 +287,37 @@ Delete, Verify, Restore Automatic Recognition.
 
 The score is regenerated automatically 300 ms after each edit.
 
+## Clipboard and score layout (step 16.7)
+
+**Clipboard**
+
+- Editing toolbar: Copy, Cut, Paste, a Paste mode selector (Insert or
+  Replace) and Duplicate.
+- Shortcuts: Ctrl/Cmd+C, X, V and D, active only while the score has focus.
+- Note context menu: Copy, Cut, Paste Before, Paste After, Paste Replace,
+  Paste at Pitch… and Duplicate.
+
+**Pasting in Insert mode**
+
+- A banner shows the clipboard content and the target. The measure under the
+  pointer is tinted, and a marker shows the insertion point: blue when valid,
+  red with the engine's reason when not.
+- Click to paste, or press Escape to cancel.
+- The pasted events become the selection.
+
+**Score Layout** (toolbar button, or right-click empty staff space)
+
+- Measures per system: Automatic, 1, 2, 3, 4, 5, 6, 8 or Custom.
+- Show measure numbers.
+- Apply and Reset.
+- Commands for the selected measure: start a new system, remove a break, and
+  move to the next or previous system.
+- The rendered systems, compared with the request.
+
+Layout changes are undoable with Ctrl+Z and never change the music.
+
+See `docs/STEP_16_7_CLIPBOARD_SCORE_LAYOUT.md`.
+
 ## Export
 
 *File → Export recognition results…* writes one `page-NNN/` folder per page:
@@ -319,3 +350,9 @@ downloads public-domain and CC BY-SA scores from the Mutopia Project into
 and rotated variants. The test writes the recognition statistics to
 `test-scores/gui_e2e_report.json`. It records recognition quality but does
 not assert it.
+
+## Annotation mode (step 16.8, partial)
+
+The score pane offers Read, Edit and Annotate modes. Annotate shows Pen, Pencil, Highlighter, Eraser, Text and Select tools, an anchor chooser, color and opacity controls, layers, annotation undo/redo and delete. It paints vector ink and text over imported image pages, recognition views and digital score pages. Page anchors use normalized page coordinates; measure and note anchors in the digital score follow renderer mappings after layout changes. The digital toolbar lists unresolved anchors for reassignment. Annotation operations do not enter the musical correction history.
+
+Projects store annotations in an optional versioned `annotations` object. The digital Export menu can write clean SVG or additional annotated SVG pages. Export current view PNG can include visible layers or the active layer. PDF export is unavailable. The interaction and output artifacts have not yet been graphically verified; see `docs/STEP_16_8_SCORE_ANNOTATIONS.md` for the manual checklist.

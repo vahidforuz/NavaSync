@@ -10,6 +10,7 @@
 #include <tuple>
 
 #include "navasync/io/json_writer.hpp"
+#include "navasync/correction/music_edit.hpp"
 
 namespace navasync {
 
@@ -298,8 +299,11 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         }
         const bool prov = n.status != PitchStatus::kResolved || d->status != DurationStatus::kResolved ||
                           n.staff_assignment == StaffAssignmentStatus::kAmbiguous;
-        if (d->stem && heads[*d->stem] >= 2) {
-          if (auto it = chordOf.find(*d->stem); it != chordOf.end()) {
+        std::optional<SymbolId> chordKey;
+        if (d->stem && heads[*d->stem] >= 2) chordKey = d->stem;
+        else if (page.graph) chordKey = eventChordKey(*page.graph, n.notehead);  // inserted chord (16.7)
+        if (chordKey) {
+          if (auto it = chordOf.find(*chordKey); it != chordOf.end()) {
             Event& e = evs[it->second];
             if (e.duration != *d->effective) {
               omit(n.id, "note", pm, "duration differs from the other notes of its stem");
@@ -312,7 +316,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
             e.provisional = e.provisional || prov;
             continue;
           }
-          chordOf[*d->stem] = evs.size();
+          chordOf[*chordKey] = evs.size();
         }
         Event e;
         e.x = n.center.x;
@@ -437,6 +441,28 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   JsonWriter mapMeasures(2), mapEvents(2);
   std::vector<std::string> measureEntries, eventEntries;
 
+  // Step 16.7 layout: system starts per measure column (stable keys).
+  std::vector<bool> systemStarts;
+  if (options.layout) {
+    const std::size_t columns = parts.empty() ? 0 : parts.front().size();
+    std::vector<std::string> keys(columns);
+    for (std::size_t i = 0; i < columns; ++i) {
+      for (const auto& part : parts) {
+        if (i < part.size() && part[i].m) {
+          keys[i] = measureLayoutKey(part[i].page->page_index, part[i].m->id);
+          break;
+        }
+      }
+    }
+    systemStarts = layoutSystemStarts(keys, *options.layout);
+    out.requested_exact = options.layout->measures_per_system > 0;
+    if (options.layout->fixedBreaks()) {
+      for (std::size_t i = 0; i < systemStarts.size(); ++i) {
+        if (systemStarts[i]) out.requested_system_starts.push_back(static_cast<int>(i) + 1);
+      }
+    }
+  }
+
   for (int k = 0; k < partCount; ++k) {
     const std::string pid = "P" + std::to_string(k + 1);
     x.open("part", {{"id", pid}});
@@ -466,7 +492,20 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         e.endObject();
         measureEntries.push_back(e.str());
       }
-      if (pm.new_system || pm.new_page) {
+      if (options.layout) {
+        // Layout directives only (the scanned systems are not reproduced).
+        Attrs pa;
+        if (i > 0 && i < systemStarts.size() && systemStarts[i] && options.layout->fixedBreaks()) {
+          pa.emplace_back("new-system", "yes");
+        }
+        if (i == 0 && !options.layout->measure_numbers) {
+          x.open("print", pa);
+          x.leaf("measure-numbering", "none");
+          x.close();
+        } else if (!pa.empty()) {
+          x.empty("print", pa);
+        }
+      } else if (pm.new_system || pm.new_page) {
         Attrs pa;
         if (pm.new_page) pa.emplace_back("new-page", "yes");
         else if (i > 0) pa.emplace_back("new-system", "yes");
@@ -779,6 +818,19 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
     for (const auto& s : *list) r.value(s);
     r.endArray();
   }
+  r.key("layout").beginObject();
+  r.field("mode", !options.layout ? "automatic" : (options.layout->fixedBreaks() ? "fixed" : "automatic"));
+  r.field("measures_per_system", options.layout ? options.layout->measures_per_system : 0);
+  r.field("measure_numbers", !options.layout || options.layout->measure_numbers);
+  r.key("manual_breaks").beginArray();
+  if (options.layout) {
+    for (const auto& b : options.layout->breaks) r.value(b);
+  }
+  r.endArray();
+  r.key("requested_system_starts").beginArray();
+  for (int v : out.requested_system_starts) r.value(static_cast<std::int64_t>(v));
+  r.endArray();
+  r.endObject();
   r.key("limitations").beginArray();
   for (const char* s : {"one part per staff position; staff grouping and instruments are not recognised",
                         "events in graphical order with voice 1: a provisional sequence, not verified onsets",
@@ -790,6 +842,47 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   r.endObject();
   out.report_json = r.str();
   return out;
+}
+
+std::string measureLayoutKey(std::size_t page_index, const std::string& measure_id) {
+  return "p" + std::to_string(page_index) + ":" + measure_id;
+}
+
+Status ScoreLayout::validate() const {
+  auto bad = [](const std::string& m) { return makeError(ErrorCode::kInvalidArgument, "layout: " + m); };
+  if (measures_per_system < 0 || measures_per_system > kMaxMeasuresPerSystem) {
+    return bad("measures per system must be 0 (automatic) or 1.." + std::to_string(kMaxMeasuresPerSystem));
+  }
+  for (const auto& [key, n] : system_overrides) {
+    if (key.empty()) return bad("a system override needs a measure key");
+    if (n < 1 || n > kMaxMeasuresPerSystem) {
+      return bad("the system at " + key + " must hold 1.." + std::to_string(kMaxMeasuresPerSystem) + " measures");
+    }
+  }
+  for (const auto& b : breaks) {
+    if (b.empty()) return bad("a system break needs a measure key");
+  }
+  return okStatus();
+}
+
+std::vector<bool> layoutSystemStarts(const std::vector<std::string>& keys, const ScoreLayout& layout) {
+  const std::size_t n = keys.size();
+  std::vector<bool> starts(n, false);
+  if (n == 0) return starts;
+  const std::set<std::string> forced(layout.breaks.begin(), layout.breaks.end());
+  auto isForced = [&](std::size_t j) { return !keys[j].empty() && forced.contains(keys[j]); };
+  std::size_t i = 0;
+  while (i < n) {
+    starts[i] = true;
+    int count = layout.measures_per_system;
+    if (auto it = layout.system_overrides.find(keys[i]); !keys[i].empty() && it != layout.system_overrides.end()) {
+      count = it->second;
+    }
+    std::size_t j = i + 1;
+    while (j < n && !isForced(j) && (count <= 0 || static_cast<int>(j - i) < count)) ++j;
+    i = j;
+  }
+  return starts;
 }
 
 }  // namespace navasync

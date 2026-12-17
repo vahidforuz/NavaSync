@@ -1941,6 +1941,25 @@ Result<std::pair<std::vector<int>, MusicXmlOptions>> Session::previewRequest(int
     if (parsed->has("title")) options.title = (*parsed)["title"].asString();
     options.omission_marks = (*parsed)["omission_marks"].asBool(true);
     if (!(*parsed)["color_provisional"].asBool(true)) options.provisional_color.clear();
+    // Step 16.7: score layout (presentation only).
+    if (const JsonValue& l = (*parsed)["layout"]; l.isObject()) {
+      ScoreLayout layout;
+      const JsonValue& mps = l["measures_per_system"];
+      if (l.has("measures_per_system") && (!mps.isNumber() || mps.asNumber() != std::floor(mps.asNumber()))) {
+        return makeError(ErrorCode::kInvalidArgument, "layout: measures_per_system must be an integer");
+      }
+      layout.measures_per_system = mps.asInt(0);
+      for (const auto& b : l["breaks"].items()) layout.breaks.push_back(b.asString());
+      for (const auto& [key, v] : l["system_overrides"].members()) {
+        if (!v.isNumber()) return makeError(ErrorCode::kInvalidArgument, "layout: system override must be a number");
+        layout.system_overrides[key] = v.asInt(0);
+      }
+      layout.measure_numbers = l["measure_numbers"].asBool(true);
+      if (auto st = layout.validate(); !st) return st.error();
+      options.layout = std::move(layout);
+    } else if (parsed->has("layout") && !(*parsed)["layout"].isNull()) {
+      return makeError(ErrorCode::kInvalidArgument, "layout: must be an object");
+    }
   }
   std::vector<int> pages;
   if (page == -1) {
@@ -2078,10 +2097,15 @@ Result<std::string> Session::renderPreview(int page, const std::string& request)
     if (auto parsed = parseJson(request)) resources = (*parsed)["resource_path"].asString();
   }
   MusicXmlExport preview;
+  bool fitScale = true;
   {
     std::lock_guard lock(mutex_);
     auto req = previewRequest(page, request);
     if (!req) return req.error();
+    if (req->second.layout && req->second.layout->fixedBreaks()) options->breaks = "smart";
+    if (auto parsed = parseJson(request); parsed && (*parsed)["layout"]["fit"].asString("scale") == "none") {
+      fitScale = false;
+    }
     auto out = previewLocked(req->first, req->second);
     if (!out) return out.error();
     preview = std::move(out).value();
@@ -2094,6 +2118,29 @@ Result<std::string> Session::renderPreview(int page, const std::string& request)
   }
   auto rendered = navasync::renderPreview(preview, *renderer_, *options);
   if (!rendered) return rendered.error();
+  // Step 16.7: a fixed layout whose systems do not fit the page width wraps.
+  // Widen the layout page (width and height together, up to twice the
+  // requested size: the notation is drawn smaller when fitted to the view)
+  // until the requested systems are rendered; the report gives the size
+  // used and always the actual systems.
+  if (fitScale && !preview.requested_system_starts.empty()) {
+    const int requestedWidth = options->page_width, requestedHeight = options->page_height;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      std::vector<int> actual;
+      for (const auto& s : renderedSystems(rendered->output.pages)) {
+        if (!s.measures.empty()) actual.push_back(s.measures.front());
+      }
+      if (layoutAchieved(preview.requested_system_starts, preview.requested_exact, actual)) break;
+      const int next = options->page_width * 5 / 4;
+      if (next > 2 * requestedWidth || next > 100000) break;
+      options->page_width = next;
+      options->page_height = std::min(60000, static_cast<int>(static_cast<long long>(requestedHeight) * next / requestedWidth));
+      options->requested_page_width = requestedWidth;
+      auto again = navasync::renderPreview(preview, *renderer_, *options);
+      if (!again) return again.error();
+      rendered = std::move(again);
+    }
+  }
   rendering_ = std::move(rendered).value();
   rendered_export_ = std::move(preview);
   const PreviewRendering& r = *rendering_;

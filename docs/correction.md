@@ -791,3 +791,20 @@ undo/redo, persistence in the correction set, reconciliation after reruns.
   duration and accidental edits (it needs `confirm: true` and can be undone).
 
 See `docs/STEP_16_6_INTERACTIVE_NOTE_EDITING.md`.
+
+## Clipboard operations (step 16.7)
+
+- **One transaction each.** `cut`, `paste` (insert or replace) and
+  `duplicate` are each one correction transaction, so one undo step. They are
+  persisted and kept across reruns like any musical edit.
+- **Copy** changes nothing and creates no history entry.
+- **Pasted events** are new `E` events. They have no recognition id, box,
+  confidence or source notehead.
+- **Chord groups** are stored as `event_chord` attributes, renumbered for each
+  paste.
+- **Diagnostics.** A paste lists the affected staff-measures with their rhythm
+  status. Nothing is fixed automatically.
+- **Layout is not a correction.** Measures per system and system breaks are
+  presentation settings saved with the project's preview settings.
+
+See `docs/STEP_16_7_CLIPBOARD_SCORE_LAYOUT.md`.

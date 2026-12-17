@@ -1,15 +1,23 @@
 // Step 16.5.3 / 16.5.4: the digital score pane (the score rendered from the
 // recognised musical data), its toolbar, diagnostics and selection.
 
+import 'dart:io';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/preview.dart';
+import '../models/annotations.dart';
+import '../export/annotation_svg.dart';
+import '../geometry/geometry_guard.dart';
 import '../preview/svg_scene.dart';
 import '../state/app_state.dart';
+import '../state/annotations.dart';
+import '../state/log.dart';
 import 'actions.dart';
+import 'annotation_ui.dart';
 import 'app_scope.dart';
 import 'score_editor_ui.dart';
 
@@ -23,30 +31,39 @@ class GenerateScoreButton extends StatelessWidget {
     final s = AppScope.of(context);
     final pv = s.preview;
     final regenerate = pv.result != null;
-    final label = pv.busy ? pv.status.label : (regenerate ? 'Regenerate' : 'Generate Digital Score');
+    final label = pv.busy
+        ? pv.status.label
+        : (regenerate ? 'Regenerate' : 'Generate Digital Score');
     final enabled = s.canGeneratePreview;
     return Tooltip(
       message: enabled
           ? 'Export the corrected musical data as MusicXML (${pv.config.policy}) and render it offline'
           : s.running
-              ? 'Wait for the recognition run to finish'
-              : pv.busy
-                  ? 'Rendering…'
-                  : 'Needs Step 16 (Duration) on ${pv.allPages ? 'at least one page' : 'this page'}',
+          ? 'Wait for the recognition run to finish'
+          : pv.busy
+          ? 'Rendering…'
+          : 'Needs Step 16 (Duration) on ${pv.allPages ? 'at least one page' : 'this page'}',
       child: FilledButton.icon(
         key: ValueKey(compact ? 'preview-generate-pane' : 'tb-generate-score'),
         style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
         onPressed: enabled
             ? () async {
-                if (pv.mode == ScoreMode.original || pv.mode == ScoreMode.recognition) pv.setMode(ScoreMode.digital);
+                if (pv.mode == ScoreMode.original ||
+                    pv.mode == ScoreMode.recognition) {
+                  pv.setMode(ScoreMode.digital);
+                }
                 await s.generatePreview();
               }
             : null,
         icon: pv.busy
-            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+            ? const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
             : regenerate
-                ? const Icon(Icons.refresh, size: 18)
-                : const Icon(Icons.music_note, size: 18),
+            ? const Icon(Icons.refresh, size: 18)
+            : const Icon(Icons.music_note, size: 18),
         label: Text(label),
       ),
     );
@@ -66,14 +83,12 @@ class ScoreModeSelector extends StatelessWidget {
       style: const ButtonStyle(visualDensity: VisualDensity.compact),
       segments: [
         for (final m in ScoreMode.values)
-          ButtonSegment(
-            value: m,
-            tooltip: m.description,
-            label: Text(m.label),
-          ),
+          ButtonSegment(value: m, tooltip: m.description, label: Text(m.label)),
       ],
       selected: {s.preview.mode},
-      onSelectionChanged: s.hasDocument ? (v) => s.preview.setMode(v.first) : null,
+      onSelectionChanged: s.hasDocument
+          ? (v) => s.preview.setMode(v.first)
+          : null,
     );
   }
 }
@@ -89,6 +104,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
   final _transform = TransformationController();
   Size _viewport = Size.zero;
   Object? _fittedFor; // (result, page, fit) last fitted
+  bool _invalidGeometryReported = false;
   bool _showDiagnostics = false;
 
   // Step 16.6 editing interaction (positions in SVG page units).
@@ -97,6 +113,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
   Offset? _rectStart, _rectEnd;
   bool _dragArmed = false;
   Offset? _insertDown;
+  Offset? _pasteDown;
 
   @override
   void dispose() {
@@ -105,10 +122,27 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     super.dispose();
   }
 
-  bool get _ctrl => HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+  void _changeInteractionMode(AppState s, ScoreInteractionMode mode) {
+    if (s.annotations.mode == mode) return;
+    _pointers.clear();
+    _dragArmed = false;
+    _insertDown = null;
+    _pasteDown = null;
+    _rectStart = _rectEnd = null;
+    s.scoreEditor.cancelDrag();
+    s.scoreEditor.cancelPaste();
+    s.scoreEditor.moveGhost(null, 0, 0);
+    s.correctionMessage = null;
+    s.annotations.setMode(mode);
+  }
+
+  bool get _ctrl =>
+      HardwareKeyboard.instance.isControlPressed ||
+      HardwareKeyboard.instance.isMetaPressed;
   bool get _shift => HardwareKeyboard.instance.isShiftPressed;
 
   void _pointerDown(AppState s, PointerDownEvent e) {
+    if (!s.annotations.mode.allowsMusicInput) return;
     _pointers.add(e.pointer);
     final pv = s.preview;
     final r = pv.result;
@@ -124,11 +158,24 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     _focus.requestFocus();
     if (r == null || !s.canEditMusic) return;
     final hit = r.score.hit(pv.page, e.localPosition.dx, e.localPosition.dy);
+    final measureSlot = slotAt(s.staffSlots(pv.page), pv.page,
+        e.localPosition.dx, e.localPosition.dy);
+    if (measureSlot != null) {
+      s.scoreEditor.setLayoutMeasure(
+          measureLayoutKey(measureSlot.sourcePage, measureSlot.measureId));
+    }
     if (e.buttons == kSecondaryMouseButton) {
+      ed.cancelPaste();
       if (hit != null) {
-        if (!s.selection.contains(hit.sourceSymbolId)) s.clickScoreEvent(hit.sourceSymbolId);
+        if (!s.selection.contains(hit.sourceSymbolId)) {
+          s.clickScoreEvent(hit.sourceSymbolId);
+        }
         showScoreContextMenu(context, s, e.position);
       }
+      return;
+    }
+    if (ed.placingPaste) {
+      _pasteDown = e.localPosition;
       return;
     }
     switch (ed.tool) {
@@ -154,35 +201,77 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         final slot = s.slotOfEntry(hit);
         if (slot == null) return;
         _dragArmed = true;
-        ed.pressNote(s.selectedMusicEvents, e.localPosition.dy, e.position.dx, e.position.dy, slot.halfSpace);
+        ed.pressNote(
+          s.selectedMusicEvents,
+          e.localPosition.dy,
+          e.position.dx,
+          e.position.dy,
+          slot.halfSpace,
+        );
     }
   }
 
   void _pointerMove(AppState s, PointerMoveEvent e) {
+    if (!s.annotations.mode.allowsMusicInput) return;
     if (_pointers.length > 1) return;
     if (_dragArmed) {
-      s.scoreEditor.movePointer(e.localPosition.dy, e.position.dx, e.position.dy);
+      s.scoreEditor.movePointer(
+        e.localPosition.dy,
+        e.position.dx,
+        e.position.dy,
+      );
     } else if (_rectStart != null) {
       setState(() => _rectEnd = e.localPosition);
     }
   }
 
   void _pointerHover(AppState s, PointerHoverEvent e) {
+    if (!s.annotations.mode.allowsMusicInput) return;
     final pv = s.preview;
     final ed = s.scoreEditor;
     if (!s.canEditMusic || pv.result == null) return;
+    if (ed.placingPaste) {
+      final slot = slotAt(s.staffSlots(pv.page), pv.page,
+          e.localPosition.dx, e.localPosition.dy);
+      ed.movePasteIndicator(slot, e.localPosition.dx,
+          problem: slot == null ? null : s.validatePasteAt(slot, e.localPosition.dx));
+      return;
+    }
     if (ed.tool == ScoreTool.insertNote || ed.tool == ScoreTool.insertRest) {
-      final slot = slotAt(s.staffSlots(pv.page), pv.page, e.localPosition.dx, e.localPosition.dy);
+      final slot = slotAt(
+        s.staffSlots(pv.page),
+        pv.page,
+        e.localPosition.dx,
+        e.localPosition.dy,
+      );
       ed.moveGhost(slot, e.localPosition.dx, e.localPosition.dy);
     } else {
-      ed.setHover(pv.result!.score.hit(pv.page, e.localPosition.dx, e.localPosition.dy)?.sourceSymbolId);
+      ed.setHover(
+        pv.result!.score
+            .hit(pv.page, e.localPosition.dx, e.localPosition.dy)
+            ?.sourceSymbolId,
+      );
     }
   }
 
   void _pointerUp(AppState s, PointerUpEvent e) {
     _pointers.remove(e.pointer);
+    if (!s.annotations.mode.allowsMusicInput) return;
     final pv = s.preview;
     final ed = s.scoreEditor;
+    final pasteDown = _pasteDown;
+    _pasteDown = null;
+    if (pasteDown != null && ed.placingPaste) {
+      if ((pasteDown - e.localPosition).distance >= 6) return;
+      final slot = slotAt(s.staffSlots(pv.page), pv.page,
+          e.localPosition.dx, e.localPosition.dy);
+      if (slot == null) {
+        s.correctionMessage = 'Click on a staff of the digital score to paste there (Esc cancels).';
+        return;
+      }
+      s.pasteAt(slot, e.localPosition.dx);
+      return;
+    }
     if (_dragArmed) {
       _dragArmed = false;
       final proposed = ed.proposal;
@@ -206,23 +295,41 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       }
       final hits = <String>{
         for (final x in r.score.entries)
-          if (x.renderedPage == pv.page && x.box != null && x.sourcePageIndex == s.currentPage)
-            if (rect.overlaps(Rect.fromLTWH(x.box!.x, x.box!.y, x.box!.width, x.box!.height))) x.sourceSymbolId,
+          if (x.renderedPage == pv.page &&
+              x.box != null &&
+              x.sourcePageIndex == s.currentPage)
+            if (rect.overlaps(
+              Rect.fromLTWH(x.box!.x, x.box!.y, x.box!.width, x.box!.height),
+            ))
+              x.sourceSymbolId,
       };
-      s.selectMany(ScoreSelection.rectangle(s.selection, hits, additive: _ctrl || _shift));
+      s.selectMany(
+        ScoreSelection.rectangle(s.selection, hits, additive: _ctrl || _shift),
+      );
       return;
     }
     final down = _insertDown;
     _insertDown = null;
+    _pasteDown = null;
     if (down != null && (down - e.localPosition).distance < 6) {
-      final slot = slotAt(s.staffSlots(pv.page), pv.page, e.localPosition.dx, e.localPosition.dy);
+      final slot = slotAt(
+        s.staffSlots(pv.page),
+        pv.page,
+        e.localPosition.dx,
+        e.localPosition.dy,
+      );
       if (slot == null) {
-        s.correctionMessage = 'Click on a staff of the digital score to insert there.';
+        s.correctionMessage =
+            'Click on a staff of the digital score to insert there.';
         s.scoreEditor.moveGhost(null, 0, 0);
         return;
       }
-      s.insertAt(slot, e.localPosition.dx, clampPosition(slot.positionAt(e.localPosition.dy)),
-          rest: ed.tool == ScoreTool.insertRest);
+      s.insertAt(
+        slot,
+        e.localPosition.dx,
+        clampPosition(slot.positionAt(e.localPosition.dy)),
+        rest: ed.tool == ScoreTool.insertRest,
+      );
     }
   }
 
@@ -237,12 +344,17 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
   /// Keyboard shortcuts of the digital score (only while it has the focus,
   /// so never while a text field is being edited).
   KeyEventResult _key(AppState s, KeyEvent e) {
-    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    if (!s.annotations.mode.allowsMusicInput) return KeyEventResult.ignored;
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
     if (!s.canEditMusic) return KeyEventResult.ignored;
     final k = e.logicalKey;
     final ctrl = _ctrl, shift = _shift;
     if (k == LogicalKeyboardKey.escape) {
-      if (s.scoreEditor.dragActive) {
+      if (s.scoreEditor.placingPaste) {
+        s.scoreEditor.cancelPaste();
+      } else if (s.scoreEditor.dragActive) {
         _dragArmed = false;
         s.scoreEditor.cancelDrag();
       } else {
@@ -252,7 +364,8 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     }
     if (k == LogicalKeyboardKey.delete || k == LogicalKeyboardKey.backspace) {
       s.deleteSelectedEvents();
-    } else if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
+    } else if (k == LogicalKeyboardKey.arrowUp ||
+        k == LogicalKeyboardKey.arrowDown) {
       final up = k == LogicalKeyboardKey.arrowUp ? 1 : -1;
       if (ctrl) {
         s.moveSelectedOctaves(up);
@@ -263,7 +376,15 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       }
     } else if (ctrl && k == LogicalKeyboardKey.keyA) {
       s.selectAllMusicEvents();
-    } else if (ctrl && (k == LogicalKeyboardKey.keyY || (shift && k == LogicalKeyboardKey.keyZ))) {
+    } else if (ctrl && k == LogicalKeyboardKey.keyC) {
+      s.copySelection();
+    } else if (ctrl && k == LogicalKeyboardKey.keyX) {
+      s.cutSelection();
+    } else if (ctrl && k == LogicalKeyboardKey.keyV) {
+      s.pasteCommand();
+    } else if (ctrl &&
+        (k == LogicalKeyboardKey.keyY ||
+            (shift && k == LogicalKeyboardKey.keyZ))) {
       s.redoMusicEdit();
     } else if (ctrl && k == LogicalKeyboardKey.keyZ) {
       s.undoMusicEdit();
@@ -275,39 +396,169 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     return KeyEventResult.handled;
   }
 
-  void _fit(SvgScene scene, PreviewFit fit) {
-    if (_viewport.isEmpty) return;
+  bool _fit(AppState s, SvgScene scene, PreviewFit fit) {
+    void defer() {
+      if (_invalidGeometryReported) return;
+      _invalidGeometryReported = true;
+      s.addLog(
+        LogLevel.warning,
+        'preview-geometry',
+        'Score fit deferred: page or viewport geometry is unavailable.',
+      );
+    }
+
+    if (!hasPositiveFiniteSize(_viewport) ||
+        !hasPositiveFiniteSize(Size(scene.width, scene.height))) {
+      defer();
+      return false;
+    }
     const pad = 16.0;
     final w = (_viewport.width - 2 * pad).clamp(50.0, double.infinity);
     final h = (_viewport.height - 2 * pad).clamp(50.0, double.infinity);
-    final k = fit == PreviewFit.width ? w / scene.width : (w / scene.width < h / scene.height ? w / scene.width : h / scene.height);
+    final k = fit == PreviewFit.width
+        ? w / scene.width
+        : (w / scene.width < h / scene.height
+              ? w / scene.width
+              : h / scene.height);
     final dx = (_viewport.width - scene.width * k) / 2;
-    _transform.value = Matrix4.identity()
+    if (!hasPositiveFiniteScale(k) || !dx.isFinite) {
+      defer();
+      return false;
+    }
+    final matrix = Matrix4.identity()
       ..translateByDouble(dx, pad, 0, 1)
       ..scaleByDouble(k, k, 1, 1);
+    if (!hasInvertibleFiniteMatrix(matrix.storage, matrix.determinant())) {
+      defer();
+      return false;
+    }
+    _invalidGeometryReported = false;
+    _transform.value = matrix;
+    return true;
   }
 
   void _zoom(double f) {
+    if (!hasPositiveFiniteSize(_viewport) ||
+        !hasPositiveFiniteScale(f) ||
+        !hasInvertibleFiniteMatrix(
+          _transform.value.storage,
+          _transform.value.determinant(),
+        )) {
+      return;
+    }
     final c = _viewport.center(Offset.zero);
-    _transform.value = Matrix4.identity()
+    final matrix = Matrix4.identity()
       ..translateByDouble(c.dx, c.dy, 0, 1)
       ..scaleByDouble(f, f, 1, 1)
       ..translateByDouble(-c.dx, -c.dy, 0, 1)
       ..multiply(_transform.value);
+    if (hasInvertibleFiniteMatrix(matrix.storage, matrix.determinant())) {
+      _transform.value = matrix;
+    }
   }
 
-  Future<void> _export(AppState s, {required bool withSvg}) async {
+  Future<void> _export(AppState s, {required String variant}) async {
+    final withSvg = variant != 'xml';
+    final annotated =
+        variant == 'annotated_visible' || variant == 'annotated_selected';
+    final result = s.preview.result;
+    if (annotated && (result == null || s.preview.outdated)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Regenerate the digital score before exporting annotations.',
+          ),
+        ),
+      );
+      return;
+    }
+    Set<String>? layerSelection;
+    if (variant == 'annotated_selected') {
+      final chosen = <String>{s.annotations.activeLayer};
+      layerSelection = await showDialog<Set<String>>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (dialog, refresh) => AlertDialog(
+            title: const Text('Select annotation layers'),
+            content: SizedBox(
+              width: 320,
+              height: 300,
+              child: ListView(
+                children: [
+                  for (final layer in s.annotations.layers)
+                    CheckboxListTile(
+                      title: Text(layer.name),
+                      value: chosen.contains(layer.id),
+                      onChanged: (value) => refresh(() {
+                        if (value == true)
+                          chosen.add(layer.id);
+                        else
+                          chosen.remove(layer.id);
+                      }),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, Set<String>.of(chosen)),
+                child: const Text('Export'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (layerSelection == null || !mounted) return;
+    }
     final dir = await getDirectoryPath(confirmButtonText: 'Export here');
     if (dir == null || !mounted) return;
-    final error = withSvg ? await s.exportDigitalScore(dir) : await s.exportMusicXmlOnly(dir);
+    String? error = withSvg
+        ? await s.exportDigitalScore(dir)
+        : await s.exportMusicXmlOnly(dir);
+    if (error == null && annotated && result != null) {
+      try {
+        for (var i = 1; i <= result.svgPages.length; i++) {
+          final scene = result.scene(i);
+          if (scene == null)
+            throw FormatException('Rendered page $i cannot be read');
+          final content = composeAnnotatedSvg(
+            result.svgPages[i - 1],
+            s.annotations,
+            page: i,
+            size: Size(scene.width, scene.height),
+            score: result.score,
+            slots: s.staffSlots(i),
+            viewBoxOrigin: scene.viewBoxOrigin,
+            layerIds: layerSelection,
+          );
+          await File(
+            '$dir/preview_page_${i.toString().padLeft(3, '0')}_annotated.svg',
+          ).writeAsString(content);
+        }
+      } on FileSystemException catch (e) {
+        error = e.message;
+      } on FormatException catch (e) {
+        error = e.message;
+      }
+    }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(error == null
-          ? (withSvg
-              ? 'Exported preview_score.musicxml, preview_page_*.svg and the render reports to $dir'
-              : 'Exported preview_score.musicxml, its source map and export report to $dir')
-          : 'Export failed: $error'),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error == null
+              ? (annotated
+                    ? 'Exported MusicXML, clean SVG and annotated SVG pages to $dir'
+                    : withSvg
+                    ? 'Exported preview_score.musicxml, preview_page_*.svg and the render reports to $dir'
+                    : 'Exported preview_score.musicxml, its source map and export report to $dir')
+              : 'Export failed: $error',
+        ),
+      ),
+    );
   }
 
   @override
@@ -318,21 +569,49 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     final r = pv.result;
     final scene = r?.scene(pv.page);
     final d = r?.diagnostics;
+    bool anchorResolves(ScoreAnnotation item) {
+      if (r == null) return true; // No new map yet: preserve the prior status.
+      for (var page = 1; page <= r.score.pages.length; page++) {
+        final pageScene = r.scene(page);
+        if (pageScene == null) continue;
+        if (s.annotations.resolve(item, document: 'digital', page: page,
+            size: Size(pageScene.width, pageScene.height), score: r.score,
+            slots: s.staffSlots(page)) != null) return true;
+      }
+      return false;
+    }
+    final unresolved = [
+      for (final item in s.annotations.items)
+        if (item.document == 'digital' && !anchorResolves(item)) item,
+    ];
     if (scene != null) {
       final key = (identityHashCode(r), pv.page, pv.fit);
       if (_fittedFor != key) {
-        _fittedFor = key;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _fit(scene, pv.fit);
+          if (mounted &&
+              identical(pv.result, r) &&
+              pv.page == key.$2 &&
+              pv.fit == key.$3 &&
+              _fit(s, scene, pv.fit)) {
+            _fittedFor = key;
+          }
         });
       }
     }
     Widget iconBtn(IconData icon, String tip, VoidCallback? f, {Key? key}) =>
-        IconButton(key: key, icon: Icon(icon, size: 18), tooltip: tip, onPressed: f, visualDensity: VisualDensity.compact);
+        IconButton(
+          key: key,
+          icon: Icon(icon, size: 18),
+          tooltip: tip,
+          onPressed: f,
+          visualDensity: VisualDensity.compact,
+        );
     final statusColor = switch (pv.status) {
       PreviewStatus.ready => const Color(0xFF2E7D32),
-      PreviewStatus.readyWithWarnings || PreviewStatus.outdated => const Color(0xFFE65100),
-      PreviewStatus.failed || PreviewStatus.noRenderableEvents => theme.colorScheme.error,
+      PreviewStatus.readyWithWarnings ||
+      PreviewStatus.outdated => const Color(0xFFE65100),
+      PreviewStatus.failed ||
+      PreviewStatus.noRenderableEvents => theme.colorScheme.error,
       _ => theme.colorScheme.outline,
     };
     final toolbar = Container(
@@ -341,147 +620,296 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: Row(children: [
-          Text('Digital score', style: theme.textTheme.labelMedium),
-          const SizedBox(width: 8),
-          Text(pv.status.label, key: const ValueKey('preview-status'),
-              style: theme.textTheme.labelSmall?.copyWith(color: statusColor)),
-          const SizedBox(width: 8),
-          const GenerateScoreButton(compact: true),
-          const SizedBox(width: 4),
-          iconBtn(Icons.navigate_before, 'Previous rendered page', pv.page > 1 ? () => pv.setPage(pv.page - 1) : null,
-              key: const ValueKey('preview-prev')),
-          Text(pv.pageCount == 0 ? '–' : '${pv.page} / ${pv.pageCount}', style: theme.textTheme.labelMedium),
-          iconBtn(Icons.navigate_next, 'Next rendered page', pv.page < pv.pageCount ? () => pv.setPage(pv.page + 1) : null,
-              key: const ValueKey('preview-next')),
-          iconBtn(Icons.zoom_out, 'Zoom out', scene == null ? null : () => _zoom(0.8)),
-          iconBtn(Icons.zoom_in, 'Zoom in', scene == null ? null : () => _zoom(1.25)),
-          iconBtn(Icons.width_full, 'Fit width', scene == null
-              ? null
-              : () {
-                  pv.setFit(PreviewFit.width);
-                  _fit(scene, PreviewFit.width);
-                }),
-          iconBtn(Icons.fit_screen, 'Fit page', scene == null
-              ? null
-              : () {
-                  pv.setFit(PreviewFit.page);
-                  _fit(scene, PreviewFit.page);
-                }),
-          PopupMenuButton<String>(
-            key: const ValueKey('preview-export'),
-            tooltip: 'Export',
-            icon: const Icon(Icons.download, size: 18),
-            enabled: s.canGeneratePreview,
-            onSelected: (v) => _export(s, withSvg: v == 'svg'),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'xml', child: Text('Export MusicXML…')),
-              PopupMenuItem(value: 'svg', child: Text('Export MusicXML and SVG pages…')),
-            ],
-          ),
-          PopupMenuButton<String>(
-            key: const ValueKey('preview-settings'),
-            tooltip: 'Preview settings',
-            icon: const Icon(Icons.settings, size: 18),
-            onSelected: (v) {
-              switch (v) {
-                case 'draft' || 'strict':
-                  pv.setConfig(pv.config.copyWith(policy: v));
-                case 'marks':
-                  pv.setConfig(pv.config.copyWith(omissionMarks: !pv.config.omissionMarks));
-                case 'all':
-                  pv.setAllPages(!pv.allPages);
-                case 'auto':
-                  pv.setAutoRegenerate(!pv.autoRegenerate);
-              }
-            },
-            itemBuilder: (_) => [
-              CheckedPopupMenuItem(value: 'draft', checked: pv.config.policy == 'draft',
-                  child: const Text('Draft: every event with pitch and duration')),
-              CheckedPopupMenuItem(value: 'strict', checked: pv.config.policy == 'strict',
-                  child: const Text('Strict: complete, resolved measures only')),
-              CheckedPopupMenuItem(value: 'marks', checked: pv.config.omissionMarks,
-                  child: const Text('Show “N omitted” marks in the score')),
-              const PopupMenuDivider(),
-              CheckedPopupMenuItem(value: 'all', checked: pv.allPages, child: const Text('All pages (off: current page)')),
-              CheckedPopupMenuItem(value: 'auto', checked: pv.autoRegenerate,
-                  child: const Text('Regenerate automatically after corrections')),
-            ],
-          ),
-          iconBtn(Icons.info_outline, _showDiagnostics ? 'Hide preview diagnostics' : 'Show preview diagnostics',
-              r == null && pv.error == null ? null : () => setState(() => _showDiagnostics = !_showDiagnostics),
-              key: const ValueKey('preview-diagnostics')),
-          if (s.canEditMusic)
+        child: Row(
+          children: [
+            Text('Digital score', style: theme.textTheme.labelMedium),
+            const SizedBox(width: 8),
+            Text(
+              pv.status.label,
+              key: const ValueKey('preview-status'),
+              style: theme.textTheme.labelSmall?.copyWith(color: statusColor),
+            ),
+            const SizedBox(width: 8),
+            const GenerateScoreButton(compact: true),
+            const SizedBox(width: 4),
+            iconBtn(
+              Icons.navigate_before,
+              'Previous rendered page',
+              pv.page > 1 ? () => pv.setPage(pv.page - 1) : null,
+              key: const ValueKey('preview-prev'),
+            ),
+            Text(
+              pv.pageCount == 0 ? '–' : '${pv.page} / ${pv.pageCount}',
+              style: theme.textTheme.labelMedium,
+            ),
+            iconBtn(
+              Icons.navigate_next,
+              'Next rendered page',
+              pv.page < pv.pageCount ? () => pv.setPage(pv.page + 1) : null,
+              key: const ValueKey('preview-next'),
+            ),
+            iconBtn(
+              Icons.zoom_out,
+              'Zoom out',
+              scene == null ? null : () => _zoom(0.8),
+            ),
+            iconBtn(
+              Icons.zoom_in,
+              'Zoom in',
+              scene == null ? null : () => _zoom(1.25),
+            ),
+            iconBtn(
+              Icons.width_full,
+              'Fit width',
+              scene == null
+                  ? null
+                  : () {
+                      pv.setFit(PreviewFit.width);
+                      _fit(s, scene, PreviewFit.width);
+                    },
+            ),
+            iconBtn(
+              Icons.fit_screen,
+              'Fit page',
+              scene == null
+                  ? null
+                  : () {
+                      pv.setFit(PreviewFit.page);
+                      _fit(s, scene, PreviewFit.page);
+                    },
+            ),
             PopupMenuButton<String>(
-              key: const ValueKey('edit-more'),
-              tooltip: 'More editing commands',
-              icon: const Icon(Icons.more_vert, size: 18),
-              onSelected: (v) async {
+              key: const ValueKey('preview-export'),
+              tooltip: 'Export',
+              icon: const Icon(Icons.download, size: 18),
+              enabled: s.canGeneratePreview,
+              onSelected: (v) => _export(s, variant: v),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'xml', child: Text('Export MusicXML…')),
+                PopupMenuItem(
+                  value: 'svg',
+                  child: Text('Export MusicXML and SVG pages…'),
+                ),
+                PopupMenuItem(
+                  value: 'annotated_visible',
+                  child: Text('Export SVG with visible annotation layers…'),
+                ),
+                PopupMenuItem(
+                  value: 'annotated_selected',
+                  child: Text('Export SVG with selected annotation layers…'),
+                ),
+              ],
+            ),
+            PopupMenuButton<String>(
+              key: const ValueKey('preview-settings'),
+              tooltip: 'Preview settings',
+              icon: const Icon(Icons.settings, size: 18),
+              onSelected: (v) {
                 switch (v) {
-                  case 'keep':
-                    s.scoreEditor.setKeepAccidentalOnMove(!s.scoreEditor.keepAccidentalOnMove);
-                  case 'full':
-                    s.scoreEditor.setFullMeasureRest(!s.scoreEditor.fullMeasureRest);
-                  case 'verify':
-                    s.verifySelectedEvents();
-                  case 'restore':
-                    s.restoreSelectedEvents();
-                  case 'reset':
-                    final ok = await showDialog<bool>(
-                      context: context,
-                      builder: (c) => AlertDialog(
-                        title: const Text('Reset musical edits'),
-                        content: const Text('Remove every inserted note and rest of this page and every pitch, '
-                            'duration and accidental edit? Other corrections are kept. This can be undone.'),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-                          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Reset')),
-                        ],
+                  case 'draft' || 'strict':
+                    pv.setConfig(pv.config.copyWith(policy: v));
+                  case 'marks':
+                    pv.setConfig(
+                      pv.config.copyWith(
+                        omissionMarks: !pv.config.omissionMarks,
                       ),
                     );
-                    if (ok ?? false) s.resetMusicEdits();
+                  case 'all':
+                    pv.setAllPages(!pv.allPages);
+                  case 'auto':
+                    pv.setAutoRegenerate(!pv.autoRegenerate);
                 }
               },
               itemBuilder: (_) => [
-                CheckedPopupMenuItem(value: 'keep', checked: s.scoreEditor.keepAccidentalOnMove,
-                    child: const Text('Keep accidentals when moving notes')),
-                CheckedPopupMenuItem(value: 'full', checked: s.scoreEditor.fullMeasureRest,
-                    child: const Text('Insert full-measure rests (known time signature)')),
+                CheckedPopupMenuItem(
+                  value: 'draft',
+                  checked: pv.config.policy == 'draft',
+                  child: const Text(
+                    'Draft: every event with pitch and duration',
+                  ),
+                ),
+                CheckedPopupMenuItem(
+                  value: 'strict',
+                  checked: pv.config.policy == 'strict',
+                  child: const Text('Strict: complete, resolved measures only'),
+                ),
+                CheckedPopupMenuItem(
+                  value: 'marks',
+                  checked: pv.config.omissionMarks,
+                  child: const Text('Show “N omitted” marks in the score'),
+                ),
                 const PopupMenuDivider(),
-                const PopupMenuItem(value: 'verify', child: Text('Verify selection')),
-                const PopupMenuItem(value: 'restore', child: Text('Restore automatic recognition')),
-                const PopupMenuItem(value: 'reset', child: Text('Reset musical edits of this page…')),
+                CheckedPopupMenuItem(
+                  value: 'all',
+                  checked: pv.allPages,
+                  child: const Text('All pages (off: current page)'),
+                ),
+                CheckedPopupMenuItem(
+                  value: 'auto',
+                  checked: pv.autoRegenerate,
+                  child: const Text(
+                    'Regenerate automatically after corrections',
+                  ),
+                ),
               ],
             ),
-        ]),
+            iconBtn(
+              Icons.info_outline,
+              _showDiagnostics
+                  ? 'Hide preview diagnostics'
+                  : 'Show preview diagnostics',
+              r == null && pv.error == null
+                  ? null
+                  : () => setState(() => _showDiagnostics = !_showDiagnostics),
+              key: const ValueKey('preview-diagnostics'),
+            ),
+            iconBtn(
+              Icons.view_column_outlined,
+              'Score layout (measures per system and manual breaks)',
+              r == null ? null : () => showScoreLayoutPanel(context, s),
+              key: const ValueKey('preview-layout'),
+            ),
+            if (s.canEditMusic && s.annotations.mode == ScoreInteractionMode.edit)
+              PopupMenuButton<String>(
+                key: const ValueKey('edit-more'),
+                tooltip: 'More editing commands',
+                icon: const Icon(Icons.more_vert, size: 18),
+                onSelected: (v) async {
+                  switch (v) {
+                    case 'keep':
+                      s.scoreEditor.setKeepAccidentalOnMove(
+                        !s.scoreEditor.keepAccidentalOnMove,
+                      );
+                    case 'full':
+                      s.scoreEditor.setFullMeasureRest(
+                        !s.scoreEditor.fullMeasureRest,
+                      );
+                    case 'verify':
+                      s.verifySelectedEvents();
+                    case 'restore':
+                      s.restoreSelectedEvents();
+                    case 'reset':
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (c) => AlertDialog(
+                          title: const Text('Reset musical edits'),
+                          content: const Text(
+                            'Remove every inserted note and rest of this page and every pitch, '
+                            'duration and accidental edit? Other corrections are kept. This can be undone.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(c, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: const Text('Reset'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok ?? false) s.resetMusicEdits();
+                  }
+                },
+                itemBuilder: (_) => [
+                  CheckedPopupMenuItem(
+                    value: 'keep',
+                    checked: s.scoreEditor.keepAccidentalOnMove,
+                    child: const Text('Keep accidentals when moving notes'),
+                  ),
+                  CheckedPopupMenuItem(
+                    value: 'full',
+                    checked: s.scoreEditor.fullMeasureRest,
+                    child: const Text(
+                      'Insert full-measure rests (known time signature)',
+                    ),
+                  ),
+                  const PopupMenuDivider(),
+                  const PopupMenuItem(
+                    value: 'verify',
+                    child: Text('Verify selection'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'restore',
+                    child: Text('Restore automatic recognition'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'reset',
+                    child: Text('Reset musical edits of this page…'),
+                  ),
+                ],
+              ),
+          ],
+        ),
       ),
     );
-    final editToolbar = s.canEditMusic && r != null
-        ? ScoreEditToolbar(state: s, onSave: () => AppCommands(context).saveProject())
+    final editToolbar = s.canEditMusic && r != null &&
+            s.annotations.mode == ScoreInteractionMode.edit
+        ? ScoreEditToolbar(
+            state: s,
+            onSave: () => AppCommands(context).saveProject(),
+          )
         : null;
 
     final banners = <Widget>[
       if (pv.busy) const LinearProgressIndicator(minHeight: 2),
+      if (s.annotations.mode == ScoreInteractionMode.edit && s.scoreEditor.placingPaste)
+        _Banner(
+          key: const ValueKey('paste-placement'),
+          color: const Color(0xFFE3F2FD),
+          text: 'Paste ${s.scoreEditor.clipboard?.summary ?? 'clipboard'}: click a staff position (Esc cancels).',
+          action: TextButton(onPressed: s.scoreEditor.cancelPaste, child: const Text('Cancel')),
+        ),
       if (pv.outdated)
         _Banner(
           key: const ValueKey('preview-outdated'),
           color: const Color(0xFFFFF3E0),
           text: 'Outdated: the recognition changed after this score was rendered.',
-          action: TextButton(onPressed: s.canGeneratePreview ? s.generatePreview : null, child: const Text('Regenerate')),
+          action: TextButton(
+            onPressed: s.canGeneratePreview ? s.generatePreview : null,
+            child: const Text('Regenerate'),
+          ),
+        ),
+      if (pv.status == PreviewStatus.failed && r != null)
+        _Banner(
+          key: const ValueKey('preview-regeneration-failed'),
+          color: const Color(0xFFFFEBEE),
+          text:
+              'Regeneration failed at ${pv.failureStage ?? 'an unknown stage'}: ${pv.error ?? 'Unknown error'}. The previous score is still shown.',
+          action: TextButton(
+            onPressed: s.canGeneratePreview ? s.generatePreview : null,
+            child: const Text('Retry'),
+          ),
         ),
       if (d != null && d.draftIncomplete)
         const _Banner(
-            key: ValueKey('preview-draft-banner'), color: Color(0xFFFFF8E1), text: PreviewDiagnostics.draftBanner),
+          key: ValueKey('preview-draft-banner'),
+          color: Color(0xFFFFF8E1),
+          text: PreviewDiagnostics.draftBanner,
+        ),
       if (d != null && d.emptyReason != null && scene != null)
-        _Banner(key: const ValueKey('preview-no-notes'), color: const Color(0xFFFFEBEE), text: d.emptyReason!),
+        _Banner(
+          key: const ValueKey('preview-no-notes'),
+          color: const Color(0xFFFFEBEE),
+          text: d.emptyReason!,
+        ),
       if (_showDiagnostics && (d != null || pv.error != null))
-        _Diagnostics(diagnostics: d, error: pv.error, onOmission: s.selectOmittedEvent),
+        _Diagnostics(
+          diagnostics: d,
+          error: pv.error,
+          onOmission: s.selectOmittedEvent,
+        ),
     ];
 
     Widget body;
     if (pv.status == PreviewStatus.failed && r == null) {
       body = _Centered(
-          icon: Icons.error_outline, title: 'The digital score could not be generated', detail: pv.error, error: true);
+        icon: Icons.error_outline,
+        title: 'The digital score could not be generated',
+        detail: pv.error,
+        error: true,
+      );
     } else if (r == null) {
       body = _Centered(
         icon: Icons.library_music_outlined,
@@ -489,99 +917,146 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         detail: pv.busy
             ? null
             : s.canGeneratePreview
-                ? 'Click “Generate Digital Score” to render the recognised notes and rests as notation.'
-                : 'Run the recognition through Step 16 (Duration), then generate the digital score.',
+            ? 'Click “Generate Digital Score” to render the recognised notes and rests as notation.'
+            : 'Run the recognition through Step 16 (Duration), then generate the digital score.',
       );
     } else if (d?.emptyReason != null && scene == null) {
-      body = _Centered(icon: Icons.music_off_outlined, title: 'Nothing to render', detail: d!.emptyReason);
+      body = _Centered(
+        icon: Icons.music_off_outlined,
+        title: 'Nothing to render',
+        detail: d!.emptyReason,
+      );
     } else if (scene == null) {
       body = _Centered(
-          icon: Icons.broken_image_outlined,
-          title: 'Rendered page ${pv.page} cannot be displayed',
-          detail: r.sceneError(pv.page),
-          error: true);
+        icon: Icons.broken_image_outlined,
+        title: 'Rendered page ${pv.page} cannot be displayed',
+        detail: r.sceneError(pv.page),
+        error: true,
+      );
     } else {
       final highlights = <RenderMapEntry>{
         ...s.renderedSelection.where((e) => e.renderedPage == pv.page),
         if (pv.selectedEntry case final e? when e.renderedPage == pv.page) e,
       };
-      final editing = s.canEditMusic;
+      final editing = s.canEditMusic && s.annotations.mode.allowsMusicInput;
       final overlay = editing ? _editOverlay(s, scene) : const _EditOverlay();
       final canvas = SizedBox(
         width: scene.width,
         height: scene.height,
         child: RepaintBoundary(
           child: CustomPaint(
-              painter: _ScorePainter(scene, highlights.toList(), theme.colorScheme.primary,
-                  overlay: overlay, rect: _rectStart == null ? null : Rect.fromPoints(_rectStart!, _rectEnd!))),
+            painter: _ScorePainter(
+              scene,
+              highlights.toList(),
+              theme.colorScheme.primary,
+              overlay: overlay,
+              rect: _rectStart == null
+                  ? null
+                  : Rect.fromPoints(_rectStart!, _rectEnd!),
+            ),
+          ),
         ),
       );
-      body = LayoutBuilder(builder: (context, box) {
-        _viewport = box.biggest;
-        return InteractiveViewer(
-          transformationController: _transform,
-          constrained: false,
-          minScale: 0.05,
-          maxScale: 20,
-          // Select and insert tools use one-finger drags; Pan (and pinch) move the view.
-          panEnabled: !editing || s.scoreEditor.tool == ScoreTool.pan,
-          boundaryMargin: const EdgeInsets.all(double.infinity),
-          child: editing
-              ? Listener(
-                  key: const ValueKey('preview-canvas'),
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: (e) => _pointerDown(s, e),
-                  onPointerMove: (e) => _pointerMove(s, e),
-                  onPointerHover: (e) => _pointerHover(s, e),
-                  onPointerUp: (e) => _pointerUp(s, e),
-                  onPointerCancel: (e) => _pointerCancel(s, e),
-                  child: MouseRegion(
-                    cursor: switch (s.scoreEditor.tool) {
-                      ScoreTool.pan => SystemMouseCursors.grab,
-                      ScoreTool.insertNote || ScoreTool.insertRest => SystemMouseCursors.precise,
-                      ScoreTool.select => s.scoreEditor.dragActive
-                          ? SystemMouseCursors.resizeUpDown
-                          : SystemMouseCursors.basic,
-                    },
-                    child: canvas,
-                  ),
-                )
-              : GestureDetector(
-                  key: const ValueKey('preview-canvas'),
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: (t) => s.selectRenderedEvent(pv.selectAt(t.localPosition.dx, t.localPosition.dy)),
-                  child: canvas,
-                ),
-        );
-      });
+      body = LayoutBuilder(
+        builder: (context, box) {
+          _viewport = box.biggest;
+          return InteractiveViewer(
+            transformationController: _transform,
+            constrained: false,
+            minScale: 0.05,
+            maxScale: 20,
+            // Select and insert tools use one-finger drags; Pan (and pinch) move the view.
+            panEnabled: s.annotations.mode == ScoreInteractionMode.read ||
+                (editing && s.scoreEditor.tool == ScoreTool.pan),
+            boundaryMargin: const EdgeInsets.all(double.infinity),
+            child: AnnotationSurface(
+              controller: s.annotations,
+              viewportTransform: _transform,
+              document: 'digital',
+              page: pv.page,
+              size: Size(scene.width, scene.height),
+              score: r.score,
+              slots: s.staffSlots(pv.page),
+              child: editing
+                ? Listener(
+                    key: const ValueKey('preview-canvas'),
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (e) => _pointerDown(s, e),
+                    onPointerMove: (e) => _pointerMove(s, e),
+                    onPointerHover: (e) => _pointerHover(s, e),
+                    onPointerUp: (e) => _pointerUp(s, e),
+                    onPointerCancel: (e) => _pointerCancel(s, e),
+                    child: MouseRegion(
+                      cursor: switch (s.scoreEditor.tool) {
+                        ScoreTool.pan => SystemMouseCursors.grab,
+                        ScoreTool.insertNote ||
+                        ScoreTool.insertRest => SystemMouseCursors.precise,
+                        ScoreTool.select =>
+                          s.scoreEditor.dragActive
+                              ? SystemMouseCursors.resizeUpDown
+                              : SystemMouseCursors.basic,
+                      },
+                      child: canvas,
+                    ),
+                  )
+                : s.annotations.mode == ScoreInteractionMode.read
+                ? canvas
+                : IgnorePointer(child: canvas),
+            ),
+          );
+        },
+      );
       if (editing) {
         body = Focus(
           focusNode: _focus,
           onKeyEvent: (_, e) => _key(s, e),
-          child: Row(children: [
-            Expanded(child: body),
-            MusicInspector(events: s.selectedMusicEvents),
-          ]),
+          child: Row(
+            children: [
+              Expanded(child: body),
+              MusicInspector(events: s.selectedMusicEvents),
+            ],
+          ),
         );
       }
     }
-    return Column(children: [
-      toolbar,
-      ?editToolbar,
-      if (s.canEditMusic && s.correctionMessage != null && r != null)
-        _Banner(
+    return Column(
+      children: [
+        toolbar,
+        AnnotationToolbar(
+          controller: s.annotations,
+          digital: true,
+          unresolved: unresolved,
+          onModeSelected: (mode) => _changeInteractionMode(s, mode),
+        ),
+        ?editToolbar,
+        if (s.canEditMusic && s.annotations.mode == ScoreInteractionMode.edit &&
+            s.correctionMessage != null && r != null)
+          _Banner(
             key: const ValueKey('edit-message'),
             color: const Color(0xFFF5F5F5),
-            text: s.correctionMessage!),
-      ...banners,
-      Expanded(child: ClipRect(child: Container(color: const Color(0xFFE0E0E0), child: body))),
-    ]);
+            text: s.correctionMessage!,
+          ),
+        ...banners,
+        Expanded(
+          child: ClipRect(
+            child: Container(color: const Color(0xFFE0E0E0), child: body),
+          ),
+        ),
+      ],
+    );
   }
 }
 
 /// One ghost note: proposed (drag) or to be inserted (insert tools).
 class _Ghost {
-  const _Ghost(this.slot, this.x, this.position, this.label, {this.valid = true, this.rest = false});
+  const _Ghost(
+    this.slot,
+    this.x,
+    this.position,
+    this.label, {
+    this.valid = true,
+    this.rest = false,
+  });
   final StaffSlot slot;
   final double x;
   final int position;
@@ -606,17 +1081,26 @@ _EditOverlay _editOverlay(AppState s, SvgScene scene) {
   final byId = {for (final e in s.musicEvents) e.id: e};
   if (ed.showEditColors) {
     for (final x in r.score.entries) {
-      if (x.renderedPage != pv.page || x.box == null || x.sourcePageIndex != s.currentPage) continue;
+      if (x.renderedPage != pv.page ||
+          x.box == null ||
+          x.sourcePageIndex != s.currentPage) {
+        continue;
+      }
       final ev = byId[x.sourceSymbolId];
       if (ev == null) continue;
       final color = ev.provenance == EventProvenance.inserted
           ? const Color(0xFF2E7D32)
           : ev.provenance == EventProvenance.corrected
-              ? const Color(0xFF1565C0)
-              : ev.unresolved
-                  ? const Color(0xFFC62828)
-                  : null;
-      if (color != null) marks.add((Rect.fromLTWH(x.box!.x, x.box!.y, x.box!.width, x.box!.height), color));
+          ? const Color(0xFF1565C0)
+          : ev.unresolved
+          ? const Color(0xFFC62828)
+          : null;
+      if (color != null) {
+        marks.add((
+          Rect.fromLTWH(x.box!.x, x.box!.y, x.box!.width, x.box!.height),
+          color,
+        ));
+      }
     }
   }
   final ghosts = <_Ghost>[];
@@ -629,22 +1113,47 @@ _EditOverlay _editOverlay(AppState s, SvgScene scene) {
         if (x.renderedPage != pv.page || x.box == null) continue;
         final slot = s.slotOfEntry(x);
         if (slot == null) continue;
-        ghosts.add(_Ghost(slot, x.box!.x + x.box!.width / 2, pos, p.names[id] ?? '', valid: p.valid));
+        ghosts.add(
+          _Ghost(
+            slot,
+            x.box!.x + x.box!.width / 2,
+            pos,
+            p.names[id] ?? '',
+            valid: p.valid,
+          ),
+        );
       }
     }
   }
   final g = ed.ghostSlot;
-  if (g != null && (ed.tool == ScoreTool.insertNote || ed.tool == ScoreTool.insertRest) && g.renderedPage == pv.page) {
+  if (g != null &&
+      (ed.tool == ScoreTool.insertNote || ed.tool == ScoreTool.insertRest) &&
+      g.renderedPage == pv.page) {
     final rest = ed.tool == ScoreTool.insertRest;
-    final ev = s.musicEvents.where((e) => e.staffIndex == g.staffIndex && e.measureId == g.measureId).firstOrNull;
-    final name = rest ? 'Rest' : pitchNameAt(ev?.clef, ed.ghostPosition) ?? 'Clef unknown: choose the pitch after inserting';
-    ghosts.add(_Ghost(g, ed.ghostX, rest ? 4 : ed.ghostPosition, name, rest: rest));
+    final ev = s.musicEvents
+        .where(
+          (e) => e.staffIndex == g.staffIndex && e.measureId == g.measureId,
+        )
+        .firstOrNull;
+    final name = rest
+        ? 'Rest'
+        : pitchNameAt(ev?.clef, ed.ghostPosition) ??
+              'Clef unknown: choose the pitch after inserting';
+    ghosts.add(
+      _Ghost(g, ed.ghostX, rest ? 4 : ed.ghostPosition, name, rest: rest),
+    );
   }
   return _EditOverlay(marks: marks, ghosts: ghosts);
 }
 
 class _ScorePainter extends CustomPainter {
-  _ScorePainter(this.scene, this.highlights, this.color, {this.overlay = const _EditOverlay(), this.rect});
+  _ScorePainter(
+    this.scene,
+    this.highlights,
+    this.color, {
+    this.overlay = const _EditOverlay(),
+    this.rect,
+  });
   final SvgScene scene;
   final List<RenderMapEntry> highlights;
   final Color color;
@@ -655,10 +1164,13 @@ class _ScorePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     paintSvgScene(canvas, scene);
     for (final (b, c) in overlay.marks) {
-      canvas.drawRect(b.inflate(1.5), Paint()
-        ..color = c
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1);
+      canvas.drawRect(
+        b.inflate(1.5),
+        Paint()
+          ..color = c
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
     }
     for (final g in overlay.ghosts) {
       final hs = g.slot.halfSpace;
@@ -670,18 +1182,43 @@ class _ScorePainter extends CustomPainter {
           ..strokeWidth = hs * 0.18;
         for (final lp in ledgerPositions(g.position)) {
           final ly = g.slot.yForPosition(lp);
-          canvas.drawLine(Offset(g.x - hs * 2, ly), Offset(g.x + hs * 2, ly), ledger);
+          canvas.drawLine(
+            Offset(g.x - hs * 2, ly),
+            Offset(g.x + hs * 2, ly),
+            ledger,
+          );
         }
         canvas.save();
         canvas.translate(g.x, y);
         canvas.rotate(-0.35);
-        canvas.drawOval(Rect.fromCenter(center: Offset.zero, width: hs * 2.6, height: hs * 1.8), Paint()..color = c);
+        canvas.drawOval(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: hs * 2.6,
+            height: hs * 1.8,
+          ),
+          Paint()..color = c,
+        );
         canvas.restore();
       } else {
-        canvas.drawRect(Rect.fromCenter(center: Offset(g.x, y), width: hs * 1.4, height: hs * 3), Paint()..color = c);
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: Offset(g.x, y),
+            width: hs * 1.4,
+            height: hs * 3,
+          ),
+          Paint()..color = c,
+        );
       }
       final tp = TextPainter(
-        text: TextSpan(text: g.label, style: TextStyle(fontSize: hs * 2.4, color: c, fontWeight: FontWeight.bold)),
+        text: TextSpan(
+          text: g.label,
+          style: TextStyle(
+            fontSize: hs * 2.4,
+            color: c,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, Offset(g.x + hs * 2.2, y - hs * 4));
@@ -689,10 +1226,13 @@ class _ScorePainter extends CustomPainter {
     }
     if (rect != null) {
       canvas.drawRect(rect!, Paint()..color = color.withValues(alpha: 0.08));
-      canvas.drawRect(rect!, Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1);
+      canvas.drawRect(
+        rect!,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
     }
     final fill = Paint()..color = color.withValues(alpha: 0.18);
     final stroke = Paint()
@@ -710,33 +1250,55 @@ class _ScorePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScorePainter old) =>
-      old.scene != scene || old.color != color || old.highlights.length != highlights.length ||
-      old.rect != rect || old.overlay.marks.length != overlay.marks.length ||
-      overlay.ghosts.isNotEmpty || old.overlay.ghosts.isNotEmpty ||
-      !Iterable.generate(highlights.length).every((i) => identical(old.highlights[i], highlights[i]));
+      old.scene != scene ||
+      old.color != color ||
+      old.highlights.length != highlights.length ||
+      old.rect != rect ||
+      old.overlay.marks.length != overlay.marks.length ||
+      overlay.ghosts.isNotEmpty ||
+      old.overlay.ghosts.isNotEmpty ||
+      !Iterable.generate(highlights.length)
+          .every((i) => identical(old.highlights[i], highlights[i]));
 }
 
 class _Banner extends StatelessWidget {
-  const _Banner({super.key, required this.color, required this.text, this.action});
+  const _Banner({
+    super.key,
+    required this.color,
+    required this.text,
+    this.action,
+  });
   final Color color;
   final String text;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) => Container(
-        color: color,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        child: Row(children: [
-          const Icon(Icons.warning_amber, size: 16, color: Color(0xFFE65100)),
-          const SizedBox(width: 6),
-          Expanded(child: Text(text, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.black87))),
-          ?action,
-        ]),
-      );
+    color: color,
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    child: Row(
+      children: [
+        const Icon(Icons.warning_amber, size: 16, color: Color(0xFFE65100)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Colors.black87),
+          ),
+        ),
+        ?action,
+      ],
+    ),
+  );
 }
 
 class _Diagnostics extends StatelessWidget {
-  const _Diagnostics({required this.diagnostics, required this.error, required this.onOmission});
+  const _Diagnostics({
+    required this.diagnostics,
+    required this.error,
+    required this.onOmission,
+  });
   final PreviewDiagnostics? diagnostics;
   final String? error;
   final void Function(PreviewOmission) onOmission;
@@ -756,15 +1318,26 @@ class _Diagnostics extends StatelessWidget {
           padding: const EdgeInsets.all(8),
           shrinkWrap: true,
           children: [
-            if (error != null) Text('Error: $error', style: TextStyle(color: theme.colorScheme.error)),
-            for (final l in d?.lines ?? const <String>[]) Text(l, style: theme.textTheme.bodySmall),
+            if (error != null)
+              Text(
+                'Error: $error',
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            for (final l in d?.lines ?? const <String>[])
+              Text(l, style: theme.textTheme.bodySmall),
             // Omission reasons, grouped; each entry selects its source symbol.
-            for (final g in (d?.omissions ?? const <OmissionCategory, List<PreviewOmission>>{}).entries)
+            for (final g
+                in (d?.omissions ??
+                        const <OmissionCategory, List<PreviewOmission>>{})
+                    .entries)
               ExpansionTile(
                 key: ValueKey('preview-omissions-${g.key.name}'),
                 dense: true,
                 tilePadding: EdgeInsets.zero,
-                title: Text('${g.key.label}: ${g.value.length} omitted', style: theme.textTheme.labelMedium),
+                title: Text(
+                  '${g.key.label}: ${g.value.length} omitted',
+                  style: theme.textTheme.labelMedium,
+                ),
                 children: [
                   for (final o in g.value.take(200))
                     InkWell(
@@ -780,15 +1353,30 @@ class _Diagnostics extends StatelessWidget {
                       ),
                     ),
                   if (g.value.length > 200)
-                    Text('… ${g.value.length - 200} more', style: theme.textTheme.bodySmall),
+                    Text(
+                      '… ${g.value.length - 200} more',
+                      style: theme.textTheme.bodySmall,
+                    ),
                 ],
               ),
             if (warnings.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text('${warnings.length} warning(s)', style: theme.textTheme.labelMedium),
+              Text(
+                '${warnings.length} warning(s)',
+                style: theme.textTheme.labelMedium,
+              ),
               for (final w in warnings.take(100))
-                Text('⚠ $w', style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFE65100))),
-              if (warnings.length > 100) Text('… ${warnings.length - 100} more', style: theme.textTheme.bodySmall),
+                Text(
+                  '⚠ $w',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: const Color(0xFFE65100),
+                  ),
+                ),
+              if (warnings.length > 100)
+                Text(
+                  '… ${warnings.length - 100} more',
+                  style: theme.textTheme.bodySmall,
+                ),
             ],
           ],
         ),
@@ -798,7 +1386,12 @@ class _Diagnostics extends StatelessWidget {
 }
 
 class _Centered extends StatelessWidget {
-  const _Centered({required this.icon, required this.title, this.detail, this.error = false});
+  const _Centered({
+    required this.icon,
+    required this.title,
+    this.detail,
+    this.error = false,
+  });
   final IconData icon;
   final String title;
   final String? detail;
@@ -810,15 +1403,32 @@ class _Centered extends StatelessWidget {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 40, color: error ? theme.colorScheme.error : theme.colorScheme.outline),
-          const SizedBox(height: 8),
-          Text(title, style: theme.textTheme.titleMedium, textAlign: TextAlign.center),
-          if (detail != null) ...[
-            const SizedBox(height: 6),
-            Text(detail!, style: theme.textTheme.bodySmall, textAlign: TextAlign.center),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 40,
+              color: error
+                  ? theme.colorScheme.error
+                  : theme.colorScheme.outline,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              style: theme.textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            if (detail != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                detail!,
+                style: theme.textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+            ],
           ],
-        ]),
+        ),
       ),
     );
   }

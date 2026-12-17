@@ -8,7 +8,10 @@ part of 'app_state.dart';
 extension MusicEditOps on AppState {
   /// Whether the current page can be edited musically (Step 16 completed).
   bool get canEditMusic =>
-      _engine != null && hasDocument && !running && current?.state(Stage.duration) == StageState.completed;
+      _engine != null &&
+      hasDocument &&
+      !running &&
+      current?.state(Stage.duration) == StageState.completed;
 
   /// Notes and rests of the current page as the engine lists them (cached
   /// per recognition revision).
@@ -18,13 +21,14 @@ extension MusicEditOps on AppState {
     final key = '$currentPage|$recognitionRevision';
     if (_musicEventsKey == key && _musicEvents != null) return _musicEvents!;
     try {
-      final events = parseMusicEvents(e.musicEdit(currentPage, MusicEditRequests.list()))
-        ..sort((a, b) {
-          final m = a.measureIndex.compareTo(b.measureIndex);
-          if (m != 0) return m;
-          final s = a.staffIndex.compareTo(b.staffIndex);
-          return s != 0 ? s : a.order.compareTo(b.order);
-        });
+      final events =
+          parseMusicEvents(e.musicEdit(currentPage, MusicEditRequests.list()))
+            ..sort((a, b) {
+              final m = a.measureIndex.compareTo(b.measureIndex);
+              if (m != 0) return m;
+              final s = a.staffIndex.compareTo(b.staffIndex);
+              return s != 0 ? s : a.order.compareTo(b.order);
+            });
       _musicEvents = events;
     } on EngineException catch (ex) {
       addLog(LogLevel.warning, 'music-edit', ex.message);
@@ -43,9 +47,9 @@ extension MusicEditOps on AppState {
 
   /// Selected notes and rests (the selection is shared with the page view).
   List<EditableEvent> get selectedMusicEvents => [
-        for (final e in musicEvents)
-          if (selection.contains(e.id)) e
-      ];
+    for (final e in musicEvents)
+      if (selection.contains(e.id)) e,
+  ];
 
   /// Staff geometry of rendered page [renderedPage] with the native staff
   /// and measure each rendered staff shows.
@@ -60,7 +64,11 @@ extension MusicEditOps on AppState {
     }
     final byKey = <String, PreviewMeasure>{
       for (final m in measures)
-        if (!m.padding && m.pageIndex != null && m.staffIndex != null && m.measureId != null) '${m.part}#${m.number}': m
+        if (!m.padding &&
+            m.pageIndex != null &&
+            m.staffIndex != null &&
+            m.measureId != null)
+          '${m.part}#${m.number}': m,
     };
     final number = RegExp(r'-m(\d+)$');
     return [
@@ -87,9 +95,19 @@ extension MusicEditOps on AppState {
     if (b == null) return null;
     final cx = b.x + b.width / 2, cy = b.y + b.height / 2;
     for (final s in staffSlots(e.renderedPage)) {
-      if (s.staffIndex == e.staffIndex && s.measureId == e.measureId && s.containsX(cx)) return s;
+      if (s.staffIndex == e.staffIndex &&
+          s.measureId == e.measureId &&
+          s.containsX(cx)) {
+        return s;
+      }
     }
-    return slotAt(staffSlots(e.renderedPage), e.renderedPage, cx, cy, reach: 12);
+    return slotAt(
+      staffSlots(e.renderedPage),
+      e.renderedPage,
+      cx,
+      cy,
+      reach: 12,
+    );
   }
 
   // --- selection from the digital score ----------------------------------------
@@ -97,8 +115,14 @@ extension MusicEditOps on AppState {
   /// Click on a rendered event: plain, Ctrl (toggle) or Shift (range).
   void clickScoreEvent(String id, {bool toggle = false, bool range = false}) {
     final ordered = [for (final e in musicEvents) e.id];
-    final next = ScoreSelection.click(selection, id, ordered,
-        toggle: toggle, range: range, anchor: scoreEditor.anchor);
+    final next = ScoreSelection.click(
+      selection,
+      id,
+      ordered,
+      toggle: toggle,
+      range: range,
+      anchor: scoreEditor.anchor,
+    );
     if (!range) scoreEditor.anchor = id;
     if (next.length == 1 && !toggle && !range) {
       select(id);
@@ -107,7 +131,8 @@ extension MusicEditOps on AppState {
     }
   }
 
-  void selectAllMusicEvents() => selectMany([for (final e in musicEvents) e.id]);
+  void selectAllMusicEvents() =>
+      selectMany([for (final e in musicEvents) e.id]);
 
   // --- edits ---------------------------------------------------------------------
 
@@ -115,7 +140,9 @@ extension MusicEditOps on AppState {
   /// accepted, else the engine's reason.
   String? validateMusicEdit(Map<String, dynamic> request) {
     final e = _engine;
-    if (e == null || !canEditMusic) return 'Musical editing needs Step 16 (Duration) on this page.';
+    if (e == null || !canEditMusic) {
+      return 'Musical editing needs Step 16 (Duration) on this page.';
+    }
     try {
       e.musicEdit(currentPage, MusicEditRequests.validateOnly(request));
       return null;
@@ -129,7 +156,10 @@ extension MusicEditOps on AppState {
   MusicEditResult? musicEdit(Map<String, dynamic> request) {
     final e = _engine;
     if (e == null || !canEditMusic || correctionBusy) {
-      _feedback('Musical editing needs Step 16 (Duration) on this page and no running recognition.', error: true);
+      _feedback(
+        'Musical editing needs Step 16 (Duration) on this page and no running recognition.',
+        error: true,
+      );
       notifyListeners();
       return null;
     }
@@ -145,7 +175,13 @@ extension MusicEditOps on AppState {
       } else {
         selection.removeWhere((id) => result.deleted.contains(id));
       }
-      _feedback(result.warnings.isEmpty ? result.label : '${result.label} — ${result.warnings.join('; ')}');
+      _feedback(
+        result.warnings.isEmpty
+            ? result.label
+            : '${result.label} — ${result.warnings.join('; ')}',
+      );
+      if (result.clipboard != null) scoreEditor.setClipboard(result.clipboard!);
+      scoreEditor.history.push(MusicHistoryEntry(result.label, page: page));
       _scheduleScoreRegeneration();
       return result;
     } on EngineException catch (ex) {
@@ -158,15 +194,208 @@ extension MusicEditOps on AppState {
 
   /// Undo / redo of the page's last correction, then regeneration.
   void undoMusicEdit() {
+    final entry = scoreEditor.history.undo();
+    if (entry is LayoutHistoryEntry) {
+      _applyLayout(entry.before);
+      _feedback('Undone: ${entry.label}');
+      notifyListeners();
+      return;
+    }
+    if (entry is MusicHistoryEntry && entry.page != currentPage) goToPage(entry.page);
     undoCorrection();
     _musicEventsKey = null;
     _scheduleScoreRegeneration();
   }
 
   void redoMusicEdit() {
+    final entry = scoreEditor.history.redo();
+    if (entry is LayoutHistoryEntry) {
+      _applyLayout(entry.after);
+      _feedback('Redone: ${entry.label}');
+      notifyListeners();
+      return;
+    }
+    if (entry is MusicHistoryEntry && entry.page != currentPage) goToPage(entry.page);
     redoCorrection();
     _musicEventsKey = null;
     _scheduleScoreRegeneration();
+  }
+
+  // --- Step 16.7: clipboard ------------------------------------------------------
+
+  /// Copies the selected notes and rests (structured data; no history entry).
+  /// [append] adds them to the clipboard (e.g. from another scanned page).
+  bool copySelection({bool append = false}) {
+    final e = _engine;
+    final ids = _selectedIds;
+    if (e == null || !canEditMusic || ids.isEmpty) {
+      _feedback('Select notes or rests to copy.', error: true);
+      notifyListeners();
+      return false;
+    }
+    try {
+      final clip = MusicClipboard.fromJson(e.musicEdit(currentPage, ClipboardOps.copy(ids)));
+      if (clip == null) throw EngineException(0, 'the engine returned no clipboard');
+      scoreEditor.setClipboard(clip, append: append);
+      _feedback('${append ? 'Added to the clipboard' : 'Copied'}: ${clip.summary}'
+          '${append ? ' (clipboard: ${scoreEditor.clipboard!.summary})' : ''}.');
+      return true;
+    } on EngineException catch (ex) {
+      _feedback(ex.message, error: true);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// Cut: the clipboard is created first, then the events are deleted (one
+  /// undo step).
+  MusicEditResult? cutSelection() =>
+      _selectedIds.isEmpty ? null : musicEdit(ClipboardOps.cut(_selectedIds));
+
+  /// Duplicate: independent copies right after the selected passage.
+  MusicEditResult? duplicateSelection() =>
+      _selectedIds.isEmpty ? null : musicEdit(ClipboardOps.duplicate(_selectedIds));
+
+  /// The paste request for a destination click at x in [slot].
+  Map<String, dynamic>? pasteRequestAt(StaffSlot slot, double x,
+      {({String step, int octave, int alter})? atPitch, bool validateOnly = false}) {
+    final clip = scoreEditor.clipboard;
+    if (clip == null) return null;
+    final r = preview.result;
+    final xs = <(String, double)>[
+      for (final e in r?.score.entries ?? const <RenderMapEntry>[])
+        if (e.renderedPage == slot.renderedPage &&
+            e.sourcePageIndex == slot.sourcePage &&
+            e.staffIndex == slot.staffIndex &&
+            e.measureId == slot.measureId &&
+            e.box != null)
+          (e.sourceSymbolId, e.box!.x + e.box!.width / 2),
+    ];
+    final a = insertionAnchor(xs, x);
+    return clip.pasteRequest(
+      mode: PasteMode.insert,
+      staff: slot.staffIndex,
+      measureId: slot.measureId,
+      after: a.after,
+      before: a.before,
+      position: a.after == null && a.before == null ? 'start' : null,
+      atPitch: atPitch,
+      validateOnly: validateOnly,
+    );
+  }
+
+  /// Checks a destination without changing anything (null: valid).
+  String? validatePasteAt(StaffSlot slot, double x) {
+    final e = _engine;
+    if (e == null || slot.sourcePage != currentPage) return null;
+    final req = pasteRequestAt(slot, x, atPitch: scoreEditor.pasteAtPitch, validateOnly: true);
+    if (req == null) return 'The clipboard is empty.';
+    try {
+      e.musicEdit(currentPage, req);
+      return null;
+    } on EngineException catch (ex) {
+      return ex.message;
+    }
+  }
+
+  /// Paste Insert at a destination (one undo step); selects the new events.
+  MusicEditResult? pasteAt(StaffSlot slot, double x, {({String step, int octave, int alter})? atPitch}) {
+    if (slot.sourcePage != currentPage) goToPage(slot.sourcePage);
+    final req = pasteRequestAt(slot, x, atPitch: atPitch ?? scoreEditor.pasteAtPitch);
+    scoreEditor.cancelPaste();
+    if (req == null) return null;
+    return musicEdit(req);
+  }
+
+  /// Paste Replace: the selected events are replaced by the clipboard (one
+  /// undo step). [validateOnly] checks first.
+  MusicEditResult? pasteReplaceSelection({bool validateOnly = false}) {
+    final clip = scoreEditor.clipboard;
+    if (clip == null || _selectedIds.isEmpty) {
+      _feedback('Select the notes or rests to replace, then paste.', error: true);
+      notifyListeners();
+      return null;
+    }
+    return musicEdit(clip.pasteRequest(mode: PasteMode.replace, replace: _selectedIds, validateOnly: validateOnly));
+  }
+
+  /// Ctrl+V / Paste button: Insert mode starts choosing a destination;
+  /// Replace mode replaces the selection.
+  void pasteCommand() {
+    if (!scoreEditor.canPaste) {
+      _feedback('The clipboard is empty: copy notes or rests first.', error: true);
+      notifyListeners();
+      return;
+    }
+    if (scoreEditor.pasteMode == PasteMode.replace) {
+      pasteReplaceSelection();
+    } else {
+      scoreEditor.startPastePlacement();
+    }
+  }
+
+  ScoreLayoutConfig get scoreLayout => preview.config.layout;
+
+  void _applyLayout(ScoreLayoutConfig config) {
+    preview.setConfig(preview.config.copyWith(layout: config));
+    dirty = true;
+    if (preview.result != null && !preview.busy) unawaited(generatePreview());
+    if (preview.busy) _scheduleScoreRegeneration();
+  }
+
+  /// Presentation settings only; no native musical event is changed.
+  bool setScoreLayout(ScoreLayoutConfig config, String label) {
+    final problem = config.validate();
+    if (problem != null) {
+      _feedback(problem, error: true);
+      notifyListeners();
+      return false;
+    }
+    final before = scoreLayout;
+    if (before == config) return true;
+    scoreEditor.history.push(LayoutHistoryEntry(before, config, label));
+    _applyLayout(config);
+    _feedback('$label (layout only; the music is unchanged).');
+    notifyListeners();
+    return true;
+  }
+
+  List<List<String>> get renderedSystemKeys {
+    final result = preview.result;
+    if (result == null) return const [];
+    final byColumn = <int, String>{};
+    final number = RegExp(r'-m(\d+)$');
+    for (final measure in result.export?.measures ?? const <PreviewMeasure>[]) {
+      final column = number.firstMatch(measure.musicXmlId);
+      if (column == null || measure.pageIndex == null || measure.measureId == null) continue;
+      byColumn.putIfAbsent(int.parse(column.group(1)!),
+          () => measureLayoutKey(measure.pageIndex!, measure.measureId!));
+    }
+    return [for (final system in result.score.layout.systems)
+      [for (final column in system.measures) ?byColumn[column]]];
+  }
+
+  void startSystemAtLayoutMeasure() {
+    final key = scoreEditor.layoutMeasure;
+    if (key != null) setScoreLayout(scoreLayout.withBreak(key), 'Start a new system at the selected measure');
+  }
+
+  void removeBreakAtLayoutMeasure() {
+    final key = scoreEditor.layoutMeasure;
+    if (key != null) setScoreLayout(scoreLayout.withoutBreak(key), 'Remove the system break');
+  }
+
+  void moveLayoutMeasureToNextSystem() {
+    final key = scoreEditor.layoutMeasure;
+    if (key != null) setScoreLayout(scoreLayout.moveToNextSystem(key, renderedSystemKeys),
+        'Move the measure to the next system');
+  }
+
+  void moveLayoutMeasureToPreviousSystem() {
+    final key = scoreEditor.layoutMeasure;
+    if (key != null) setScoreLayout(scoreLayout.moveToPreviousSystem(key, renderedSystemKeys),
+        'Move the measure to the previous system');
   }
 
   /// Debounced regeneration after an edit; a render that finishes after a
@@ -178,53 +407,96 @@ extension MusicEditOps on AppState {
       if (_disposed) return;
       if (preview.busy || running) {
         _scheduleScoreRegeneration();
-      } else if (preview.outdated || preview.result?.sourceRevision != recognitionRevision) {
+      } else if (preview.outdated ||
+          preview.settingsChanged ||
+          preview.result?.sourceRevision != recognitionRevision) {
         unawaited(generatePreview());
       }
     });
   }
 
   List<String> get _selectedIds => [for (final e in selectedMusicEvents) e.id];
-  List<String> get _selectedNoteIds => [for (final e in selectedMusicEvents) if (e.isNote) e.id];
+  List<String> get _selectedNoteIds => [
+    for (final e in selectedMusicEvents)
+      if (e.isNote) e.id,
+  ];
 
   bool get hasMusicSelection => selectedMusicEvents.isNotEmpty;
   bool get hasNoteSelection => _selectedNoteIds.isNotEmpty;
 
-  MusicEditResult? deleteSelectedEvents() =>
-      _selectedIds.isEmpty ? null : musicEdit(MusicEditRequests.delete(_selectedIds));
+  MusicEditResult? deleteSelectedEvents() => _selectedIds.isEmpty
+      ? null
+      : musicEdit(MusicEditRequests.delete(_selectedIds));
 
   MusicEditResult? moveSelectedDiatonic(int steps) => _selectedNoteIds.isEmpty
       ? null
-      : musicEdit(MusicEditRequests.moveDiatonic(_selectedNoteIds, steps,
-          keepAccidental: scoreEditor.keepAccidentalOnMove));
+      : musicEdit(
+          MusicEditRequests.moveDiatonic(
+            _selectedNoteIds,
+            steps,
+            keepAccidental: scoreEditor.keepAccidentalOnMove,
+          ),
+        );
 
   MusicEditResult? moveSelectedSemitones(int semitones) =>
-      _selectedNoteIds.isEmpty ? null : musicEdit(MusicEditRequests.moveSemitones(_selectedNoteIds, semitones));
+      _selectedNoteIds.isEmpty
+      ? null
+      : musicEdit(MusicEditRequests.moveSemitones(_selectedNoteIds, semitones));
 
-  MusicEditResult? moveSelectedOctaves(int octaves) =>
-      _selectedNoteIds.isEmpty ? null : musicEdit(MusicEditRequests.moveOctaves(_selectedNoteIds, octaves));
+  MusicEditResult? moveSelectedOctaves(int octaves) => _selectedNoteIds.isEmpty
+      ? null
+      : musicEdit(MusicEditRequests.moveOctaves(_selectedNoteIds, octaves));
 
   MusicEditResult? setSelectedAccidental(AccidentalChoice a) =>
-      _selectedNoteIds.isEmpty ? null : musicEdit(MusicEditRequests.setAccidental(_selectedNoteIds, a));
+      _selectedNoteIds.isEmpty
+      ? null
+      : musicEdit(MusicEditRequests.setAccidental(_selectedNoteIds, a));
 
-  MusicEditResult? setSelectedPitch(String step, int octave, AccidentalChoice a) =>
-      _selectedNoteIds.isEmpty ? null : musicEdit(MusicEditRequests.setPitch(_selectedNoteIds, step, octave, a));
+  MusicEditResult? setSelectedPitch(
+    String step,
+    int octave,
+    AccidentalChoice a,
+  ) => _selectedNoteIds.isEmpty
+      ? null
+      : musicEdit(
+          MusicEditRequests.setPitch(_selectedNoteIds, step, octave, a),
+        );
 
-  MusicEditResult? setSelectedDuration({String? type, int? dots, int? tupletActual, int? tupletNormal, bool clearTuplet = false}) =>
-      _selectedIds.isEmpty
-          ? null
-          : musicEdit(MusicEditRequests.setDuration(_selectedIds,
-              type: type, dots: dots, tupletActual: tupletActual, tupletNormal: tupletNormal, clearTuplet: clearTuplet));
+  MusicEditResult? setSelectedDuration({
+    String? type,
+    int? dots,
+    int? tupletActual,
+    int? tupletNormal,
+    bool clearTuplet = false,
+  }) => _selectedIds.isEmpty
+      ? null
+      : musicEdit(
+          MusicEditRequests.setDuration(
+            _selectedIds,
+            type: type,
+            dots: dots,
+            tupletActual: tupletActual,
+            tupletNormal: tupletNormal,
+            clearTuplet: clearTuplet,
+          ),
+        );
 
-  MusicEditResult? verifySelectedEvents() =>
-      _selectedIds.isEmpty ? null : musicEdit(MusicEditRequests.verify(_selectedIds));
+  MusicEditResult? verifySelectedEvents() => _selectedIds.isEmpty
+      ? null
+      : musicEdit(MusicEditRequests.verify(_selectedIds));
 
   /// Restores the automatic reading of recognised events (inserted events
   /// have none and are skipped).
   MusicEditResult? restoreSelectedEvents() {
-    final ids = [for (final e in selectedMusicEvents) if (e.provenance != EventProvenance.inserted) e.id];
+    final ids = [
+      for (final e in selectedMusicEvents)
+        if (e.provenance != EventProvenance.inserted) e.id,
+    ];
     if (ids.isEmpty) {
-      _feedback('Inserted events have no automatic recognition to restore.', error: true);
+      _feedback(
+        'Inserted events have no automatic recognition to restore.',
+        error: true,
+      );
       notifyListeners();
       return null;
     }
@@ -248,7 +520,10 @@ extension MusicEditOps on AppState {
 
   /// Replaces the single selected event with the current tool settings
   /// (note at [position], or a rest when [rest]).
-  MusicEditResult? replaceSelectedEvent({required bool rest, int position = 4}) {
+  MusicEditResult? replaceSelectedEvent({
+    required bool rest,
+    int position = 4,
+  }) {
     final sel = selectedMusicEvents;
     if (sel.length != 1) {
       _feedback('Select one note or rest to replace it.', error: true);
@@ -258,19 +533,35 @@ extension MusicEditOps on AppState {
     final ed = scoreEditor;
     final e = sel.single;
     return rest
-        ? musicEdit(MusicEditRequests.replaceWithRest(e.id, type: ed.durationType, dots: ed.dots))
-        : musicEdit(MusicEditRequests.replaceWithNote(e.id,
-            position: e.isNote ? (e.position ?? position) : position,
-            type: ed.durationType,
-            dots: ed.dots,
-            accidental: ed.accidental));
+        ? musicEdit(
+            MusicEditRequests.replaceWithRest(
+              e.id,
+              type: ed.durationType,
+              dots: ed.dots,
+            ),
+          )
+        : musicEdit(
+            MusicEditRequests.replaceWithNote(
+              e.id,
+              position: e.isNote ? (e.position ?? position) : position,
+              type: ed.durationType,
+              dots: ed.dots,
+              accidental: ed.accidental,
+            ),
+          );
   }
 
-  MusicEditResult? resetMusicEdits() => musicEdit(MusicEditRequests.resetEdits());
+  MusicEditResult? resetMusicEdits() =>
+      musicEdit(MusicEditRequests.resetEdits());
 
   /// Insert tools: a note (or rest) at rendered x in [slot], at staff
   /// [position], ordered after the event left of x.
-  MusicEditResult? insertAt(StaffSlot slot, double x, int position, {required bool rest}) {
+  MusicEditResult? insertAt(
+    StaffSlot slot,
+    double x,
+    int position, {
+    required bool rest,
+  }) {
     if (slot.sourcePage != currentPage) goToPage(slot.sourcePage);
     final r = preview.result;
     final xs = <(String, double)>[
@@ -284,30 +575,39 @@ extension MusicEditOps on AppState {
     ];
     final a = insertionAnchor(xs, x);
     final ed = scoreEditor;
-    return musicEdit(rest
-        ? MusicEditRequests.insertRest(
-            staff: slot.staffIndex,
-            measureId: slot.measureId,
-            type: ed.durationType,
-            dots: ed.dots,
-            fullMeasure: ed.fullMeasureRest,
-            after: a.after,
-            before: a.before)
-        : MusicEditRequests.insertNote(
-            staff: slot.staffIndex,
-            measureId: slot.measureId,
-            position: position,
-            type: ed.durationType,
-            dots: ed.dots,
-            accidental: ed.accidental,
-            after: a.after,
-            before: a.before));
+    return musicEdit(
+      rest
+          ? MusicEditRequests.insertRest(
+              staff: slot.staffIndex,
+              measureId: slot.measureId,
+              type: ed.durationType,
+              dots: ed.dots,
+              fullMeasure: ed.fullMeasureRest,
+              after: a.after,
+              before: a.before,
+            )
+          : MusicEditRequests.insertNote(
+              staff: slot.staffIndex,
+              measureId: slot.measureId,
+              position: position,
+              type: ed.durationType,
+              dots: ed.dots,
+              accidental: ed.accidental,
+              after: a.after,
+              before: a.before,
+            ),
+    );
   }
 
   /// Commits a drag: one transaction for every dragged note.
   MusicEditResult? commitDrag(DragProposal p) {
-    final result = musicEdit(MusicEditRequests.moveDiatonic(p.ids, p.steps,
-        keepAccidental: scoreEditor.keepAccidentalOnMove));
+    final result = musicEdit(
+      MusicEditRequests.moveDiatonic(
+        p.ids,
+        p.steps,
+        keepAccidental: scoreEditor.keepAccidentalOnMove,
+      ),
+    );
     scoreEditor.committed();
     return result;
   }

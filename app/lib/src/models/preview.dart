@@ -2,6 +2,9 @@
 // the engine's JSON: the MusicXML, its source map and its export report are
 // generated natively; nothing is computed here.
 
+import 'score_layout.dart';
+export 'score_layout.dart';
+
 /// One rendered note or rest and the native objects it comes from.
 class PreviewEvent {
   const PreviewEvent({
@@ -203,6 +206,7 @@ class RenderConfig {
     this.font = 'Leipzig',
     this.omissionMarks = false,
     this.colorProvisional = true,
+    this.layout = ScoreLayoutConfig.automatic,
   });
 
   final String policy; // draft | strict
@@ -223,8 +227,9 @@ class RenderConfig {
 
   /// Draft: colour provisional events; off gives a clean black score.
   final bool colorProvisional;
+  final ScoreLayoutConfig layout;
 
-  RenderConfig copyWith({String? policy, bool? omissionMarks, bool? colorProvisional}) => RenderConfig(
+  RenderConfig copyWith({String? policy, bool? omissionMarks, bool? colorProvisional, ScoreLayoutConfig? layout}) => RenderConfig(
         policy: policy ?? this.policy,
         title: title,
         pageWidth: pageWidth,
@@ -237,11 +242,14 @@ class RenderConfig {
         font: font,
         omissionMarks: omissionMarks ?? this.omissionMarks,
         colorProvisional: colorProvisional ?? this.colorProvisional,
+        layout: layout ?? this.layout,
       );
 
   /// Null when valid, otherwise the reason (same bounds as the engine).
   String? validate() {
     if (policy != 'draft' && policy != 'strict') return 'policy must be draft or strict';
+    final layoutError = layout.validate();
+    if (layoutError != null) return layoutError;
     if (pageWidth < 100 || pageWidth > 100000) return 'page width must be 100..100000';
     if (pageHeight < 100 || pageHeight > 60000) return 'page height must be 100..60000';
     if (scale < 1 || scale > 1000) return 'scale must be 1..1000';
@@ -268,6 +276,7 @@ class RenderConfig {
     'font': font,
     'omission_marks': omissionMarks,
     'color_provisional': colorProvisional,
+    'layout': ?layout.toRequest(),
   };
 }
 
@@ -397,6 +406,7 @@ class RenderedScore {
     required this.renderWarnings,
     required this.errors,
     required this.unsupported,
+    this.layout = const RenderedLayout(),
   });
 
   static RenderedScore? fromJson(Map<String, dynamic>? j) {
@@ -427,6 +437,7 @@ class RenderedScore {
       renderWarnings: _strings(report['render_warnings']),
       errors: _strings(report['errors']),
       unsupported: _strings(report['unsupported_content']),
+      layout: RenderedLayout.fromReport(report),
     );
   }
 
@@ -446,6 +457,7 @@ class RenderedScore {
   final List<String> renderWarnings;
   final List<String> errors;
   final List<String> unsupported;
+  final RenderedLayout layout;
 
   bool get hasNotation => status == 'rendered' && pages.isNotEmpty && (mappedNotes + mappedRests) > 0;
 

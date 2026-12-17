@@ -445,7 +445,32 @@ NS_API ns_status ns_session_duration_correction(ns_session* session, int32_t pag
    Nothing is guessed: an unknown clef or key asks for an explicit pitch or
    accidental. *result_json (may be NULL): navasync.music_edit/1 {op, label,
    created, changed, deleted, warnings, validated_only}. Free with
-   ns_string_free. */
+   ns_string_free.
+   Step 16.7 (additive, ABI unchanged) — musical clipboard:
+     copy {events} → navasync.music_clipboard/1 {format, source_page,
+         counts {notes, rests, measures, staves}, events: [{kind, step,
+         octave, alter, written_accidental, type, dots, tuplet, full_measure,
+         measure_index (relative ordering across measures), staff_in_system,
+         page, x, chord (group number or null)}]}. No ids, image boxes or
+         confidences; nothing changes and no history entry is created.
+         Multi-measure rests and notes without pitch or duration are refused;
+     cut {events} → one step: the clipboard is built, then the events are
+         deleted; the result has "clipboard";
+     paste {clipboard, mode: insert (default) | replace, destination {staff,
+         measure_id, after | before: id | position: start | end} (insert),
+         replace: [ids] (replace; the passage takes the place of the first
+         replaced event), at_pitch {step, octave, alter} (optional: the first
+         copied note lands there, the others keep their intervals)} → new
+         inserted events "E..." (pitch, written accidental, duration,
+         chord groups remapped); relative measures and staves are kept and
+         must exist at the destination. The result adds "diagnostics":
+         [{measure_id, staff_index, measure_index, status, message}] for the
+         affected staff-measures (never fixed automatically);
+     duplicate {events, destination (optional; default after the last
+         selected event)} → like copy + paste;
+     validate_clipboard {clipboard}.
+   Pitch is absolute (C4 stays C4 in any clef); no onsets or voices are
+   invented. */
 NS_API ns_status ns_session_music_edit(ns_session* session, int32_t page, const char* request_json,
                                        char** result_json);
 
@@ -476,7 +501,17 @@ NS_API ns_status ns_session_recalculate_durations(ns_session* session, int32_t p
    "complete" | "partial" | "empty", "musicxml": "<?xml ...", "source_map":
    navasync.preview_source_map/1 (MusicXML id → note / rest / notehead,
    page, system, staff, measure ids), "report": navasync.preview_export_report/1};
-   free it with ns_string_free. */
+   free it with ns_string_free.
+   Step 16.7 (additive): "layout": {"measures_per_system": 0 (automatic) |
+   1..64, "breaks": ["p<page>:<measure id>", ...] (a system starts there),
+   "system_overrides": {"p<page>:<measure id>": n} (a system starting at that
+   measure holds n measures), "measure_numbers": true | false}. Precedence:
+   manual break > override > measures_per_system > automatic. Written as
+   MusicXML <print new-system="yes"/> (replacing the scanned system breaks
+   when a fixed layout or breaks are requested) and <measure-numbering>; the
+   musical content is unchanged. The report gains "layout" {mode,
+   measures_per_system, measure_numbers, manual_breaks,
+   requested_system_starts (1-based columns)}. Invalid layouts are refused. */
 NS_API ns_status ns_session_preview_musicxml(ns_session* session, int32_t page, const char* request_json,
                                              char** result_json);
 
@@ -503,7 +538,15 @@ NS_API ns_status ns_session_export_preview(ns_session* session, int32_t page, co
     navasync.preview_render_report/1}. "empty": nothing was exported (e.g. a
    strict export without events), no pages. NS_ERR_UNSUPPORTED when the
    engine was built without a renderer; NS_ERR_IO when its resources (fonts)
-   are missing; NS_ERR_INVALID_ARGUMENT for invalid options. */
+   are missing; NS_ERR_INVALID_ARGUMENT for invalid options. 
+   Step 16.7: with a "layout" the renderer honours the encoded system
+   breaks; when a fixed number of measures per system does not fit, the
+   layout page is widened (up to 2x, in steps of 5/4) rather than the music
+   changed ("layout": {"fit": "none"} disables this). The report gains
+   "systems": [{page, measures: [columns]}] and "layout": {breaks,
+   page_width, requested_page_width, page_width_adjusted,
+   requested_system_starts, actual_system_starts, requested_exact,
+   requested_achieved}. */
 NS_API ns_status ns_session_render_preview(ns_session* session, int32_t page, const char* request_json,
                                            char** result_json);
 /* Pages of the last render; -1 when nothing was rendered. */

@@ -1825,3 +1825,347 @@ TEST_F(CApi, MusicEditingSequenceHistoryPersistenceAndRerun) {
   edit(R"({"op":"reset_edits","confirm":true})");
   for (const auto& e : events()) EXPECT_NE(e["provenance"].asString(), "inserted");
 }
+
+// Step 16.7 fixture: one two-staff system (treble + bass in F major on the
+// lower staff), two measures, a chord and a rest.
+namespace {
+std::string clipboardPage(const fs::path& dir) {
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 20;
+  LabeledScoreBuilder b(navasync::test::pageOptions(d, 2));
+  b.barline(0, 90, 0, 2);
+  b.clef(0, 110, "treble");
+  b.clef(1, 110, "bass");
+  b.markKeySignature(b.flat(0, 110 + 2 * d + d / 2, 4));  // Bb (F major)
+  b.markKeySignature(b.flat(1, 110 + 3 * d + d / 2, 6));
+  b.timeSignature(0, 110 + 6 * d, 4, 4);
+  b.timeSignature(1, 110 + 6 * d, 4, 4);
+  b.note(0, 110 + 10 * d, 4, "filled", 1);          // B4
+  b.note(0, 110 + 13 * d, 2, "filled", 1);          // D5
+  b.chord(0, 110 + 17 * d, {4, 6}, "half", 1);      // G4 + B4 (one stem)
+  b.note(1, 110 + 10 * d, 4, "half", -1);           // D3
+  b.note(1, 110 + 15 * d, 6, "half", -1);           // Bb2 (key)
+  b.barline(0, 110 + 22 * d, 0, 2);
+  b.note(0, 110 + 26 * d, 5, "half", 1);            // A4
+  b.rest(0, 110 + 31 * d, "half");
+  b.rest(1, 110 + 28 * d, "whole");
+  b.barline(0, 110 + 36 * d, 0, 2);
+  const auto page = b.finish();
+  const fs::path file = dir / "clipboard.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  return file.string();
+}
+}  // namespace
+
+// Step 16.7: copy, paste (insert / replace, other measure, other staff and
+// clef, chords, passages over two staves), cut, duplicate, Paste at Pitch,
+// refusals, new ids, undo/redo, persistence and rerun protection.
+TEST_F(CApi, MusicalClipboardCopyPasteCutDuplicate) {
+  ASSERT_EQ(ns_session_open(s_, clipboardPage(dir_).c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  auto edit = [&](const std::string& req, ns_status expected = NS_OK) {
+    char* r = nullptr;
+    const ns_status st = ns_session_music_edit(s_, 0, req.c_str(), &r);
+    EXPECT_EQ(st, expected) << req << ": " << lastError();
+    auto doc = navasync::parseJson(st == NS_OK ? takeString(r) : std::string("{}"));
+    return doc ? *doc : navasync::JsonValue{};
+  };
+  auto editText = [&](const std::string& req) {
+    char* r = nullptr;
+    EXPECT_EQ(ns_session_music_edit(s_, 0, req.c_str(), &r), NS_OK) << req << ": " << lastError();
+    return takeString(r);
+  };
+  auto clipboardOf = [](const std::string& cutResult) {  // last member of the cut result
+    const auto k = cutResult.find("\"clipboard\":");
+    return k == std::string::npos ? std::string() : cutResult.substr(k + 12, cutResult.size() - k - 13);
+  };
+  auto events = [&] {
+    std::map<std::string, navasync::JsonValue> m;
+    const auto doc = edit(R"({"op":"list"})");
+    for (const auto& e : doc["events"].items()) m[e["id"].asString()] = e;
+    return m;
+  };
+  auto musicxml = [&] {
+    char* r = nullptr;
+    EXPECT_EQ(ns_session_preview_musicxml(s_, 0, R"({"policy":"draft"})", &r), NS_OK) << lastError();
+    auto doc = navasync::parseJson(takeString(r));
+    return doc ? (*doc)["musicxml"].asString() : std::string();
+  };
+  auto first = [](const navasync::JsonValue& r, const char* key) { return r[key].items().at(0).asString(); };
+  auto ev = events();
+  // Recognised: treble B4 (Bb4 in F), D5, chord G4+B4; bass D3, Bb2; then A4,
+  // rests.
+  std::string b4, d5, chordLow, chordHigh, d3, bb2, a4, restTop;
+  for (const auto& [id, e] : ev) {
+    const std::string n = e["name"].asString();
+    const int staff = e["staff_index"].asInt();
+    if (e["kind"].asString() == "rest") {
+      if (staff == 0) restTop = id;
+      continue;
+    }
+    if (staff == 0 && n == "Bb4" && e["type"].asString() == "quarter") b4 = id;
+    else if (n == "D5") d5 = id;
+    else if (n == "G4") chordLow = id;
+    else if (n == "Bb4") chordHigh = id;
+    else if (n == "D3") d3 = id;
+    else if (n == "Bb2") bb2 = id;
+    else if (n == "A4") a4 = id;
+  }
+  ASSERT_FALSE(b4.empty() || d5.empty() || chordLow.empty() || chordHigh.empty() || d3.empty() || bb2.empty() ||
+               a4.empty() || restTop.empty());
+  const std::string m1 = ev[b4]["measure_id"].asString(), m2 = ev[a4]["measure_id"].asString();
+  const std::string original = musicxml();
+  int steps = 0;
+
+  // Copy creates no history entry; the payload has no ids or boxes.
+  const std::string clip1Text = editText(R"({"op":"copy","events":[")" + b4 + R"("]})");
+  const auto clip1 = *navasync::parseJson(clip1Text);
+  EXPECT_EQ(clip1["format"].asString(), "navasync.music_clipboard/1");
+  EXPECT_EQ(clip1["counts"]["notes"].asInt(), 1);
+  EXPECT_EQ(clip1Text.find(b4), std::string::npos);
+  EXPECT_EQ(clip1Text.find("bounds"), std::string::npos);
+  EXPECT_EQ(clip1Text.find("confidence"), std::string::npos);
+  char* label = nullptr;
+  EXPECT_EQ(ns_session_undo(s_, 0, &label), NS_ERR_INVALID_ARGUMENT);  // nothing to undo
+
+  // 1. Paste into another staff with another clef: the pitch is kept.
+  auto r = edit(R"({"op":"paste","clipboard":)" + clip1Text + R"(,"destination":{"staff":1,"measure_id":")" + m2 +
+                R"(","position":"start"}})");
+  ++steps;
+  const std::string p1 = first(r, "created");
+  EXPECT_EQ(p1[0], 'E');
+  ev = events();
+  EXPECT_EQ(ev[p1]["name"].asString(), "Bb4");
+  EXPECT_EQ(ev[p1]["clef"].asString(), "bass");
+  EXPECT_EQ(ev[p1]["staff_index"].asInt(), 1);
+  EXPECT_EQ(ev[p1]["provenance"].asString(), "inserted");
+  EXPECT_NE(ev[p1]["position"].asInt(), ev[b4]["position"].asInt());
+  EXPECT_FALSE(r["diagnostics"].items().empty());
+
+  // 2. Non-consecutive notes, pasted after an event of another measure.
+  const std::string clip2Text =
+      editText(R"({"op":"copy","events":[")" + b4 + R"(",")" + chordLow + R"(",")" + chordHigh + R"("]})");
+  const auto clip2 = *navasync::parseJson(clip2Text);
+  EXPECT_EQ(clip2["counts"]["notes"].asInt(), 3);
+  int chorded = 0;
+  for (const auto& e : clip2["events"].items()) chorded += e["chord"].isNumber() ? 1 : 0;
+  EXPECT_EQ(chorded, 2);
+  r = edit(R"({"op":"paste","clipboard":)" + clip2Text + R"(,"destination":{"staff":0,"measure_id":")" + m2 +
+           R"(","after":")" + a4 + R"("}})");
+  ++steps;
+  ASSERT_EQ(r["created"].items().size(), 3u);
+  ev = events();
+  std::set<std::string> ids;
+  for (const auto& c : r["created"].items()) {
+    ids.insert(c.asString());
+    EXPECT_GT(ev[c.asString()]["order"].asNumber(), ev[a4]["order"].asNumber());
+    EXPECT_LT(ev[c.asString()]["order"].asNumber(), ev[restTop]["order"].asNumber());
+    EXPECT_EQ(ev[c.asString()]["measure_id"].asString(), m2);
+  }
+  EXPECT_EQ(ids.size(), 3u);  // unique new ids
+  // The pasted chord is a chord in the MusicXML (relationship remapped).
+  const std::string afterChord = musicxml();
+  EXPECT_GE(countText(afterChord, "<chord/>"), 2u);
+
+  // 3. A passage over both staves; it needs two staves below the destination.
+  const std::string clip3Text = editText(R"({"op":"copy","events":[")" + d5 + R"(",")" + d3 + R"("]})");
+  const auto clip3 = *navasync::parseJson(clip3Text);
+  EXPECT_EQ(clip3["counts"]["staves"].asInt(), 2);
+  edit(R"({"op":"paste","clipboard":)" + clip3Text + R"(,"destination":{"staff":1,"measure_id":")" + m2 + R"("}})",
+       NS_ERR_INVALID_ARGUMENT);
+  r = edit(R"({"op":"paste","clipboard":)" + clip3Text + R"(,"destination":{"staff":0,"measure_id":")" + m2 +
+           R"(","position":"end"}})");
+  ++steps;
+  ASSERT_EQ(r["created"].items().size(), 2u);
+  ev = events();
+  std::set<int> staves;
+  for (const auto& c : r["created"].items()) staves.insert(ev[c.asString()]["staff_index"].asInt());
+  EXPECT_EQ(staves, (std::set<int>{0, 1}));
+
+  // 4. Replace mode: only the listed event is replaced, in one step.
+  r = edit(R"({"op":"paste","mode":"replace","clipboard":)" + clip1Text + R"(,"replace":[")" + d5 + R"("]})");
+  ++steps;
+  EXPECT_EQ(first(r, "deleted"), d5);
+  ev = events();
+  const std::string rep = first(r, "created");
+  EXPECT_EQ(ev.count(d5), 0u);
+  EXPECT_GT(ev[rep]["order"].asNumber(), ev[b4]["order"].asNumber());
+  EXPECT_LT(ev[rep]["order"].asNumber(), ev[chordLow]["order"].asNumber());
+
+  // 5. Duplicate: an independent copy right after the original.
+  r = edit(R"({"op":"duplicate","events":[")" + b4 + R"("]})");
+  ++steps;
+  ev = events();
+  const std::string dup = first(r, "created");
+  EXPECT_EQ(ev[dup]["name"].asString(), ev[b4]["name"].asString());
+  EXPECT_GT(ev[dup]["order"].asNumber(), ev[b4]["order"].asNumber());
+  EXPECT_EQ(ev.count(b4), 1u);
+
+  // 6. Cut returns the clipboard and deletes in one step; paste it back.
+  const std::string cutText = editText(R"({"op":"cut","events":[")" + bb2 + R"("]})");
+  ++steps;
+  r = *navasync::parseJson(cutText);
+  EXPECT_EQ(first(r, "deleted"), bb2);
+  EXPECT_EQ(r["clipboard"]["counts"]["notes"].asInt(), 1);
+  r = edit(R"({"op":"paste","clipboard":)" + clipboardOf(cutText) + R"(,"destination":{"staff":1,"measure_id":")" + m1 +
+           R"(","position":"end"}})");
+  ++steps;
+  EXPECT_EQ(events()[first(r, "created")]["name"].asString(), "Bb2");
+
+  // 7. Paste at Pitch transposes (distinct from paste).
+  r = edit(R"({"op":"paste","clipboard":)" + clip1Text + R"(,"at_pitch":{"step":"C","octave":5},"destination":{"staff":0,"measure_id":")" + m2 + R"("}})");
+  ++steps;
+  EXPECT_EQ(events()[first(r, "created")]["name"].asString(), "C5");
+
+  // 8. A B natural pasted where the key gives Bb keeps its pitch: the
+  // MusicXML prints the natural.
+  edit(R"({"op":"set_pitch","events":[")" + a4 + R"("],"step":"B","octave":4,"accidental":"natural"})");
+  ++steps;
+  const std::string clip4 = editText(R"({"op":"copy","events":[")" + a4 + R"("]})");
+  r = edit(R"({"op":"paste","clipboard":)" + clip4 + R"(,"destination":{"staff":0,"measure_id":")" + m1 +
+           R"(","position":"start"}})");
+  ++steps;
+  ev = events();
+  EXPECT_EQ(ev[first(r, "created")]["name"].asString(), "B4");
+  EXPECT_EQ(ev[first(r, "created")]["fifths"].asInt(), -1);
+
+  // Refusals change nothing.
+  edit(R"({"op":"paste","clipboard":{"format":"x"},"destination":{"staff":0,"measure_id":")" + m1 + R"("}})",
+       NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"paste","clipboard":)" + clip1Text + R"(,"destination":{"staff":0,"measure_id":"nowhere"}})",
+       NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"paste","mode":"replace","clipboard":)" + clip1Text + R"(,"replace":[]})", NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"copy","events":["N999"]})", NS_ERR_INVALID_ARGUMENT);
+  edit(R"({"op":"validate_clipboard","clipboard":)" + clip2Text + "}");
+
+  // History: every operation is one step.
+  const std::string edited = musicxml();
+  for (int i = 0; i < steps; ++i) {
+    ASSERT_EQ(ns_session_undo(s_, 0, &label), NS_OK) << i << lastError();
+    ns_string_free(label);
+  }
+  EXPECT_EQ(musicxml(), original);
+  for (int i = 0; i < steps; ++i) {
+    ASSERT_EQ(ns_session_redo(s_, 0, &label), NS_OK) << i << lastError();
+    ns_string_free(label);
+  }
+  EXPECT_EQ(musicxml(), edited);
+  // Persistence and rerun protection (pasted ids kept).
+  const std::string set = takeString(ns_session_json(s_, 0, NS_JSON_CORRECTION_SET));
+  ASSERT_EQ(ns_session_discard_corrections(s_, 0), NS_OK);
+  ASSERT_EQ(ns_session_import_corrections(s_, 0, set.c_str()), NS_OK) << lastError();
+  EXPECT_EQ(musicxml(), edited);
+  ASSERT_EQ(ns_session_invalidate(s_, 0, NS_STAGE_NOTEHEADS, 0), NS_OK);
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  EXPECT_EQ(musicxml(), edited);
+  EXPECT_EQ(events().count(p1), 1u);
+}
+
+// Step 16.7: layout directives change the presentation only.
+TEST_F(CApi, ScoreLayoutChangesPresentationOnly) {
+  ASSERT_EQ(ns_session_open(s_, clipboardPage(dir_).c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  auto preview = [&](const std::string& layout) {
+    char* r = nullptr;
+    const std::string req = R"({"policy":"draft")" + (layout.empty() ? std::string() : ",\"layout\":" + layout) + "}";
+    EXPECT_EQ(ns_session_preview_musicxml(s_, 0, req.c_str(), &r), NS_OK) << lastError();
+    auto doc = navasync::parseJson(takeString(r));
+    return doc ? *doc : navasync::JsonValue{};
+  };
+  auto notesOnly = [](const std::string& xml) {
+    std::string out;
+    for (std::size_t p = 0; (p = xml.find("<note", p)) != std::string::npos;) {
+      const auto e = xml.find("</note>", p);
+      out += xml.substr(p, e - p);
+      p = e;
+    }
+    return out;
+  };
+  const auto base = preview("");
+  const auto mapMeasures = base["source_map"]["measures"].items();
+  ASSERT_FALSE(mapMeasures.empty());
+  const std::string key = "p0:" + mapMeasures.back()["measure_id"].asString();
+  const auto fixed = preview(R"({"measures_per_system":1,"measure_numbers":false})");
+  const std::string fx = fixed["musicxml"].asString();
+  EXPECT_EQ(notesOnly(fx), notesOnly(base["musicxml"].asString()));
+  EXPECT_NE(fx.find(R"(<print new-system="yes"/>)"), std::string::npos);
+  EXPECT_NE(fx.find("<measure-numbering>none</measure-numbering>"), std::string::npos);
+  EXPECT_EQ(fixed["report"]["layout"]["mode"].asString(), "fixed");
+  EXPECT_EQ(fixed["report"]["layout"]["requested_system_starts"].items().size(), 2u);
+  const auto broken = preview(R"({"breaks":[")" + key + R"("]})");
+  EXPECT_EQ(broken["report"]["layout"]["manual_breaks"].items().at(0).asString(), key);
+  EXPECT_EQ(notesOnly(broken["musicxml"].asString()), notesOnly(base["musicxml"].asString()));
+  char* r = nullptr;
+  for (const char* invalid : {R"({"policy":"draft","layout":{"measures_per_system":-1}})",
+                              R"({"policy":"draft","layout":{"measures_per_system":65}})",
+                              R"({"policy":"draft","layout":{"system_overrides":{"p0:X":0}}})",
+                              R"({"policy":"draft","layout":[1]})"}) {
+    EXPECT_EQ(ns_session_preview_musicxml(s_, 0, invalid, &r), NS_ERR_INVALID_ARGUMENT) << invalid;
+  }
+  // The rendered systems follow the request (one measure per system).
+  ASSERT_EQ(ns_session_render_preview(s_, 0, R"({"policy":"draft","layout":{"measures_per_system":1}})", &r), NS_OK)
+      << lastError();
+  auto rendered = navasync::parseJson(takeString(r));
+  ASSERT_TRUE(static_cast<bool>(rendered));
+  EXPECT_TRUE((*rendered)["report"]["layout"]["requested_achieved"].asBool());
+  EXPECT_EQ((*rendered)["report"]["systems"].items().size(), 2u);
+  for (const auto& s : (*rendered)["report"]["systems"].items()) EXPECT_EQ(s["measures"].items().size(), 1u);
+  // Nothing was recorded in the correction history.
+  EXPECT_EQ(ns_session_undo(s_, 0, &r), NS_ERR_INVALID_ARGUMENT);
+}
+
+// Step 16.8 regression: listing events after edits read symbols through a
+// pointer into a destroyed temporary (heap-use-after-free; a segmentation
+// fault in the application when "list" followed Regenerate). The listing
+// must stay valid after edits, renders and repeated calls; run under
+// AddressSanitizer (build/asan) to detect a regression.
+TEST_F(CApi, MusicEventListingAfterEditsAndRenderIsMemorySafe) {
+  using navasync::test::LabeledScoreBuilder;
+  constexpr int d = 20;
+  LabeledScoreBuilder b(navasync::test::pageOptions(d, 1));
+  b.clef(0, 110, "treble");
+  b.timeSignature(0, 110 + 3 * d, 4, 4);
+  b.note(0, 110 + 8 * d, 5, "filled", 1);
+  b.note(0, 110 + 13 * d, 6, "filled", 1);
+  b.note(0, 110 + 17 * d, 5, "half", 1);
+  b.barline(0, 110 + 22 * d);
+  b.rest(0, 110 + 26 * d, "quarter");
+  const auto page = b.finish();
+  const fs::path file = dir_ / "listing.png";
+  writeBytes(file, encodePngWithDpi(page.image, 300));
+  ASSERT_EQ(ns_session_open(s_, file.string().c_str()), NS_OK) << lastError();
+  ASSERT_EQ(ns_session_run(s_, 0, NS_STAGE_DURATION, NS_RUN_UP_TO), NS_OK) << lastError();
+  auto edit = [&](const std::string& req) {
+    char* r = nullptr;
+    EXPECT_EQ(ns_session_music_edit(s_, 0, req.c_str(), &r), NS_OK) << req << ": " << lastError();
+    auto doc = navasync::parseJson(takeString(r));
+    return doc ? *doc : navasync::JsonValue{};
+  };
+  auto list = [&] { return edit(R"({"op":"list"})")["events"].items(); };
+  const auto before = list();
+  ASSERT_GE(before.size(), 3u);
+  const std::string n1 = before[0]["id"].asString();
+  // The edit creates the page's correction editor: "list" then builds the
+  // effective recognition from it.
+  edit(R"({"op":"move","events":[")" + n1 + R"("],"diatonic":1})");
+  edit(R"({"op":"verify","events":[")" + n1 + R"("]})");
+  for (int round = 0; round < 3; ++round) {
+    char* r = nullptr;
+    ASSERT_EQ(ns_session_render_preview(s_, -1, R"({"policy":"draft"})", &r), NS_OK) << lastError();
+    ns_string_free(r);
+    const auto events = list();
+    ASSERT_EQ(events.size(), before.size());
+    bool seen = false;
+    for (const auto& e : events) {
+      if (e["id"].asString() != n1) continue;
+      seen = true;
+      EXPECT_EQ(e["provenance"].asString(), "corrected");
+      EXPECT_TRUE(e["verified"].asBool());
+    }
+    EXPECT_TRUE(seen);
+  }
+  // The clipboard path reads the same effective graph.
+  const auto copied = edit(R"({"op":"copy","events":[")" + n1 + R"("]})");
+  EXPECT_EQ(copied["format"].asString(), "navasync.music_clipboard/1");
+  EXPECT_EQ(copied["counts"]["notes"].asInt(), 1);
+}

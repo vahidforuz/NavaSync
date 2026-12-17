@@ -55,6 +55,12 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_default_size(window, 1280, 720);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  // Release builds ignore FLUTTER_ENGINE_SWITCHES. Keep the default backend,
+  // but allow a one-process diagnostic comparison without changing the SDK.
+  if (g_strcmp0(g_getenv("NAVASYNC_DIAGNOSTIC_DISABLE_IMPELLER"), "1") == 0) {
+    fl_dart_project_set_enable_impeller(project, FALSE);
+    g_message("NavaSync diagnostic: Impeller disabled for this process");
+  }
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 

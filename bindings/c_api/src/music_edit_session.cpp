@@ -61,6 +61,9 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
   const JsonValue& req = *parsed;
   if (!req.isObject()) return bad("the request must be a JSON object");
   const std::string op = req["op"].asString();
+  if (op == "copy" || op == "cut" || op == "paste" || op == "duplicate" || op == "validate_clipboard") {
+    return musicClipboard(page, req);
+  }
   std::lock_guard lock(mutex_);
   if (!document_) return stateError("no document is open");
   if (auto st = checkPage(page); !st) return st.error();
@@ -108,9 +111,15 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
       w.field("duration_status", std::string(toString(du.status)));
       w.field("manual_duration", du.manual_override);
     };
+    // One effective (corrected) recognition for the whole listing. It must
+    // outlive every symbol pointer taken from it: effectiveRecognition()
+    // returns by value, and a pointer into that temporary dangles as soon as
+    // the statement ends (heap-use-after-free; a segmentation fault in
+    // release builds when the freed symbol vector was unmapped).
+    const SymbolRecognitionResult recognition = effectiveRecognition(d);
     auto common = [&](const SymbolId& id, int staff, const std::string& measure, int logical, double x,
                       const std::string& ctxId) {
-      const MusicalSymbol* s = effectiveRecognition(d).graph.find(id);
+      const MusicalSymbol* s = recognition.graph.find(id);
       const std::string prov = id.type == SymbolType::kMusicalEvent ? "inserted"
                                : (s && (s->user_edited || s->origin == SymbolOrigin::kManual)) ? "corrected"
                                                                                                 : "automatic";

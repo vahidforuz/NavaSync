@@ -27,6 +27,7 @@
 //            polyphonic), with unknown meter or with omitted events are
 //            marked provisional, and their notes coloured.
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -57,6 +58,33 @@ struct MusicXmlPageInput {
   const SymbolGraph* graph = nullptr;
 };
 
+/// Step 16.7: presentation layout of the rendered score (never musical
+/// data). Measures are named by stable keys "p<page>:<measure_id>"
+/// (measureLayoutKey). Precedence, per system: a manual break always starts
+/// a system; a system's own override (keyed by its first measure) sets how
+/// many measures it holds; otherwise measures_per_system; 0 = automatic (the
+/// renderer fills the system and wraps it where it overflows).
+struct ScoreLayout {
+  int measures_per_system = 0;
+  std::vector<std::string> breaks;
+  std::map<std::string, int> system_overrides;
+  bool measure_numbers = true;
+
+  [[nodiscard]] bool fixedBreaks() const noexcept {
+    return measures_per_system > 0 || !breaks.empty() || !system_overrides.empty();
+  }
+  [[nodiscard]] Status validate() const;
+};
+
+/// Upper bound of measures per system (fixed or override).
+inline constexpr int kMaxMeasuresPerSystem = 64;
+
+std::string measureLayoutKey(std::size_t page_index, const std::string& measure_id);
+
+/// Which of the measures (score order, stable keys; "" = none) start a
+/// system under `layout`; the first one always does.
+std::vector<bool> layoutSystemStarts(const std::vector<std::string>& keys, const ScoreLayout& layout);
+
 struct MusicXmlOptions {
   MusicXmlPolicy policy = MusicXmlPolicy::kDraft;
   std::string title = "NavaSync preview";
@@ -67,6 +95,10 @@ struct MusicXmlOptions {
   /// Draft: write "N omitted" above staff-measures that lost events. The
   /// omissions stay in the report either way.
   bool omission_marks = true;
+  /// Step 16.7: layout directives (<print new-system>, measure numbering).
+  /// Unset: the scanned systems are written as before (and the renderer
+  /// lays out automatically).
+  std::optional<ScoreLayout> layout;
 };
 
 /// Why an event or staff-measure was not exported.
@@ -95,6 +127,13 @@ struct MusicXmlExport {
   std::vector<std::string> provisional_measures;  // "page:staff:measure_id"
   std::vector<std::string> missing_context;
   std::vector<std::string> warnings;
+  /// Step 16.7: 1-based measure numbers (column order) starting a system
+  /// as requested by the layout (empty without a fixed layout).
+  std::vector<int> requested_system_starts;
+  /// True with a fixed measures-per-system count: the rendered system starts
+  /// must equal the requested ones; otherwise (automatic with manual breaks)
+  /// they must only include them.
+  bool requested_exact = false;
 };
 
 /// Builds the preview from the pages, in order. Fails only on invalid input

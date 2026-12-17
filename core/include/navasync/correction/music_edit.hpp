@@ -34,6 +34,14 @@ inline constexpr std::string_view kEventMeasureAttr = "event_measure_index";
 /// Absent: accidentals follow from the key and the measure.
 inline constexpr std::string_view kWrittenAccidentalAttr = "written_accidental";
 
+/// Step 16.7: inserted notes with the same value of this attribute (in one
+/// staff-measure) form one chord (they have no stem to share).
+inline constexpr std::string_view kEventChordAttr = "event_chord";
+
+/// Chord key of an inserted note (kMusicalEvent with kEventChordAttr): a
+/// synthetic id that never collides with a real stem id; nullopt otherwise.
+std::optional<SymbolId> eventChordKey(const SymbolGraph& graph, const SymbolId& notehead);
+
 struct SpelledPitch {
   int step = 0;
   int octave = 0;

@@ -36,6 +36,13 @@ struct RenderOptions {
   bool adjust_page_height = false;
   /// SMuFL font of the renderer ("Leipzig", "Bravura", "Leland", ...).
   std::string font = "Leipzig";
+  /// Step 16.7: system breaks: "auto" (the renderer fills systems; encoded
+  /// breaks ignored) or "smart" (every encoded system break is honoured and
+  /// systems that overflow still wrap).
+  std::string breaks = "auto";
+  /// Page width the caller asked for when the layout fit enlarged the
+  /// layout page (0 = not adjusted); reported, never used for rendering.
+  int requested_page_width = 0;
   /// Refuses inputs above these sizes (protects the engine).
   std::size_t max_input_bytes = 32u << 20;
   int max_pages = 500;
@@ -108,6 +115,18 @@ struct PreviewRendering {
 
 /// Renders `preview` (16.5.1) with `renderer`; maps every source-map event
 /// to its SVG element and page. Never modifies `preview`.
+/// Step 16.7: the measures (1-based column numbers, from the MusicXML
+/// measure ids "P1-m<N>") of each rendered system, page by page.
+struct RenderedSystem {
+  int page = 0;  // 1-based rendered page
+  std::vector<int> measures;
+};
+std::vector<RenderedSystem> renderedSystems(const std::vector<RenderedPage>& pages);
+
+/// Whether rendered system starts satisfy the requested ones (equal when
+/// `exact`, else a superset).
+bool layoutAchieved(const std::vector<int>& requested, bool exact, const std::vector<int>& actual);
+
 Result<PreviewRendering> renderPreview(const MusicXmlExport& preview, ScoreRenderer& renderer,
                                        const RenderOptions& options);
 

@@ -5,6 +5,97 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
+import '../models/score_layout.dart';
+
+/// Edits score presentation without changing musical events.
+Future<void> showScoreLayoutPanel(BuildContext context, AppState state) async {
+  var draft = state.scoreLayout;
+  final count = TextEditingController(text: '${draft.measuresPerSystem}');
+  final measures = <String>{
+    for (final measure in state.preview.result?.export?.measures ?? const [])
+      if (measure.pageIndex != null && measure.measureId != null)
+        measureLayoutKey(measure.pageIndex!, measure.measureId!),
+  }.toList();
+  var selected = measures.contains(state.scoreEditor.layoutMeasure)
+      ? state.scoreEditor.layoutMeasure : (measures.isEmpty ? null : measures.first);
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setLocal) => AlertDialog(
+        title: const Text('Score Layout'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Layout changes presentation only. Musical notes remain unchanged.'),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('layout-mps'),
+                controller: count,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Measures per system',
+                  helperText: '0 = automatic; 1 to 64 = fixed count',
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (measures.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('layout-measure'),
+                  initialValue: selected,
+                  decoration: const InputDecoration(labelText: 'Measure for manual break'),
+                  items: [for (final key in measures) DropdownMenuItem(value: key, child: Text(key))],
+                  onChanged: (value) => setLocal(() => selected = value),
+                ),
+              if (selected != null) ...[
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, children: [
+                  OutlinedButton(
+                    onPressed: () => setLocal(() => draft = draft.withBreak(selected!)),
+                    child: const Text('Start new system here'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => setLocal(() => draft = draft.withoutBreak(selected!)),
+                    child: const Text('Remove break'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => setLocal(() => draft = draft.moveToNextSystem(selected!, state.renderedSystemKeys)),
+                    child: const Text('Move measure to next system'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => setLocal(() => draft = draft.moveToPreviousSystem(selected!, state.renderedSystemKeys)),
+                    child: const Text('Move measure to previous system'),
+                  ),
+                ]),
+              ],
+              const SizedBox(height: 8),
+              Text('Manual breaks: ${draft.breaks.isEmpty ? 'none' : draft.breaks.join(', ')}'),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(
+            key: const ValueKey('layout-apply'),
+            onPressed: () {
+              final parsed = int.tryParse(count.text.trim());
+              if (parsed == null || parsed < 0 || parsed > kMaxMeasuresPerSystem) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  content: Text('Enter 0 for automatic layout or a whole number from 1 to 64.'),
+                ));
+                return;
+              }
+              final next = draft.copyWith(measuresPerSystem: parsed);
+              if (state.setScoreLayout(next, 'Score layout changed')) Navigator.pop(dialogContext);
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    ),
+  );
+  count.dispose();
+}
 
 /// Editing toolbar (second row of the digital score pane).
 class ScoreEditToolbar extends StatelessWidget {
@@ -56,6 +147,21 @@ class ScoreEditToolbar extends StatelessWidget {
               key: 'edit-convert'),
           btn(Icons.delete_outline, 'Delete (Delete)', can && sel.isNotEmpty ? s.deleteSelectedEvents : null,
               key: 'edit-delete'),
+          sep(),
+          btn(Icons.copy_outlined, 'Copy selected notes or rests (Ctrl+C)',
+              can && sel.isNotEmpty ? s.copySelection : null, key: 'edit-copy'),
+          btn(Icons.content_cut, 'Cut selected notes or rests (Ctrl+X)',
+              can && sel.isNotEmpty ? s.cutSelection : null, key: 'edit-cut'),
+          btn(Icons.content_paste, 'Paste (Ctrl+V)',
+              can && ed.canPaste ? s.pasteCommand : null, key: 'edit-paste'),
+          DropdownButton<PasteMode>(
+            key: const ValueKey('edit-paste-mode'),
+            value: ed.pasteMode,
+            isDense: true,
+            items: [for (final mode in PasteMode.values)
+              DropdownMenuItem(value: mode, child: Text(mode.label))],
+            onChanged: can ? (mode) { if (mode != null) ed.setPasteMode(mode); } : null,
+          ),
           sep(),
           btn(Icons.keyboard_arrow_up, 'Pitch up one step (Up)', notes ? () => s.moveSelectedDiatonic(1) : null,
               key: 'edit-step-up'),

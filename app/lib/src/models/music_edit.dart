@@ -179,15 +179,20 @@ List<EditableEvent> parseMusicEvents(Map<String, dynamic>? doc) => [
 
 /// Result of an accepted edit (navasync.music_edit/1).
 class MusicEditResult {
-  const MusicEditResult(this.label, this.created, this.changed, this.deleted, this.warnings);
+  const MusicEditResult(this.label, this.created, this.changed, this.deleted, this.warnings,
+      {this.diagnostics = const [], this.clipboard});
 
   factory MusicEditResult.fromJson(Map<String, dynamic> j) {
     List<String> l(String k) => [for (final x in j[k] as List<dynamic>? ?? const []) x.toString()];
-    return MusicEditResult(j['label'] as String? ?? '', l('created'), l('changed'), l('deleted'), l('warnings'));
+    return MusicEditResult(j['label'] as String? ?? '', l('created'), l('changed'), l('deleted'), l('warnings'),
+        diagnostics: MeasureDiagnostic.parse(j['diagnostics']),
+        clipboard: MusicClipboard.fromJson(j['clipboard']));
   }
 
   final String label;
   final List<String> created, changed, deleted, warnings;
+  final List<MeasureDiagnostic> diagnostics;
+  final MusicClipboard? clipboard;
 }
 
 /// Builders of the engine's music edit requests (navasync_c.h).
@@ -431,3 +436,114 @@ int dragSteps(double dy, double halfSpace) => halfSpace <= 0 ? 0 : (-dy / halfSp
 
 /// Clamp helper used by keyboard editing.
 int clampPosition(int p) => math.max(kMinEditPosition, math.min(kMaxEditPosition, p));
+
+// --- Step 16.7: musical clipboard ---------------------------------------------
+
+/// Paste modes: insert at a destination (default) or replace explicitly
+/// selected events.
+enum PasteMode {
+  insert('Insert'),
+  replace('Replace');
+
+  const PasteMode(this.label);
+  final String label;
+}
+
+/// The structured musical clipboard (navasync.music_clipboard/1 from the
+/// engine). It holds pitches, durations, chord groups and relative measure /
+/// staff placement — never ids, image boxes or recognition confidences.
+class MusicClipboard {
+  const MusicClipboard(this.payload);
+
+  /// Null when [j] is not a clipboard document.
+  static MusicClipboard? fromJson(Object? j) =>
+      j is Map<String, dynamic> && j['format'] == 'navasync.music_clipboard/1' && j['events'] is List
+          ? MusicClipboard(j)
+          : null;
+
+  final Map<String, dynamic> payload;
+
+  List<Map<String, dynamic>> get events => (payload['events'] as List<dynamic>).cast<Map<String, dynamic>>();
+  int get notes => events.where((e) => e['kind'] == 'note').length;
+  int get rests => events.where((e) => e['kind'] == 'rest').length;
+  int get measures => {for (final e in events) e['measure_index']}.length;
+  int get staves => {for (final e in events) e['staff_in_system']}.length;
+  bool get isEmpty => events.isEmpty;
+
+  /// "3 notes, 1 rest in 2 measures".
+  String get summary {
+    String n(int v, String w) => '$v $w${v == 1 ? '' : 's'}';
+    final parts = [if (notes > 0) n(notes, 'note'), if (rests > 0) n(rests, 'rest')];
+    return '${parts.join(', ')}${measures > 1 ? ' in ${n(measures, 'measure')}' : ''}'
+        '${staves > 1 ? ' on ${n(staves, 'staff')}'.replaceAll('staffs', 'staves') : ''}';
+  }
+
+  /// Adds the events of [other] (e.g. copied from another scanned page): the
+  /// engine orders events by measure, page and position.
+  MusicClipboard merge(MusicClipboard other) => MusicClipboard({
+        ...payload,
+        'events': [...events, ...other.events],
+      });
+}
+
+extension ClipboardRequests on MusicClipboard {
+  Map<String, dynamic> pasteRequest({
+    required PasteMode mode,
+    int? staff,
+    String? measureId,
+    String? after,
+    String? before,
+    String? position,
+    List<String> replace = const [],
+    ({String step, int octave, int alter})? atPitch,
+    bool validateOnly = false,
+  }) =>
+      {
+        'op': 'paste',
+        'mode': mode.name,
+        'clipboard': payload,
+        if (mode == PasteMode.replace) 'replace': replace,
+        if (mode == PasteMode.insert)
+          'destination': {
+            'staff': staff,
+            'measure_id': measureId,
+            'after': ?after,
+            'before': ?before,
+            'position': ?position,
+          },
+        if (atPitch != null) 'at_pitch': {'step': atPitch.step, 'octave': atPitch.octave, 'alter': atPitch.alter},
+        if (validateOnly) 'validate_only': true,
+      };
+}
+
+/// Builders of the clipboard requests that read the selection.
+abstract final class ClipboardOps {
+  static Map<String, dynamic> copy(Iterable<String> ids) => {'op': 'copy', 'events': ids.toList()};
+  static Map<String, dynamic> cut(Iterable<String> ids) => {'op': 'cut', 'events': ids.toList()};
+  static Map<String, dynamic> duplicate(Iterable<String> ids) => {'op': 'duplicate', 'events': ids.toList()};
+}
+
+/// One affected staff-measure after a paste (diagnostics; nothing is fixed
+/// automatically).
+class MeasureDiagnostic {
+  const MeasureDiagnostic(this.measureId, this.staffIndex, this.measureIndex, this.status, this.message);
+
+  static List<MeasureDiagnostic> parse(Object? j) => [
+        for (final d in (j as List<dynamic>? ?? const []).cast<Map<String, dynamic>>())
+          MeasureDiagnostic(
+            d['measure_id'] as String? ?? '',
+            (d['staff_index'] as num?)?.toInt() ?? -1,
+            (d['measure_index'] as num?)?.toInt() ?? 0,
+            d['status'] as String? ?? '',
+            d['message'] as String? ?? '',
+          ),
+      ];
+
+  final String measureId;
+  final int staffIndex;
+  final int measureIndex;
+  final String status;
+  final String message;
+
+  bool get isProblem => message.isNotEmpty;
+}

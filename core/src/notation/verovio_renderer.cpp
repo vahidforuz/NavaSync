@@ -40,7 +40,9 @@ std::string optionsJson(const RenderOptions& o) {
     << ",\"pageMarginTop\":" << o.margin_top << ",\"pageMarginBottom\":" << o.margin_bottom
     << ",\"pageMarginLeft\":" << o.margin_left << ",\"pageMarginRight\":" << o.margin_right
     << ",\"adjustPageHeight\":" << (o.adjust_page_height ? "true" : "false") << ",\"font\":\"" << o.font << "\""
-    << ",\"breaks\":\"auto\",\"svgBoundingBoxes\":true,\"svgViewBox\":true,\"xmlIdSeed\":1";
+    << ",\"breaks\":\"" << o.breaks << "\",\"svgBoundingBoxes\":true,\"svgViewBox\":true,\"xmlIdSeed\":1";
+  // Smart breaks with threshold 0: every encoded system break is used.
+  if (o.breaks == "smart") j << ",\"breaksSmartSb\":0.0";
   if (o.spacing_staff) j << ",\"spacingStaff\":" << *o.spacing_staff;
   if (o.spacing_system) j << ",\"spacingSystem\":" << *o.spacing_system;
   j << "}";

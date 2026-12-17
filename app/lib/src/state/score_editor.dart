@@ -7,6 +7,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/music_edit.dart';
+import '../models/score_layout.dart';
 
 /// Editing tools of the digital score.
 enum ScoreTool {
@@ -69,8 +70,98 @@ class DragProposal {
   final String? reason;
 }
 
+sealed class ScoreHistoryEntry {
+  const ScoreHistoryEntry();
+}
+
+class MusicHistoryEntry extends ScoreHistoryEntry {
+  const MusicHistoryEntry(this.label, {required this.page});
+  final String label;
+  final int page;
+}
+
+class LayoutHistoryEntry extends ScoreHistoryEntry {
+  const LayoutHistoryEntry(this.before, this.after, this.label);
+  final ScoreLayoutConfig before, after;
+  final String label;
+}
+
+class ScoreHistory {
+  final List<ScoreHistoryEntry> _undo = [], _redo = [];
+  ScoreHistoryEntry? get nextUndo => _undo.isEmpty ? null : _undo.last;
+  ScoreHistoryEntry? get nextRedo => _redo.isEmpty ? null : _redo.last;
+  void push(ScoreHistoryEntry entry) { _undo.add(entry); _redo.clear(); }
+  ScoreHistoryEntry? undo() {
+    if (_undo.isEmpty) return null;
+    final entry = _undo.removeLast();
+    _redo.add(entry);
+    return entry;
+  }
+  ScoreHistoryEntry? redo() {
+    if (_redo.isEmpty) return null;
+    final entry = _redo.removeLast();
+    _undo.add(entry);
+    return entry;
+  }
+  void clear() { _undo.clear(); _redo.clear(); }
+}
+
 /// Interaction state of the editor.
 class ScoreEditController extends ChangeNotifier {
+  final ScoreHistory history = ScoreHistory();
+  String? layoutMeasure;
+  MusicClipboard? clipboard;
+  PasteMode pasteMode = PasteMode.insert;
+  bool placingPaste = false;
+  StaffSlot? pasteSlot;
+  double pasteX = 0;
+  String? pasteProblem;
+  ({String step, int octave, int alter})? pasteAtPitch;
+
+  bool get canPaste => clipboard != null && !clipboard!.isEmpty;
+
+  void setClipboard(MusicClipboard value, {bool append = false}) {
+    clipboard = append && clipboard != null ? clipboard!.merge(value) : value;
+    notifyListeners();
+  }
+
+  void setPasteMode(PasteMode value) {
+    pasteMode = value;
+    notifyListeners();
+  }
+
+  bool startPastePlacement({({String step, int octave, int alter})? atPitch}) {
+    if (!canPaste) return false;
+    placingPaste = true;
+    pasteAtPitch = atPitch;
+    pasteSlot = null;
+    pasteProblem = null;
+    cancelDrag();
+    notifyListeners();
+    return true;
+  }
+
+  void movePasteIndicator(StaffSlot? slot, double x, {String? problem}) {
+    pasteSlot = slot;
+    pasteX = x;
+    pasteProblem = slot == null ? 'Point at a staff of the digital score.' : problem;
+    notifyListeners();
+  }
+
+  void cancelPaste() {
+    if (!placingPaste) return;
+    placingPaste = false;
+    pasteSlot = null;
+    pasteProblem = null;
+    pasteAtPitch = null;
+    notifyListeners();
+  }
+
+  void setLayoutMeasure(String? value) {
+    if (layoutMeasure == value) return;
+    layoutMeasure = value;
+    notifyListeners();
+  }
   ScoreTool tool = ScoreTool.select;
   String durationType = 'quarter';
   int dots = 0;

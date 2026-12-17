@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../models/pipeline.dart';
 import '../state/app_state.dart';
+import '../state/annotations.dart';
+import 'annotation_ui.dart';
 import 'app_scope.dart';
 import 'correction_panel.dart';
 import 'digital_score.dart';
@@ -117,6 +119,17 @@ class ScorePane extends StatelessWidget {
     final pageState = s.engine?.stageState(s.currentPage, view.requires);
     return Column(
       children: [
+        if (primary && s.preview.mode != ScoreMode.sideBySide)
+          AnnotationToolbar(
+            controller: s.annotations,
+            onModeSelected: (mode) {
+              s.scoreEditor.cancelDrag();
+              s.scoreEditor.cancelPaste();
+              s.scoreEditor.moveGhost(null, 0, 0);
+              s.correctionMessage = null;
+              s.annotations.setMode(mode);
+            },
+          ),
         Container(
           height: 34,
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -238,17 +251,28 @@ class _PaneBody extends StatelessWidget {
         minScale: 0.02,
         maxScale: 16,
         boundaryMargin: const EdgeInsets.all(double.infinity),
-        panEnabled: s.panActive,
+        panEnabled: s.annotations.mode == ScoreInteractionMode.read ||
+            (s.annotations.mode != ScoreInteractionMode.annotate && s.panActive),
         child: SizedBox(
           width: image.width.toDouble(),
           height: image.height.toDouble(),
-          child: Stack(
+          child: AnnotationSurface(
+            controller: s.annotations,
+            viewportTransform: s.transform,
+            document: view.space == CoordinateSpace.original
+                ? 'original'
+                : view.name,
+            page: page,
+            size: Size(image.width.toDouble(), image.height.toDouble()),
+            child: Stack(
             fit: StackFit.expand,
             children: [
               RawImage(image: image, filterQuality: FilterQuality.medium, fit: BoxFit.fill),
               if (overlays) ScoreOverlay(view: view),
-              if (overlays) SymbolInteractionLayer(view: view),
+              if (overlays && s.annotations.mode == ScoreInteractionMode.edit)
+                SymbolInteractionLayer(view: view),
             ],
+          ),
           ),
         ),
       );

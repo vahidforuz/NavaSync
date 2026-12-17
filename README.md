@@ -50,8 +50,28 @@ application through a C ABI and Dart FFI.
 > across reruns), and the score is regenerated from the corrected data. Edits
 > are tested natively and in pure Dart; the graphical interaction is not yet
 > verified in the running application. See
-> `docs/STEP_16_6_INTERACTIVE_NOTE_EDITING.md`. Voices, ties, tuplet
-> recognition and audio synchronisation are out of scope so far.
+> `docs/STEP_16_6_INTERACTIVE_NOTE_EDITING.md`.
+>
+> Step 16.7 adds:
+>
+> - a musical clipboard: copy, cut, paste (insert or replace), duplicate and
+>   paste at pitch;
+> - score layout control: measures per system, manual system breaks, moving
+>   a measure to the next or previous system, and hiding measure numbers.
+>
+> The engine builds the clipboard natively and keeps pitch, accidentals,
+> durations and chords. Layout is written as MusicXML layout directives and
+> never changes the music. Both are tested natively and in pure Dart; the
+> graphical interaction is not yet verified in the running application. See
+> `docs/STEP_16_7_CLIPBOARD_SCORE_LAYOUT.md`.
+>
+> Step 16.8 is in progress: vector handwriting, highlighting and Unicode text
+> annotations are overlaid on score views, with page, measure and note anchors,
+> local layers, project persistence and digital SVG export. Graphical and device
+> verification is still required. See `docs/STEP_16_8_PROGRESS.md`.
+>
+> Voices, ties, tuplet recognition and audio synchronisation are out of scope
+> so far.
 
 ## Status
 
@@ -72,6 +92,7 @@ application through a C ABI and Dart FFI.
 | 14 | Ledger line detection and extended staff geometry | `feature/14-ledger-line-detection` |
 | 15 | Musical pitch and octave calculation | `feature/15-pitch-octave-calculation` |
 | 16.6 | Interactive musical note editing in the digital score | `feature/16.6-interactive-note-editing` |
+| 16.7 | Musical clipboard and score layout control | `feature/16.7-clipboard-score-layout` |
 
 See [docs/architecture.md](docs/architecture.md) for the design,
 [docs/recognition.md](docs/recognition.md) for symbol recognition,

@@ -1,5 +1,6 @@
 #include "navasync/notation/score_renderer.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -28,6 +29,7 @@ Status RenderOptions::validate() const {
   if (spacing_system && (*spacing_system < 0 || *spacing_system > 48)) return bad("spacing_system must be 0..48");
   if (font.empty() || font.find_first_of("\"\\/") != std::string::npos) return bad("invalid font name");
   if (max_pages < 1) return bad("max_pages must be >= 1");
+  if (breaks != "auto" && breaks != "smart") return bad("breaks must be auto or smart");
   return okStatus();
 }
 
@@ -41,7 +43,7 @@ std::string RenderOptions::json() const {
   spacing_staff ? w.value(*spacing_staff) : w.null();
   w.key("spacing_system");
   spacing_system ? w.value(*spacing_system) : w.null();
-  w.field("adjust_page_height", adjust_page_height).field("font", font);
+  w.field("adjust_page_height", adjust_page_height).field("font", font).field("breaks", breaks);
   w.field("units", "tenths of a millimetre (page, margins); percent (scale)");
   w.endObject();
   return w.str();
@@ -237,8 +239,77 @@ Result<PreviewRendering> renderPreview(const MusicXmlExport& preview, ScoreRende
   strings(r, "import_warnings", out.output.import_warnings);
   strings(r, "render_warnings", out.output.render_warnings);
   strings(r, "errors", errors);
+  // Step 16.7: actual systems (requested ones are in the export report).
+  const auto systems = renderedSystems(out.output.pages);
+  r.key("systems").beginArray();
+  for (const auto& s : systems) {
+    r.beginObject().field("page", s.page);
+    r.key("measures").beginArray();
+    for (int mn : s.measures) r.value(static_cast<std::int64_t>(mn));
+    r.endArray().endObject();
+  }
+  r.endArray();
+  r.key("layout").beginObject();
+  r.field("breaks", options.breaks).field("page_width", options.page_width);
+  r.field("requested_page_width", options.requested_page_width ? options.requested_page_width : options.page_width);
+  r.field("page_width_adjusted", options.requested_page_width != 0 && options.requested_page_width != options.page_width);
+  r.key("requested_system_starts").beginArray();
+  for (int v : preview.requested_system_starts) r.value(static_cast<std::int64_t>(v));
+  r.endArray();
+  r.key("actual_system_starts").beginArray();
+  std::vector<int> actual;
+  for (const auto& s : systems) {
+    if (!s.measures.empty()) actual.push_back(s.measures.front());
+  }
+  for (int v : actual) r.value(static_cast<std::int64_t>(v));
+  r.endArray();
+  r.field("requested_exact", preview.requested_exact);
+  r.field("requested_achieved", layoutAchieved(preview.requested_system_starts, preview.requested_exact, actual));
+  r.endObject();
   r.endObject();
   out.report_json = r.str();
+  return out;
+}
+
+bool layoutAchieved(const std::vector<int>& requested, bool exact, const std::vector<int>& actual) {
+  if (requested.empty()) return true;
+  if (exact) return actual == requested;
+  return std::all_of(requested.begin(), requested.end(),
+                     [&](int s) { return std::find(actual.begin(), actual.end(), s) != actual.end(); });
+}
+
+std::vector<RenderedSystem> renderedSystems(const std::vector<RenderedPage>& pages) {
+  std::vector<RenderedSystem> out;
+  for (const auto& p : pages) {
+    const std::string& s = p.svg;
+    std::size_t pos = 0;
+    while ((pos = s.find("<g ", pos)) != std::string::npos) {
+      const std::size_t end = s.find('>', pos);
+      if (end == std::string::npos) break;
+      const std::string tag = s.substr(pos, end - pos);
+      pos = end;
+      auto attr = [&](const char* name) -> std::string {
+        const std::string key = std::string(" ") + name + "=\"";
+        const auto a = tag.find(key);
+        if (a == std::string::npos) return {};
+        const auto b = tag.find('"', a + key.size());
+        return b == std::string::npos ? std::string() : tag.substr(a + key.size(), b - a - key.size());
+      };
+      const std::string cls = attr("class");
+      if (cls == "system") {
+        out.push_back({p.number, {}});
+      } else if (cls == "measure" && !out.empty()) {
+        const std::string id = attr("id");
+        const auto m = id.rfind("-m");
+        if (m != std::string::npos && m + 2 < id.size()) {
+          try {
+            out.back().measures.push_back(std::stoi(id.substr(m + 2)));
+          } catch (...) {  // not a NavaSync measure id
+          }
+        }
+      }
+    }
+  }
   return out;
 }
 
