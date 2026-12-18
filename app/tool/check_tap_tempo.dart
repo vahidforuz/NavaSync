@@ -1,4 +1,7 @@
-import '../lib/src/metronome/tap_tempo.dart';
+// Command-line check: results are printed.
+// ignore_for_file: avoid_print
+
+import 'package:navasync_app/src/metronome/tap_tempo.dart';
 
 void main() {
   final tap = TapTempo();

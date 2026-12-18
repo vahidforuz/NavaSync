@@ -363,33 +363,37 @@ Future<void> _contextDialog(BuildContext context, AppState s, int page, StaffLin
 
 /// Menu entries of the staff line commands (contextual entries need the
 /// selected staff line).
-List<PopupMenuEntry<String>> staffLineMenuItems(AppState s) {
+/// The staff line commands: (command, label, enabled); null separates
+/// groups. Shown by the context menu and the editing toolbars, run with
+/// [runStaffLineCommand].
+List<(String, String, bool)?> staffLineCommands(AppState s) {
   final sel = s.selectedStaffLine;
   final line = sel?.line;
   final inserted = line?.inserted ?? false;
   final canStart = s.staffLinePage(StaffLinePosition.start) != null;
   return [
-    PopupMenuItem(value: 'insert', enabled: canStart, child: const Text('Insert Staff Line…')),
-    PopupMenuItem(value: 'above', enabled: line != null, child: const Text('Insert Staff Line Above')),
-    PopupMenuItem(value: 'below', enabled: line != null, child: const Text('Insert Staff Line Below')),
-    PopupMenuItem(value: 'start', enabled: canStart, child: const Text('Insert at Beginning')),
-    PopupMenuItem(value: 'end', enabled: canStart, child: const Text('Insert at End')),
-    const PopupMenuDivider(),
-    PopupMenuItem(value: 'add-measure', enabled: inserted, child: const Text('Add Measure to Staff Line')),
-    PopupMenuItem(
-        value: 'remove-measure',
-        enabled: inserted && (line?.measures.length ?? 0) > 1,
-        child: const Text('Remove Last Measure of Staff Line')),
-    PopupMenuItem(value: 'measures', enabled: inserted, child: const Text('Measures in Staff Line…')),
-    PopupMenuItem(value: 'context', enabled: inserted, child: const Text('Staff Line Clef, Key and Time…')),
-    const PopupMenuDivider(),
-    PopupMenuItem(
-      value: 'delete',
-      enabled: inserted,
-      child: Text(line != null && !inserted ? 'Delete Staff Line (inserted lines only)' : 'Delete Staff Line'),
-    ),
+    ('insert', 'Insert Staff Line…', canStart),
+    ('above', 'Insert Staff Line Above', line != null),
+    ('below', 'Insert Staff Line Below', line != null),
+    ('start', 'Insert at Beginning', canStart),
+    ('end', 'Insert at End', canStart),
+    null,
+    ('add-measure', 'Add Measure to Staff Line', inserted),
+    ('remove-measure', 'Remove Last Measure of Staff Line', inserted && (line?.measures.length ?? 0) > 1),
+    ('measures', 'Measures in Staff Line…', inserted),
+    ('context', 'Staff Line Clef, Key and Time…', inserted),
+    null,
+    ('delete', line != null && !inserted ? 'Delete Staff Line (inserted lines only)' : 'Delete Staff Line', inserted),
   ];
 }
+
+List<PopupMenuEntry<String>> staffLineMenuItems(AppState s) => [
+  for (final c in staffLineCommands(s))
+    if (c == null)
+      const PopupMenuDivider()
+    else
+      PopupMenuItem(value: c.$1, enabled: c.$3, child: Text(c.$2)),
+];
 
 /// Runs a command chosen from [staffLineMenuItems].
 Future<void> runStaffLineCommand(BuildContext context, AppState s, String? choice) async {

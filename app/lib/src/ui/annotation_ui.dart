@@ -5,442 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/annotations.dart';
-import '../models/score_layout.dart';
 import '../geometry/geometry_guard.dart';
 import '../models/music_edit.dart';
 import '../models/preview.dart';
 import '../state/annotations.dart';
-import 'responsive/responsive_scope.dart';
 
-class AnnotationToolbar extends StatelessWidget {
-  const AnnotationToolbar({
-    super.key,
-    required this.controller,
-    this.digital = false,
-    this.unresolved = const [],
-    this.onModeSelected,
-    this.showModeSelector = true,
-  });
-  final AnnotationController controller;
-  final bool digital;
-  final List<ScoreAnnotation> unresolved;
-  final ValueChanged<ScoreInteractionMode>? onModeSelected;
-
-  /// False on touch layouts, whose bottom bar selects Read / Edit / Annotate.
-  final bool showModeSelector;
-
-  /// Whether the toolbar has anything to show (touch layouts show it only
-  /// in Annotate mode, without the mode selector).
-  static bool visibleOnTouch(AnnotationController c) =>
-      c.mode == ScoreInteractionMode.annotate;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = controller;
-    final touch = ResponsiveScope.of(context).touchFirst;
-    IconButton button(
-      IconData icon,
-      String tip,
-      VoidCallback? action, {
-      bool active = false,
-    }) => IconButton(
-      icon: Icon(
-        icon,
-        color: active ? Theme.of(context).colorScheme.primary : null,
-      ),
-      tooltip: tip,
-      onPressed: action,
-      visualDensity: touch ? VisualDensity.standard : VisualDensity.compact,
-    );
-    Future<String?> ask(String title, String value) async {
-      final input = TextEditingController(text: value);
-      final result = await showDialog<String>(
-        context: context,
-        builder: (d) => AlertDialog(
-          title: Text(title),
-          content: TextField(
-            controller: input,
-            autofocus: true,
-            maxLines: title == 'Edit comment' ? 6 : 1,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(d),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(d, input.text),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      );
-      input.dispose();
-      return result;
-    }
-
-    return SizedBox(
-      height: touch ? 52 : 44,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: [
-          if (showModeSelector)
-          SegmentedButton<ScoreInteractionMode>(
-            showSelectedIcon: false,
-            selected: {c.mode},
-            segments: [
-              const ButtonSegment(
-                value: ScoreInteractionMode.read,
-                label: Text('Read'),
-                icon: Icon(Icons.pan_tool_alt_outlined),
-              ),
-              const ButtonSegment(
-                value: ScoreInteractionMode.edit,
-                label: Text('Edit'),
-                icon: Icon(Icons.music_note),
-              ),
-              const ButtonSegment(
-                value: ScoreInteractionMode.annotate,
-                label: Text('Annotate'),
-                icon: Icon(Icons.draw_outlined),
-              ),
-            ],
-            onSelectionChanged: (v) => onModeSelected == null
-                ? c.setMode(v.first)
-                : onModeSelected!(v.first),
-          ),
-          if (c.mode == ScoreInteractionMode.annotate) ...[
-            for (final (tool, icon, tip) in [
-              (
-                AnnotationTool.select,
-                Icons.select_all,
-                'Select or move annotation',
-              ),
-              (AnnotationTool.pen, Icons.edit, 'Pen'),
-              (AnnotationTool.pencil, Icons.create_outlined, 'Pencil'),
-              (AnnotationTool.highlighter, Icons.border_color, 'Highlighter'),
-              (AnnotationTool.eraser, Icons.auto_fix_off, 'Erase annotation'),
-              (AnnotationTool.text, Icons.text_fields, 'Text comment'),
-            ])
-              button(icon, tip, () => c.setTool(tool), active: c.tool == tool),
-            if (c.tool == AnnotationTool.eraser)
-              button(
-                c.partialEraser
-                    ? Icons.content_cut
-                    : Icons.delete_sweep_outlined,
-                c.partialEraser
-                    ? 'Partial stroke eraser'
-                    : 'Whole stroke eraser',
-                () => c.setPartialEraser(!c.partialEraser),
-                active: c.partialEraser,
-              ),
-            button(
-              Icons.touch_app_outlined,
-              c.fingerNavigates
-                  ? 'Finger pans; stylus or mouse draws'
-                  : 'Finger draws',
-              () => c.setFingerNavigates(!c.fingerNavigates),
-              active: c.fingerNavigates,
-            ),
-            PopupMenuButton<AnchorKind>(
-              tooltip: 'Anchor type',
-              initialValue: c.anchor,
-              onSelected: (v) {
-                c.setAnchor(v);
-                if (c.selected != null) c.startReassign();
-              },
-              itemBuilder: (_) => [
-                for (final v in AnchorKind.values)
-                  PopupMenuItem(
-                    value: v,
-                    child: Text(
-                      '${v.name[0].toUpperCase()}${v.name.substring(1)} anchor',
-                    ),
-                  ),
-              ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Center(child: Text('Anchor: ${c.anchor.name}')),
-              ),
-            ),
-            PopupMenuButton<Color>(
-              tooltip: 'Ink color',
-              onSelected: (v) {
-                c.setColor(v);
-                final selected = c.selected;
-                if (selected != null) c.update(selected.copyWith(color: v));
-              },
-              itemBuilder: (_) => [
-                for (final (name, color) in [
-                  ('Black', Colors.black),
-                  ('Blue', Colors.blue),
-                  ('Red', Colors.red),
-                  ('Green', Colors.green),
-                  ('Yellow', Colors.yellow),
-                  ('Orange', Colors.orange),
-                  ('Purple', Colors.purple),
-                ])
-                  PopupMenuItem(value: color, child: Text(name)),
-              ],
-              icon: Icon(Icons.palette_outlined, color: c.color),
-            ),
-            button(Icons.colorize, 'Custom ink color (hex)', () async {
-              final raw = await ask(
-                'Custom color (RGB hex)',
-                '#${c.color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}',
-              );
-              if (raw == null) return;
-              final hex = raw.trim().replaceFirst('#', '');
-              if (!RegExp(r'^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$').hasMatch(hex)) {
-                if (context.mounted)
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Enter 6 or 8 hexadecimal digits.'),
-                    ),
-                  );
-                return;
-              }
-              final color = Color(
-                hex.length == 6
-                    ? 0xFF000000 | int.parse(hex, radix: 16)
-                    : int.parse(hex, radix: 16),
-              );
-              c.setColor(color);
-              final selected = c.selected;
-              if (selected != null) c.update(selected.copyWith(color: color));
-            }),
-            SizedBox(
-              width: 110,
-              child: Slider(
-                value: c.thickness.clamp(0.5, 30),
-                min: 0.5,
-                max: 30,
-                label: 'Thickness',
-                onChanged: c.setThickness,
-                onChangeEnd: (v) {
-                  final selected = c.selected;
-                  if (selected != null)
-                    c.update(selected.copyWith(thickness: v));
-                },
-              ),
-            ),
-            SizedBox(
-              width: 105,
-              child: Slider(
-                value: c.opacity,
-                min: 0.05,
-                max: 1,
-                label: 'Opacity',
-                onChanged: c.setOpacity,
-                onChangeEnd: (v) {
-                  final selected = c.selected;
-                  if (selected != null) c.update(selected.copyWith(opacity: v));
-                },
-              ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Annotation layers',
-              onSelected: (value) async {
-                if (value == 'new') {
-                  final name = await ask('New layer', '');
-                  if (name != null) c.addLayer(name);
-                } else if (value == 'rename') {
-                  final layer = c.layerOf(c.activeLayer);
-                  if (layer != null) {
-                    final name = await ask('Rename layer', layer.name);
-                    if (name != null && name.trim().isNotEmpty)
-                      c.updateLayer(layer.copyWith(name: name.trim()));
-                  }
-                } else if (value == 'delete') {
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (d) => AlertDialog(
-                      title: const Text('Delete annotation layer?'),
-                      content: const Text(
-                        'All annotations in this layer will be deleted.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(d, false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.pop(d, true),
-                          child: const Text('Delete'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (ok == true) c.deleteLayer(c.activeLayer);
-                } else if (value == 'toggle') {
-                  final l = c.layerOf(c.activeLayer)!;
-                  c.updateLayer(l.copyWith(visible: !l.visible));
-                } else if (value == 'lock') {
-                  final l = c.layerOf(c.activeLayer)!;
-                  c.updateLayer(l.copyWith(locked: !l.locked));
-                } else
-                  c.setActiveLayer(value);
-              },
-              itemBuilder: (_) => [
-                for (final l in c.layers)
-                  CheckedPopupMenuItem(
-                    value: l.id,
-                    checked: l.id == c.activeLayer,
-                    child: Text(
-                      '${l.name}${l.visible ? '' : ' (hidden)'}${l.locked ? ' (locked)' : ''}',
-                    ),
-                  ),
-                const PopupMenuDivider(),
-                const PopupMenuItem(value: 'new', child: Text('New layer…')),
-                const PopupMenuItem(
-                  value: 'rename',
-                  child: Text('Rename active layer…'),
-                ),
-                const PopupMenuItem(
-                  value: 'toggle',
-                  child: Text('Show or hide active layer'),
-                ),
-                const PopupMenuItem(
-                  value: 'lock',
-                  child: Text('Lock or unlock active layer'),
-                ),
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Delete active layer…'),
-                ),
-              ],
-              icon: const Icon(Icons.layers_outlined),
-            ),
-            if (c.selected != null)
-              PopupMenuButton<String>(
-                tooltip: 'Selected annotation',
-                onSelected: (v) async {
-                  final selected = c.selected;
-                  if (selected == null) return;
-                  if (v.startsWith('layer:')) {
-                    c.update(selected.copyWith(layerId: v.substring(6)));
-                    return;
-                  }
-                  if (v == 'reassign') {
-                    c.startReassign();
-                    return;
-                  }
-                  if (v == 'larger') {
-                    c.update(
-                      selected.copyWith(fontSize: selected.fontSize + 2),
-                    );
-                    return;
-                  }
-                  if (v == 'smaller') {
-                    c.update(
-                      selected.copyWith(
-                        fontSize: math.max(6, selected.fontSize - 2),
-                      ),
-                    );
-                    return;
-                  }
-                  if (v == 'border') {
-                    c.update(selected.copyWith(border: !selected.border));
-                    return;
-                  }
-                  if (v == 'background') {
-                    c.update(
-                      selected.copyWith(
-                        background:
-                            selected.background == null ||
-                                selected.background!.a == 0
-                            ? Colors.white70
-                            : Colors.transparent,
-                      ),
-                    );
-                    return;
-                  }
-                  if (v.startsWith('align:')) {
-                    c.update(
-                      selected.copyWith(
-                        align: TextAlign.values.byName(v.substring(6)),
-                      ),
-                    );
-                    return;
-                  }
-                },
-                itemBuilder: (_) => [
-                  const PopupMenuItem(
-                    value: 'reassign',
-                    child: Text('Reassign anchor: click target'),
-                  ),
-                  for (final l in c.layers)
-                    PopupMenuItem(
-                      value: 'layer:${l.id}',
-                      child: Text('Move to ${l.name}'),
-                    ),
-                  if (c.selected?.kind == AnnotationKind.text) ...[
-                    const PopupMenuItem(
-                      value: 'larger',
-                      child: Text('Increase font size'),
-                    ),
-                    const PopupMenuItem(
-                      value: 'smaller',
-                      child: Text('Decrease font size'),
-                    ),
-                    const PopupMenuItem(
-                      value: 'align:left',
-                      child: Text('Align left'),
-                    ),
-                    const PopupMenuItem(
-                      value: 'align:center',
-                      child: Text('Align center'),
-                    ),
-                    const PopupMenuItem(
-                      value: 'align:right',
-                      child: Text('Align right'),
-                    ),
-                    const PopupMenuItem(
-                      value: 'border',
-                      child: Text('Toggle border'),
-                    ),
-                    const PopupMenuItem(
-                      value: 'background',
-                      child: Text('Toggle background'),
-                    ),
-                  ],
-                ],
-                icon: const Icon(Icons.tune),
-              ),
-            if (unresolved.isNotEmpty)
-              PopupMenuButton<String>(
-                tooltip: 'Unresolved anchors',
-                onSelected: (id) {
-                  c.select(id);
-                  c.startReassign();
-                },
-                itemBuilder: (_) => [
-                  for (final a in unresolved)
-                    PopupMenuItem(
-                      value: a.id,
-                      child: Text('${a.kind.name} ${a.id}: ${a.anchorId}'),
-                    ),
-                ],
-                child: Center(child: Text('${unresolved.length} unresolved')),
-              ),
-            button(Icons.undo, 'Undo annotation', c.canUndo ? c.undo : null),
-            button(Icons.redo, 'Redo annotation', c.canRedo ? c.redo : null),
-            button(
-              Icons.delete_outline,
-              'Delete selected annotation',
-              c.selectedId == null ? null : c.deleteSelected,
-            ),
-            button(
-              c.visible ? Icons.visibility : Icons.visibility_off,
-              'Show or hide annotations',
-              () => c.setVisible(!c.visible),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
+// The Edit and Annotate toolbars are in editing/ (adaptive_toolbars.dart):
+// one set of tools (tool_groups.dart) in three presentations.
 
 /// A score overlay in its own document coordinate system. The child is the
 /// existing renderer. Only annotation mode claims pointer gestures.
@@ -535,8 +106,9 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
   ({AnchorKind kind, String id, int page, Rect rect})? _anchorAt(Offset p) {
     final c = widget.controller;
     final page = Offset.zero & widget.size;
-    if (c.anchor == AnchorKind.page)
+    if (c.anchor == AnchorKind.page) {
       return (kind: AnchorKind.page, id: '', page: widget.page, rect: page);
+    }
     if (widget.score == null) return null;
     if (c.anchor == AnchorKind.note) {
       final e = widget.score!.hit(widget.page, p.dx, p.dy);
@@ -592,13 +164,15 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
           pts.first.dy,
           a.width * r.width,
           a.height * r.height,
-        ).inflate(8).contains(p))
+        ).inflate(8).contains(p)) {
           return a;
+        }
       } else {
         for (var i = 1; i < pts.length; i++) {
           if (AnnotationCoordinates.distanceToSegment(p, pts[i - 1], pts[i]) <=
-              math.max(8, a.thickness / 2))
+              math.max(8, a.thickness / 2)) {
             return a;
+          }
         }
         if (pts.length == 1 && (p - pts.first).distance < 8) return a;
       }
@@ -612,13 +186,14 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
     final points = a.points
         .map((p) => AnnotationCoordinates.fromLocal(Offset(p.x, p.y), r))
         .toList();
-    if (a.kind == AnnotationKind.text)
+    if (a.kind == AnnotationKind.text) {
       return Rect.fromLTWH(
         points.first.dx,
         points.first.dy,
         a.width * r.width,
         a.height * r.height,
       );
+    }
     return Rect.fromLTRB(
       points.map((p) => p.dx).reduce(math.min),
       points.map((p) => p.dy).reduce(math.min),
@@ -641,8 +216,9 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
         e.buttons == kSecondaryMouseButton ||
         (c.layerOf(c.activeLayer)?.locked == true &&
             c.tool != AnnotationTool.select &&
-            c.tool != AnnotationTool.eraser))
+            c.tool != AnnotationTool.eraser)) {
       return;
+    }
     _pointer = e.pointer;
     _down = e.localPosition;
     if (c.reassigning) {
@@ -687,8 +263,9 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
     if (c.tool == AnnotationTool.select && c.selected != null) {
       final selectedBounds = _bounds(c.selected!);
       if (selectedBounds != null &&
-          (e.localPosition - selectedBounds.bottomRight).distance <= 12)
+          (e.localPosition - selectedBounds.bottomRight).distance <= 12) {
         hit = c.selected;
+      }
     }
     if (c.tool == AnnotationTool.eraser) {
       if (hit != null) {
@@ -807,8 +384,9 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
         AnnotationCoordinates.fromLocal(Offset(last.x, last.y), rect),
         e.localPosition,
         d.thickness,
-      ))
+      )) {
         return;
+      }
       if (_draftPoints.length >= 100000) return;
       _draftPoints.add(
         InkPoint(
@@ -833,8 +411,9 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
     _pointer = null;
     final d = _draft;
     _draft = null;
-    if (d != null)
+    if (d != null) {
       widget.controller.add(d.copyWith(points: List.of(_draftPoints)));
+    }
     final m = _moving;
     _moving = null;
     if (m != null &&
@@ -938,7 +517,9 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
     input.dispose();
     if (!mounted || widget.controller.mode != ScoreInteractionMode.annotate ||
         widget.document != document || widget.page != page ||
-        result == null || result.isEmpty) return;
+        result == null || result.isEmpty) {
+      return;
+    }
     final c = widget.controller;
     final q = AnnotationCoordinates.toLocal(p, anchor.rect);
     c.add(
@@ -1053,9 +634,10 @@ class AnnotationPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size bounds) {
     if (!hasPositiveFiniteSize(size)) return;
-    for (final a in [...controller.items, if (draft != null) draft!]) {
-      if (!(layerIds?.contains(a.layerId) ?? controller.canSee(a.layerId)))
+    for (final a in [...controller.items, ?draft]) {
+      if (!(layerIds?.contains(a.layerId) ?? controller.canSee(a.layerId))) {
         continue;
+      }
       final r = controller.resolve(
         a,
         document: document,
@@ -1075,15 +657,17 @@ class AnnotationPainter extends CustomPainter {
           a.width * r.width,
           a.height * r.height,
         );
-        if (a.background != null)
+        if (a.background != null) {
           canvas.drawRect(box, Paint()..color = a.background!);
-        if (a.border)
+        }
+        if (a.border) {
           canvas.drawRect(
             box,
             Paint()
               ..color = a.color
               ..style = PaintingStyle.stroke,
           );
+        }
         final tp = TextPainter(
           text: TextSpan(
             text: a.text,
@@ -1117,13 +701,13 @@ class AnnotationPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round
           ..style = PaintingStyle.stroke;
-        if (points.length == 1)
+        if (points.length == 1) {
           canvas.drawCircle(
             points.first,
             a.thickness * a.points.first.pressure / 2,
             paint..style = PaintingStyle.fill,
           );
-        else {
+        } else {
           for (var i = 1; i < points.length; i++) {
             canvas.drawLine(
               points[i - 1],

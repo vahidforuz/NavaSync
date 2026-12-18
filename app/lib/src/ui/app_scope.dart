@@ -15,6 +15,17 @@ class FileDialogs {
 
   Future<String?> openScore() async => (await openFile(acceptedTypeGroups: const [scoreTypes]))?.path;
 
+  static const pdfTypes = XTypeGroup(label: 'PDF scores', extensions: ['pdf']);
+  static const imageTypes = XTypeGroup(
+    label: 'Score images (PNG, JPEG, TIFF, BMP)',
+    extensions: ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp'],
+  );
+
+  /// Home screen quick actions: a PDF, or a photo or scan of a score.
+  Future<String?> openPdf() async => (await openFile(acceptedTypeGroups: const [pdfTypes]))?.path;
+
+  Future<String?> openImage() async => (await openFile(acceptedTypeGroups: const [imageTypes]))?.path;
+
   Future<String?> openProject() async => (await openFile(acceptedTypeGroups: const [projectTypes]))?.path;
 
   Future<String?> saveProject(String suggestedName) async =>

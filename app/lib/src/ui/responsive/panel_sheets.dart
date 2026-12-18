@@ -14,66 +14,125 @@ import '../pipeline_panel.dart';
 import '../right_sidebar.dart';
 import '../inspector.dart';
 import '../score_editor_ui.dart';
+import '../design/tokens.dart';
 
 /// Opens [child] in a modal bottom sheet of [heightFactor] of the screen,
-/// with a title row, a close button and room for the on-screen keyboard.
-/// Swipe down, tap outside or Close dismiss it.
+/// with a drag handle, a title row, an Expand / Collapse button, a close
+/// button and room for the on-screen keyboard. Swipe down, tap outside or
+/// Close dismiss it. Opening and closing a sheet never touches the
+/// document, the selection or the view.
 Future<void> showWorkspaceSheet(
   BuildContext context, {
   required String title,
   required Widget child,
   double heightFactor = 0.72,
+  IconData? icon,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
   showDragHandle: true,
-  builder: (sheet) {
-    final mq = MediaQuery.of(sheet);
-    final height = (mq.size.height - mq.padding.top) * heightFactor;
+  builder: (sheet) => _ExpandableSheet(
+    title: title,
+    icon: icon,
+    heightFactor: heightFactor,
+    child: child,
+  ),
+);
+
+class _ExpandableSheet extends StatefulWidget {
+  const _ExpandableSheet({
+    required this.title,
+    required this.heightFactor,
+    required this.child,
+    this.icon,
+  });
+  final String title;
+  final double heightFactor;
+  final Widget child;
+  final IconData? icon;
+
+  @override
+  State<_ExpandableSheet> createState() => _ExpandableSheetState();
+}
+
+class _ExpandableSheetState extends State<_ExpandableSheet> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final theme = Theme.of(context);
+    final canExpand = widget.heightFactor < 0.92;
+    final factor = _expanded ? 0.95 : widget.heightFactor;
+    final height = (mq.size.height - mq.padding.top) * factor;
     return Padding(
       // Keeps text fields of the panel above the on-screen keyboard.
       padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
-      child: SizedBox(
+      child: AnimatedContainer(
+        duration: NavaMotion.of(context, NavaMotion.normal),
+        curve: NavaMotion.curve,
         height: height,
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+              padding: const EdgeInsets.fromLTRB(20, 0, 8, 6),
               child: Row(
                 children: [
+                  if (widget.icon != null) ...[
+                    Icon(widget.icon, color: theme.colorScheme.primary),
+                    const SizedBox(width: 10),
+                  ],
                   Expanded(
-                    child: Text(
-                      title,
-                      style: Theme.of(sheet).textTheme.titleMedium,
-                      overflow: TextOverflow.ellipsis,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        widget.title,
+                        style: theme.textTheme.titleLarge,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
+                  if (canExpand)
+                    IconButton(
+                      tooltip: _expanded ? 'Collapse' : 'Expand',
+                      icon: Icon(
+                        _expanded
+                            ? Icons.close_fullscreen_rounded
+                            : Icons.open_in_full_rounded,
+                      ),
+                      onPressed: () => setState(() => _expanded = !_expanded),
+                    ),
                   IconButton(
                     tooltip: 'Close',
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(sheet),
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
             ),
             const Divider(height: 1),
-            Expanded(child: child),
+            Expanded(child: widget.child),
           ],
         ),
       ),
     );
-  },
-);
+  }
+}
 
 /// Pages (thumbnails and navigation).
-Future<void> showPagesSheet(BuildContext context) =>
-    showWorkspaceSheet(context, title: 'Pages', child: const PagesPanel());
+Future<void> showPagesSheet(BuildContext context) => showWorkspaceSheet(
+  context,
+  title: 'Pages',
+  icon: Icons.auto_stories_outlined,
+  child: const PagesPanel(),
+);
 
 /// Inspector, Properties and Overlays (the desktop right panel).
 Future<void> showInspectorSheet(BuildContext context) => showWorkspaceSheet(
   context,
   title: 'Inspector and properties',
+  icon: Icons.info_outline_rounded,
   child: const RightSidebar(),
   heightFactor: 0.8,
 );
@@ -82,6 +141,7 @@ Future<void> showInspectorSheet(BuildContext context) => showWorkspaceSheet(
 Future<void> showOverlaysSheet(BuildContext context) => showWorkspaceSheet(
   context,
   title: 'Overlays',
+  icon: Icons.layers_outlined,
   child: const OverlayControls(),
 );
 
@@ -90,6 +150,7 @@ Future<void> showMusicPropertiesSheet(BuildContext context) =>
     showWorkspaceSheet(
       context,
       title: 'Musical properties',
+      icon: Icons.music_note_outlined,
       heightFactor: 0.55,
       child: const _MusicProperties(),
     );
@@ -116,6 +177,7 @@ Future<void> showDiagnosticsSheet(BuildContext context, {int initialTab = 0}) =>
     showWorkspaceSheet(
       context,
       title: 'Recognition and diagnostics',
+      icon: Icons.insights_outlined,
       heightFactor: 0.85,
       child: DiagnosticsPanel(initialTab: initialTab),
     );

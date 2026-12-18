@@ -526,8 +526,9 @@ class MetronomeController extends ChangeNotifier {
       c.progressStep = progressStep;
       c.progressMeasures = progressMeasures;
       c.groupCount = configuredGroups.length;
-      for (var i = 0; i < 16; i++)
+      for (var i = 0; i < 16; i++) {
         c.groups[i] = i < configuredGroups.length ? configuredGroups[i] : 0;
+      }
     });
   }
 
@@ -737,10 +738,11 @@ class MetronomeController extends ChangeNotifier {
     startQuarters = timeline.measures[next].start.value;
     heardQuarters = startQuarters;
     _cursorRest = startQuarters;
-    if (wasRunning)
+    if (wasRunning) {
       start();
-    else
+    } else {
       notifyListeners();
+    }
   }
 
   void setStartPosition(double quarter, {bool play = false}) {
@@ -750,10 +752,11 @@ class MetronomeController extends ChangeNotifier {
     heardQuarters = quarter;
     _cursorRest = quarter;
     completed = false;
-    if (play)
+    if (play) {
       start();
-    else
+    } else {
       notifyListeners();
+    }
   }
 
   void toggle() {

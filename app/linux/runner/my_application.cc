@@ -14,6 +14,37 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// User-facing name (window title, taskbar, application switcher). The
+// executable, application ID and bundle keep their technical names.
+static const char kApplicationName[] = "NavaSync";
+
+// The NavaSync icon for the window, taskbar and switcher. The icon is
+// bundled with the application as a Flutter asset, found next to the
+// executable (never an absolute source path). An installed icon theme entry
+// named after the application ID (see linux/packaging) is the fallback.
+static void set_window_icon(GtkWindow* window) {
+  gtk_window_set_default_icon_name(APPLICATION_ID);
+  gtk_window_set_icon_name(window, APPLICATION_ID);
+  g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
+  if (exe == nullptr) return;
+  g_autofree gchar* dir = g_path_get_dirname(exe);
+  g_autofree gchar* path =
+      g_build_filename(dir, "data", "flutter_assets", "assets", "icons",
+                       "navasync_icon.png", nullptr);
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GdkPixbuf) icon = gdk_pixbuf_new_from_file(path, &error);
+  if (icon == nullptr) {
+    g_message("NavaSync icon not loaded from %s: %s", path,
+              error != nullptr ? error->message : "unknown error");
+    return;
+  }
+  gtk_window_set_icon(window, icon);
+  // Dialogs and other windows of the application use it too.
+  GList* icons = g_list_append(nullptr, icon);
+  gtk_window_set_default_icon_list(icons);
+  g_list_free(icons);
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -45,14 +76,15 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "navasync_app");
+    gtk_header_bar_set_title(header_bar, kApplicationName);
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "navasync_app");
+    gtk_window_set_title(window, kApplicationName);
   }
 
   gtk_window_set_default_size(window, 1280, 720);
+  set_window_icon(window);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   // Release builds ignore FLUTTER_ENGINE_SWITCHES. Keep the default backend,
@@ -147,6 +179,7 @@ MyApplication* my_application_new() {
   // corresponding .desktop file. This ensures better integration by allowing
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
+  g_set_application_name(kApplicationName);
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",

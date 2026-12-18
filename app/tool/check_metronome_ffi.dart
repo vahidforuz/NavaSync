@@ -1,6 +1,9 @@
+// Command-line check: results are printed.
+// ignore_for_file: avoid_print
+
 import 'dart:ffi';
 
-import '../lib/src/metronome/native_metronome.dart';
+import 'package:navasync_app/src/metronome/native_metronome.dart';
 
 Future<void> main() async {
   assert(sizeOf<NativeMetronomeConfig>() == 160);

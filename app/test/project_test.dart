@@ -133,7 +133,10 @@ void main() {
     await h.idle();
     expect(s.dirty, isTrue);
     // Close asks first; Cancel keeps everything.
-    await h.tap(find.byKey(const ValueKey('tb-close')));
+    // Close document: the toolbar menu, File.
+    await h.tap(find.byKey(const ValueKey('tb-menu')));
+    await h.tap(find.byKey(const ValueKey('app-menu-file')));
+    await h.tap(find.byKey(const ValueKey('menu-close-document')));
     await h.settle();
     expect(find.text('Unsaved changes'), findsWidgets);
     await tester.tap(find.text('Cancel'));

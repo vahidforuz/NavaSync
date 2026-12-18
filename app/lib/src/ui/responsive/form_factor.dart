@@ -6,7 +6,7 @@
 
 import 'dart:math' as math;
 
-import 'package:flutter/widgets.dart' show Size;
+import 'package:flutter/widgets.dart' show Axis, Size;
 
 import '../../state/preview_controller.dart' show ScoreMode;
 import '../../state/annotations.dart' show ScoreInteractionMode;
@@ -122,3 +122,95 @@ abstract final class ResponsivePolicy {
 }
 
 enum UndoTarget { none, music, recognition, annotations }
+
+/// The four workspace modes of the touch layouts. Read, Edit and Annotate
+/// are the shared [ScoreInteractionMode]s; Practice is reading with the
+/// metronome open (no separate state: playback, zoom and selection are the
+/// same in every mode).
+enum WorkspaceMode {
+  read('Read'),
+  edit('Edit'),
+  annotate('Annotate'),
+  practice('Practice');
+
+  const WorkspaceMode(this.label);
+  final String label;
+
+  static WorkspaceMode of({
+    required ScoreInteractionMode interaction,
+    required bool metronomeOpen,
+  }) => switch (interaction) {
+    ScoreInteractionMode.edit => edit,
+    ScoreInteractionMode.annotate => annotate,
+    ScoreInteractionMode.read => metronomeOpen ? practice : read,
+  };
+
+  /// The score interaction of this mode.
+  ScoreInteractionMode get interaction => switch (this) {
+    edit => ScoreInteractionMode.edit,
+    annotate => ScoreInteractionMode.annotate,
+    read || practice => ScoreInteractionMode.read,
+  };
+
+  /// Whether the metronome panel is open in this mode. Leaving Practice
+  /// closes the panel but never stops a running metronome.
+  bool get metronomeOpen => this == practice;
+
+  /// Side panels (pages, inspector) stay closed by default in Read and
+  /// Practice: the score comes first.
+  bool get sidePanelsByDefault => this == edit;
+}
+
+/// Touch layouts: one-handed phone, tablet in portrait, tablet in landscape
+/// (navigation rail and inline side panels).
+enum TouchLayout {
+  phone,
+  tabletPortrait,
+  tabletLandscape;
+
+  /// Landscape tablets from this width get the navigation rail.
+  static const double railMinWidth = 900;
+
+  static TouchLayout of(Size size) {
+    final form = FormFactor.of(size);
+    if (form == FormFactor.mobile) return phone;
+    if (size.width >= railMinWidth && size.width > size.height) {
+      return tabletLandscape;
+    }
+    return tabletPortrait;
+  }
+
+  bool get isPhone => this == phone;
+  bool get usesRail => this == tabletLandscape;
+}
+
+/// Touch-layout decisions (pure; tested in test/responsive_layout_test.dart).
+abstract final class TouchPolicy {
+  /// Width of an inline side panel on a landscape tablet, or 0 when the
+  /// score would keep less than [ResponsivePolicy.minScoreWidth] + 200.
+  static double inlinePanelWidth(double available, {required int panels}) {
+    if (panels <= 0) return 0;
+    final w = (available * 0.28).clamp(260.0, 360.0);
+    final score = available - w * panels;
+    return score >= ResponsivePolicy.minScoreWidth + 200 ? w : 0;
+  }
+
+  /// Side by side: two panes next to each other only where both keep a
+  /// readable width; a portrait phone stacks them.
+  static Axis sideBySideAxis(Size pane) =>
+      pane.width < 600 && pane.height > pane.width
+      ? Axis.vertical
+      : Axis.horizontal;
+
+  /// Read mode on touch: a tap on the score shows or hides the controls
+  /// (full-screen reading), only in the views where a tap does nothing
+  /// else (the original page and the digital score).
+  static bool tapTogglesChrome({
+    required WorkspaceMode mode,
+    required ScoreMode view,
+    required bool correcting,
+  }) =>
+      mode == WorkspaceMode.read &&
+      !correcting &&
+      (view == ScoreMode.original || view == ScoreMode.digital);
+}

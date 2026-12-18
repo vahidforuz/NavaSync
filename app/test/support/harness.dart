@@ -89,7 +89,10 @@ class Harness {
     await tester.pump();
   }
 
+  /// Chooses [item] in the [menu] category of the toolbar's three-dot menu.
   Future<void> openMenu(String menu, String item) async {
+    await tap(find.byKey(const ValueKey('tb-menu')));
+    await settle();
     await tap(find.text(menu));
     await settle();
     await tap(find.text(item).last);

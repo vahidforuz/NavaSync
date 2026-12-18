@@ -1,12 +1,14 @@
 // Pure tests of the responsive layout rules (no widgets are pumped).
 
-import 'package:flutter/widgets.dart' show Size;
+import 'package:flutter/widgets.dart' show Axis, Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:navasync_app/src/state/annotations.dart';
 import 'package:navasync_app/src/state/preview_controller.dart';
 import 'package:navasync_app/src/ui/responsive/form_factor.dart';
 
 void main() {
+  touchLayoutTests();
+
   group('form factor', () {
     test('the checklist viewports map to the intended layouts', () {
       final cases = {
@@ -155,5 +157,93 @@ void main() {
     expect(ResponsivePolicy.sideMusicInspector(FormFactor.tablet, 1000), isTrue);
     expect(ResponsivePolicy.sideMusicInspector(FormFactor.tablet, 760), isFalse);
     expect(ResponsivePolicy.sideMusicInspector(FormFactor.mobile, 1000), isFalse);
+  });
+}
+
+void touchLayoutTests() {
+  group('workspace modes', () {
+    test('Practice is reading with the metronome open', () {
+      expect(
+        WorkspaceMode.of(interaction: ScoreInteractionMode.read, metronomeOpen: false),
+        WorkspaceMode.read,
+      );
+      expect(
+        WorkspaceMode.of(interaction: ScoreInteractionMode.read, metronomeOpen: true),
+        WorkspaceMode.practice,
+      );
+      // Editing and annotating win over an open metronome.
+      expect(
+        WorkspaceMode.of(interaction: ScoreInteractionMode.edit, metronomeOpen: true),
+        WorkspaceMode.edit,
+      );
+      expect(
+        WorkspaceMode.of(interaction: ScoreInteractionMode.annotate, metronomeOpen: true),
+        WorkspaceMode.annotate,
+      );
+    });
+
+    test('each mode maps back to itself', () {
+      for (final m in WorkspaceMode.values) {
+        expect(
+          WorkspaceMode.of(interaction: m.interaction, metronomeOpen: m.metronomeOpen),
+          m,
+          reason: '$m',
+        );
+      }
+      expect(WorkspaceMode.practice.interaction, ScoreInteractionMode.read);
+      expect(WorkspaceMode.read.sidePanelsByDefault, isFalse);
+      expect(WorkspaceMode.practice.sidePanelsByDefault, isFalse);
+    });
+  });
+
+  group('touch layouts', () {
+    test('the checklist viewports', () {
+      final cases = {
+        Size(360, 800): TouchLayout.phone,
+        Size(390, 844): TouchLayout.phone,
+        Size(412, 915): TouchLayout.phone,
+        Size(844, 390): TouchLayout.phone,
+        Size(600, 960): TouchLayout.tabletPortrait,
+        Size(768, 1024): TouchLayout.tabletPortrait,
+        Size(820, 1180): TouchLayout.tabletPortrait,
+        Size(1024, 768): TouchLayout.tabletLandscape,
+        Size(1180, 820): TouchLayout.tabletLandscape,
+        // A tablet-width landscape window narrower than the rail threshold.
+        Size(880, 600): TouchLayout.tabletPortrait,
+      };
+      cases.forEach((size, layout) {
+        expect(TouchLayout.of(size), layout, reason: '$size');
+      });
+      expect(TouchLayout.tabletLandscape.usesRail, isTrue);
+      expect(TouchLayout.tabletPortrait.usesRail, isFalse);
+    });
+
+    test('inline panels keep a readable score', () {
+      expect(TouchPolicy.inlinePanelWidth(1000, panels: 0), 0);
+      final one = TouchPolicy.inlinePanelWidth(1092, panels: 1);
+      expect(one, inInclusiveRange(260, 360));
+      expect(1092 - one, greaterThanOrEqualTo(ResponsivePolicy.minScoreWidth + 200));
+      // Two panels on a narrow landscape tablet: not both inline.
+      expect(TouchPolicy.inlinePanelWidth(800, panels: 2), 0);
+    });
+
+    test('side by side stacks on a portrait phone only', () {
+      expect(TouchPolicy.sideBySideAxis(const Size(360, 600)), Axis.vertical);
+      expect(TouchPolicy.sideBySideAxis(const Size(700, 600)), Axis.horizontal);
+      expect(TouchPolicy.sideBySideAxis(const Size(560, 300)), Axis.horizontal);
+    });
+
+    test('a tap toggles the controls only where taps do nothing else', () {
+      bool toggles(WorkspaceMode m, ScoreMode v, {bool correcting = false}) =>
+          TouchPolicy.tapTogglesChrome(mode: m, view: v, correcting: correcting);
+      expect(toggles(WorkspaceMode.read, ScoreMode.digital), isTrue);
+      expect(toggles(WorkspaceMode.read, ScoreMode.original), isTrue);
+      expect(toggles(WorkspaceMode.read, ScoreMode.recognition), isFalse);
+      expect(toggles(WorkspaceMode.read, ScoreMode.sideBySide), isFalse);
+      expect(toggles(WorkspaceMode.edit, ScoreMode.digital), isFalse);
+      expect(toggles(WorkspaceMode.annotate, ScoreMode.digital), isFalse);
+      expect(toggles(WorkspaceMode.practice, ScoreMode.digital), isFalse);
+      expect(toggles(WorkspaceMode.read, ScoreMode.original, correcting: true), isFalse);
+    });
   });
 }

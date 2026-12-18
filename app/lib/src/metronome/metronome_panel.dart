@@ -416,9 +416,46 @@ class _SimpleStatus extends StatelessWidget {
   }
 }
 
-class _AdvancedControls extends StatelessWidget {
-  const _AdvancedControls({required this.metronome});
+/// Every advanced metronome setting (tempo and rhythm, sound and accents,
+/// practice, Follow Score), for the touch layouts' settings sheet. The same
+/// widgets as the desktop panel's Advanced mode.
+class MetronomeAdvancedSettings extends StatelessWidget {
+  const MetronomeAdvancedSettings({super.key, required this.metronome});
   final MetronomeController metronome;
+
+  @override
+  Widget build(BuildContext context) =>
+      _AdvancedControls(metronome: metronome, fill: true);
+}
+
+/// The one-line summary of the active options and follow status (Simple).
+class MetronomeStatusLine extends StatelessWidget {
+  const MetronomeStatusLine({super.key, required this.metronome});
+  final MetronomeController metronome;
+
+  @override
+  Widget build(BuildContext context) => _SimpleStatus(metronome: metronome);
+}
+
+/// Cursor Style selector (Follow Score only).
+class MetronomeCursorStyleSelect extends StatelessWidget {
+  const MetronomeCursorStyleSelect({super.key, required this.metronome});
+  final MetronomeController metronome;
+
+  @override
+  Widget build(BuildContext context) =>
+      _CursorStyleSelect(metronome: metronome);
+}
+
+/// The time signatures offered in the quick selector.
+const kCommonMeters = _commonMeters;
+
+class _AdvancedControls extends StatelessWidget {
+  const _AdvancedControls({required this.metronome, this.fill = false});
+  final MetronomeController metronome;
+
+  /// Fills its parent (a sheet) instead of the fixed panel height.
+  final bool fill;
   @override
   Widget build(BuildContext context) {
     final m = metronome;
@@ -443,428 +480,432 @@ class _AdvancedControls extends StatelessWidget {
     // Leave room for the app toolbar, the shared controls, and the score.
     final advancedHeight = (window.height - (window.width < 720 ? 460 : 420))
         .clamp(90.0, 330.0);
-    return SizedBox(
-      height: advancedHeight,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(6, 0, 6, 5),
-        children: [
-          if (m.error != null)
-            Padding(
-              padding: const EdgeInsets.all(4),
-              child: Text(
-                m.error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+    final list = ListView(
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 5),
+      children: [
+        if (m.error != null)
+          Padding(
+            padding: const EdgeInsets.all(4),
+            child: Text(
+              m.error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
-          _section(context, 'Tempo and rhythm', Icons.music_note, [
-            Text('${m.tempoTerm} · ${m.bpm} BPM = ${m.beatUnit}'),
-            Text(
-              m.running
-                  ? (m.countingIn
-                        ? 'Count-in'
-                        : 'Beat ${m.beat + 1} · measure ${m.measure + 1}')
-                  : 'Stopped',
+          ),
+        _section(context, 'Tempo and rhythm', Icons.music_note, [
+          Text('${m.tempoTerm} · ${m.bpm} BPM = ${m.beatUnit}'),
+          Text(
+            m.running
+                ? (m.countingIn
+                      ? 'Count-in'
+                      : 'Beat ${m.beat + 1} · measure ${m.measure + 1}')
+                : 'Stopped',
+          ),
+          if (custom) ...[
+            _NumberField(
+              label: 'Numerator',
+              value: m.numerator,
+              width: 110,
+              min: 1,
+              max: 32,
+              onSubmitted: (v) => m.change((m) => m.numerator = v),
             ),
-            if (custom) ...[
-              _NumberField(
-                label: 'Numerator',
-                value: m.numerator,
-                width: 110,
-                min: 1,
-                max: 32,
-                onSubmitted: (v) => m.change((m) => m.numerator = v),
-              ),
-              _Select<int>(
-                label: 'Denominator',
-                value: m.denominator,
-                width: 120,
-                options: const [(2, '2'), (4, '4'), (8, '8'), (16, '16')],
-                onChanged: (v) => m.change((m) => m.denominator = v),
-              ),
-            ],
-            if (!m.followScore && m.denominator == 8 && m.numerator % 3 == 0)
-              _Select<bool>(
-                label: 'BPM pulse',
-                value: m.compoundPulse,
-                width: 168,
-                options: const [
-                  (false, 'Eighth note'),
-                  (true, 'Dotted quarter'),
-                ],
-                onChanged: (v) => m.change((m) => m.compoundPulse = v),
-              ),
             _Select<int>(
-              label: 'Subdivision',
-              value: m.subdivision,
-              width: 160,
-              options: const [
-                (0, 'Main beats'),
-                (1, 'Two per beat'),
-                (2, 'Triplets'),
-                (3, 'Four per beat'),
-              ],
-              onChanged: (v) => m.change((m) => m.subdivision = v),
+              label: 'Denominator',
+              value: m.denominator,
+              width: 120,
+              options: const [(2, '2'), (4, '4'), (8, '8'), (16, '16')],
+              onChanged: (v) => m.change((m) => m.denominator = v),
             ),
-            SizedBox(
-              width: 160,
-              child: TextFormField(
-                key: ValueKey('groups-${m.groups.join('+')}'),
-                initialValue: m.groups.join('+'),
-                decoration: const InputDecoration(
-                  labelText: 'Groups (e.g. 2+2+3)',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-                onFieldSubmitted: (text) {
-                  if (text.trim().isEmpty) {
-                    m.change((m) => m.groups = []);
-                    return;
-                  }
-                  final values = text
-                      .split('+')
-                      .map((part) => int.tryParse(part.trim()))
-                      .toList();
-                  if (values.every((v) => v != null && v > 0) &&
-                      values.fold<int>(0, (a, b) => a + b!) == m.numerator) {
-                    m.change((m) => m.groups = values.cast<int>());
-                  }
-                },
-              ),
-            ),
-          ]),
-          _section(context, 'Sound and accents', Icons.volume_up_outlined, [
-            _Select<int>(
-              label: 'Sound',
-              value: m.sound,
-              width: 155,
-              options: const [
-                (0, 'Mechanical'),
-                (1, 'Electronic'),
-                (2, 'Woodblock'),
-                (3, 'Digital'),
-              ],
-              onChanged: (v) => m.change((m) => m.sound = v),
-            ),
-            _Level(
-              label: 'First beat',
-              value: m.firstLevel,
-              onChanged: (v) => m.change((m) => m.firstLevel = v),
-            ),
-            _Level(
-              label: 'Regular beats',
-              value: m.beatLevel,
-              onChanged: (v) => m.change((m) => m.beatLevel = v),
-            ),
-            _Level(
-              label: 'Subdivisions',
-              value: m.subLevel,
-              onChanged: (v) => m.change((m) => m.subLevel = v),
-            ),
-            FilterChip(
-              label: const Text('Mute'),
-              selected: m.mute,
-              onSelected: (v) => m.change((m) => m.mute = v),
-            ),
-            FilterChip(
-              label: const Text('Visual only'),
-              selected: m.visualOnly,
-              onSelected: (v) => m.change((m) => m.visualOnly = v),
-            ),
-          ]),
-          _section(context, 'Score integration', Icons.library_music_outlined, [
+          ],
+          if (!m.followScore && m.denominator == 8 && m.numerator % 3 == 0)
             _Select<bool>(
-              label: 'Mode',
-              value: m.scoreContext,
-              width: 170,
-              options: const [(false, 'Independent'), (true, 'Score context')],
-              onChanged: (v) => m.change((m) => m.scoreContext = v),
+              label: 'BPM pulse',
+              value: m.compoundPulse,
+              width: 168,
+              options: const [(false, 'Eighth note'), (true, 'Dotted quarter')],
+              onChanged: (v) => m.change((m) => m.compoundPulse = v),
             ),
-            if (m.scoreContext) ...[
-              Text(
-                reliable
-                    ? 'Score meter $numerator/$denominator · measure ${score.measureId}'
-                    : 'Score meter unavailable or ambiguous',
-              ),
-              OutlinedButton(
-                onPressed: reliable
-                    ? () => m.change((m) {
-                        m.numerator = numerator;
-                        m.denominator = denominator;
-                        m.compoundPulse =
-                            denominator == 8 && numerator % 3 == 0;
-                      })
-                    : null,
-                child: const Text('Use Score Meter'),
-              ),
-              const Text('Score tempo unavailable; current BPM retained'),
+          _Select<int>(
+            label: 'Subdivision',
+            value: m.subdivision,
+            width: 160,
+            options: const [
+              (0, 'Main beats'),
+              (1, 'Two per beat'),
+              (2, 'Triplets'),
+              (3, 'Four per beat'),
             ],
-          ]),
-          if (m.followScore)
-            _section(context, 'Score Follow-Along', Icons.play_circle_outline, [
-              Text(m.followStatus),
-              Text(m.followEventLabel),
-              if (m.followNotice != null)
-                Tooltip(
-                  message: _followDetailsText(m) ?? '',
-                  child: Text(
-                    m.followNotice!,
-                    style: TextStyle(color: Theme.of(context).colorScheme.tertiary),
+            onChanged: (v) => m.change((m) => m.subdivision = v),
+          ),
+          SizedBox(
+            width: 160,
+            child: TextFormField(
+              key: ValueKey('groups-${m.groups.join('+')}'),
+              initialValue: m.groups.join('+'),
+              decoration: const InputDecoration(
+                labelText: 'Groups (e.g. 2+2+3)',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+              onFieldSubmitted: (text) {
+                if (text.trim().isEmpty) {
+                  m.change((m) => m.groups = []);
+                  return;
+                }
+                final values = text
+                    .split('+')
+                    .map((part) => int.tryParse(part.trim()))
+                    .toList();
+                if (values.every((v) => v != null && v > 0) &&
+                    values.fold<int>(0, (a, b) => a + b!) == m.numerator) {
+                  m.change((m) => m.groups = values.cast<int>());
+                }
+              },
+            ),
+          ),
+        ]),
+        _section(context, 'Sound and accents', Icons.volume_up_outlined, [
+          _Select<int>(
+            label: 'Sound',
+            value: m.sound,
+            width: 155,
+            options: const [
+              (0, 'Mechanical'),
+              (1, 'Electronic'),
+              (2, 'Woodblock'),
+              (3, 'Digital'),
+            ],
+            onChanged: (v) => m.change((m) => m.sound = v),
+          ),
+          _Level(
+            label: 'First beat',
+            value: m.firstLevel,
+            onChanged: (v) => m.change((m) => m.firstLevel = v),
+          ),
+          _Level(
+            label: 'Regular beats',
+            value: m.beatLevel,
+            onChanged: (v) => m.change((m) => m.beatLevel = v),
+          ),
+          _Level(
+            label: 'Subdivisions',
+            value: m.subLevel,
+            onChanged: (v) => m.change((m) => m.subLevel = v),
+          ),
+          FilterChip(
+            label: const Text('Mute'),
+            selected: m.mute,
+            onSelected: (v) => m.change((m) => m.mute = v),
+          ),
+          FilterChip(
+            label: const Text('Visual only'),
+            selected: m.visualOnly,
+            onSelected: (v) => m.change((m) => m.visualOnly = v),
+          ),
+        ]),
+        _section(context, 'Score integration', Icons.library_music_outlined, [
+          _Select<bool>(
+            label: 'Mode',
+            value: m.scoreContext,
+            width: 170,
+            options: const [(false, 'Independent'), (true, 'Score context')],
+            onChanged: (v) => m.change((m) => m.scoreContext = v),
+          ),
+          if (m.scoreContext) ...[
+            Text(
+              reliable
+                  ? 'Score meter $numerator/$denominator · measure ${score.measureId}'
+                  : 'Score meter unavailable or ambiguous',
+            ),
+            OutlinedButton(
+              onPressed: reliable
+                  ? () => m.change((m) {
+                      m.numerator = numerator;
+                      m.denominator = denominator;
+                      m.compoundPulse = denominator == 8 && numerator % 3 == 0;
+                    })
+                  : null,
+              child: const Text('Use Score Meter'),
+            ),
+            const Text('Score tempo unavailable; current BPM retained'),
+          ],
+        ]),
+        if (m.followScore)
+          _section(context, 'Score Follow-Along', Icons.play_circle_outline, [
+            Text(m.followStatus),
+            Text(m.followEventLabel),
+            if (m.followNotice != null)
+              Tooltip(
+                message: _followDetailsText(m) ?? '',
+                child: Text(
+                  m.followNotice!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.tertiary,
                   ),
                 ),
-              _CompactIcon(
-                tooltip: 'Previous measure',
-                icon: Icons.skip_previous,
-                onPressed: () => m.moveMeasure(-1),
               ),
-              _CompactIcon(
-                tooltip: 'Next measure',
-                icon: Icons.skip_next,
-                onPressed: () => m.moveMeasure(1),
-              ),
-              _CompactIcon(
-                tooltip: 'Restart from start',
-                icon: Icons.replay,
-                onPressed: m.restart,
-              ),
-              _Select<String>(
-                label: 'Start from',
-                value: m.followStartChoice,
-                width: 180,
-                options: const [
-                  ('beginning', 'Score beginning'),
-                  ('page', 'Current page'),
-                  ('measure', 'Selected measure'),
-                  ('event', 'Selected note or chord'),
-                ],
-                onChanged: (value) {
-                  m.change((m) => m.followStartChoice = value);
-                  final timeline = m.prepareFollow();
-                  if (timeline == null) return;
-                  var quarter = 0.0;
-                  if (value == 'page') {
-                    final match = timeline.measures
-                        .where((x) => x.renderedPage == state.preview.page)
-                        .firstOrNull;
-                    if (match == null) return;
-                    quarter = match.start.value;
-                  } else if (value == 'measure') {
-                    final id = state.selectedMeasure;
-                    final match = timeline.measures
-                        .where(
-                          (x) =>
-                              x.input.sourceIds.any((v) => v.endsWith('|$id')),
-                        )
-                        .firstOrNull;
-                    if (match == null) return;
-                    quarter = match.start.value;
-                  } else if (value == 'event') {
-                    final entry = state.preview.selectedEntry;
-                    if (entry == null) return;
-                    final match = timeline.measures
-                        .expand((x) => x.events.map((e) => (x, e)))
-                        .where(
-                          (v) =>
-                              v.$2.id == entry.sourceSymbolId &&
-                              v.$2.renderedPage == entry.renderedPage,
-                        )
-                        .firstOrNull;
-                    if (match == null) return;
-                    quarter = match.$1.start.value + match.$2.onset.value;
-                  }
-                  m.setStartPosition(quarter);
-                },
-              ),
-              _Select<CursorMotion>(
-                label: 'Cursor movement',
-                value: m.cursorMotion,
-                width: 190,
-                options: const [
-                  (CursorMotion.smooth, 'Smooth'),
-                  (CursorMotion.noteByNote, 'Note-by-note'),
-                ],
-                onChanged: m.setCursorMotion,
-              ),
-              _Select<bool>(
-                label: 'Compound score pulse',
-                value: m.compoundPulse,
-                width: 210,
-                options: const [
-                  (false, 'Eighth note'),
-                  (true, 'Dotted quarter'),
-                ],
-                onChanged: m.running
-                    ? null
-                    : (v) => m.change((m) => m.compoundPulse = v),
-              ),
-              _CursorStyleSelect(metronome: m),
-              _Select<int>(
-                label: 'Cursor color',
-                value: m.cursorColorValue,
-                width: 150,
-                options: const [
-                  (0xff1976d2, 'Blue'),
-                  (0xffd32f2f, 'Red'),
-                  (0xff388e3c, 'Green'),
-                  (0xff7b1fa2, 'Purple'),
-                ],
-                onChanged: (v) => m.setCursorAppearance(color: v),
-              ),
-              _Level(
-                label: 'Bar thickness',
-                text: m.barThickness.toStringAsFixed(1),
-                value: (m.barThickness - MetronomeController.barThicknessRange.$1) /
-                    (MetronomeController.barThicknessRange.$2 - MetronomeController.barThicknessRange.$1),
-                onChanged: (v) => m.setCursorAppearance(
-                  thickness: MetronomeController.barThicknessRange.$1 +
-                      v * (MetronomeController.barThicknessRange.$2 - MetronomeController.barThicknessRange.$1),
-                ),
-              ),
-              _Level(
-                label: 'Circle size',
-                text: '${(m.circleScale * 100).round()}%',
-                value: (m.circleScale - MetronomeController.circleScaleRange.$1) /
-                    (MetronomeController.circleScaleRange.$2 - MetronomeController.circleScaleRange.$1),
-                onChanged: (v) => m.setCursorAppearance(
-                  circle: MetronomeController.circleScaleRange.$1 +
-                      v * (MetronomeController.circleScaleRange.$2 - MetronomeController.circleScaleRange.$1),
-                ),
-              ),
-              _Level(
-                label: 'Highlight opacity',
-                value: m.highlightOpacity / MetronomeController.highlightOpacityRange.$2,
-                onChanged: (v) => m.setCursorAppearance(
-                  opacity: v * MetronomeController.highlightOpacityRange.$2,
-                ),
-              ),
-              FilterChip(
-                label: const Text('Auto-scroll'),
-                selected: m.autoScroll,
-                onSelected: (v) => m.change((m) => m.autoScroll = v),
-              ),
-              const Tooltip(
-                message: 'Reliable score tempo markings are not available in this score model',
-                child: FilterChip(
-                  label: Text('Use Score Tempo'),
-                  selected: false,
-                  onSelected: null,
-                ),
-              ),
-              const Text('Score tempo unavailable; manual BPM applies'),
-              FilterChip(
-                label: const Text('Metronome sound'),
-                selected: m.followSound,
-                onSelected: (v) => m.change((m) => m.followSound = v),
-              ),
-              Tooltip(
-                message:
-                    'Off: measures with incomplete or uncertain rhythm are followed best effort from '
-                    'their time signature (labelled). On: such measures stop Follow Score from starting.',
-                child: FilterChip(
-                  label: const Text('Strict timing'),
-                  selected: m.strictTiming,
-                  onSelected: m.running
-                      ? null
-                      : (v) {
-                          m.change((m) => m.strictTiming = v);
-                          if (m.followScore) m.prepareFollow();
-                        },
-                ),
-              ),
-              FilterChip(
-                label: const Text('Repeat measures'),
-                selected: m.repeatMeasures,
-                onSelected: m.running
-                    ? null
-                    : (v) => m.change((m) => m.repeatMeasures = v),
-              ),
-              if (m.repeatMeasures) ...[
-                _NumberField(
-                  label: 'Repeat from',
-                  value: m.repeatFrom,
-                  width: 120,
-                  min: 1,
-                  max: 10000,
-                  enabled: !m.running,
-                  onSubmitted: (v) => m.change((m) => m.repeatFrom = v),
-                ),
-                _NumberField(
-                  label: 'Repeat to',
-                  value: m.repeatTo,
-                  width: 120,
-                  min: 1,
-                  max: 10000,
-                  enabled: !m.running,
-                  onSubmitted: (v) => m.change((m) => m.repeatTo = v),
-                ),
-              ],
-            ]),
-          _section(context, 'Practice settings', Icons.timer_outlined, [
-            Text(
-              'Elapsed ${Duration(seconds: m.elapsed.floor()).toString().split('.').first}',
+            _CompactIcon(
+              tooltip: 'Previous measure',
+              icon: Icons.skip_previous,
+              onPressed: () => m.moveMeasure(-1),
             ),
-            _Select<int>(
-              label: 'Count-in',
-              value: m.countIn,
-              width: 160,
+            _CompactIcon(
+              tooltip: 'Next measure',
+              icon: Icons.skip_next,
+              onPressed: () => m.moveMeasure(1),
+            ),
+            _CompactIcon(
+              tooltip: 'Restart from start',
+              icon: Icons.replay,
+              onPressed: m.restart,
+            ),
+            _Select<String>(
+              label: 'Start from',
+              value: m.followStartChoice,
+              width: 180,
               options: const [
-                (0, 'None'),
-                (1, 'One measure'),
-                (2, 'Two measures'),
-                (4, 'Four measures'),
+                ('beginning', 'Score beginning'),
+                ('page', 'Current page'),
+                ('measure', 'Selected measure'),
+                ('event', 'Selected note or chord'),
               ],
-              onChanged: (v) => m.change((m) => m.countIn = v),
+              onChanged: (value) {
+                m.change((m) => m.followStartChoice = value);
+                final timeline = m.prepareFollow();
+                if (timeline == null) return;
+                var quarter = 0.0;
+                if (value == 'page') {
+                  final match = timeline.measures
+                      .where((x) => x.renderedPage == state.preview.page)
+                      .firstOrNull;
+                  if (match == null) return;
+                  quarter = match.start.value;
+                } else if (value == 'measure') {
+                  final id = state.selectedMeasure;
+                  final match = timeline.measures
+                      .where(
+                        (x) => x.input.sourceIds.any((v) => v.endsWith('|$id')),
+                      )
+                      .firstOrNull;
+                  if (match == null) return;
+                  quarter = match.start.value;
+                } else if (value == 'event') {
+                  final entry = state.preview.selectedEntry;
+                  if (entry == null) return;
+                  final match = timeline.measures
+                      .expand((x) => x.events.map((e) => (x, e)))
+                      .where(
+                        (v) =>
+                            v.$2.id == entry.sourceSymbolId &&
+                            v.$2.renderedPage == entry.renderedPage,
+                      )
+                      .firstOrNull;
+                  if (match == null) return;
+                  quarter = match.$1.start.value + match.$2.onset.value;
+                }
+                m.setStartPosition(quarter);
+              },
             ),
-            _NumberField(
-              label: 'Duration (min)',
-              value: m.practiceDuration ~/ 60,
-              width: 140,
-              min: 0,
-              max: 1440,
-              onSubmitted: (v) => m.change((m) => m.practiceDuration = v * 60),
+            _Select<CursorMotion>(
+              label: 'Cursor movement',
+              value: m.cursorMotion,
+              width: 190,
+              options: const [
+                (CursorMotion.smooth, 'Smooth'),
+                (CursorMotion.noteByNote, 'Note-by-note'),
+              ],
+              onChanged: m.setCursorMotion,
+            ),
+            _Select<bool>(
+              label: 'Compound score pulse',
+              value: m.compoundPulse,
+              width: 210,
+              options: const [(false, 'Eighth note'), (true, 'Dotted quarter')],
+              onChanged: m.running
+                  ? null
+                  : (v) => m.change((m) => m.compoundPulse = v),
+            ),
+            _CursorStyleSelect(metronome: m),
+            _Select<int>(
+              label: 'Cursor color',
+              value: m.cursorColorValue,
+              width: 150,
+              options: const [
+                (0xff1976d2, 'Blue'),
+                (0xffd32f2f, 'Red'),
+                (0xff388e3c, 'Green'),
+                (0xff7b1fa2, 'Purple'),
+              ],
+              onChanged: (v) => m.setCursorAppearance(color: v),
+            ),
+            _Level(
+              label: 'Bar thickness',
+              text: m.barThickness.toStringAsFixed(1),
+              value:
+                  (m.barThickness - MetronomeController.barThicknessRange.$1) /
+                  (MetronomeController.barThicknessRange.$2 -
+                      MetronomeController.barThicknessRange.$1),
+              onChanged: (v) => m.setCursorAppearance(
+                thickness:
+                    MetronomeController.barThicknessRange.$1 +
+                    v *
+                        (MetronomeController.barThicknessRange.$2 -
+                            MetronomeController.barThicknessRange.$1),
+              ),
+            ),
+            _Level(
+              label: 'Circle size',
+              text: '${(m.circleScale * 100).round()}%',
+              value:
+                  (m.circleScale - MetronomeController.circleScaleRange.$1) /
+                  (MetronomeController.circleScaleRange.$2 -
+                      MetronomeController.circleScaleRange.$1),
+              onChanged: (v) => m.setCursorAppearance(
+                circle:
+                    MetronomeController.circleScaleRange.$1 +
+                    v *
+                        (MetronomeController.circleScaleRange.$2 -
+                            MetronomeController.circleScaleRange.$1),
+              ),
+            ),
+            _Level(
+              label: 'Highlight opacity',
+              value:
+                  m.highlightOpacity /
+                  MetronomeController.highlightOpacityRange.$2,
+              onChanged: (v) => m.setCursorAppearance(
+                opacity: v * MetronomeController.highlightOpacityRange.$2,
+              ),
             ),
             FilterChip(
-              label: const Text('Progressive tempo'),
-              selected: m.progressEnabled,
-              onSelected: (v) => m.change((m) => m.progressEnabled = v),
+              label: const Text('Auto-scroll'),
+              selected: m.autoScroll,
+              onSelected: (v) => m.change((m) => m.autoScroll = v),
             ),
-            if (m.progressEnabled) ...[
-              _NumberField(
-                label: 'Start BPM',
-                value: m.progressStart,
-                width: 110,
-                min: 20,
-                max: 300,
-                onSubmitted: (v) => m.change((m) => m.progressStart = v),
+            const Tooltip(
+              message: 'Reliable score tempo markings are not available in this score model',
+              child: FilterChip(
+                label: Text('Use Score Tempo'),
+                selected: false,
+                onSelected: null,
               ),
-              _NumberField(
-                label: 'Target BPM',
-                value: m.progressTarget,
-                width: 115,
-                min: 20,
-                max: 300,
-                onSubmitted: (v) => m.change((m) => m.progressTarget = v),
+            ),
+            const Text('Score tempo unavailable; manual BPM applies'),
+            FilterChip(
+              label: const Text('Metronome sound'),
+              selected: m.followSound,
+              onSelected: (v) => m.change((m) => m.followSound = v),
+            ),
+            Tooltip(
+              message:
+                  'Off: measures with incomplete or uncertain rhythm are followed best effort from '
+                  'their time signature (labelled). On: such measures stop Follow Score from starting.',
+              child: FilterChip(
+                label: const Text('Strict timing'),
+                selected: m.strictTiming,
+                onSelected: m.running
+                    ? null
+                    : (v) {
+                        m.change((m) => m.strictTiming = v);
+                        if (m.followScore) m.prepareFollow();
+                      },
               ),
+            ),
+            FilterChip(
+              label: const Text('Repeat measures'),
+              selected: m.repeatMeasures,
+              onSelected: m.running
+                  ? null
+                  : (v) => m.change((m) => m.repeatMeasures = v),
+            ),
+            if (m.repeatMeasures) ...[
               _NumberField(
-                label: 'Step BPM',
-                value: m.progressStep,
-                width: 105,
+                label: 'Repeat from',
+                value: m.repeatFrom,
+                width: 120,
                 min: 1,
-                max: 100,
-                onSubmitted: (v) => m.change((m) => m.progressStep = v),
+                max: 10000,
+                enabled: !m.running,
+                onSubmitted: (v) => m.change((m) => m.repeatFrom = v),
               ),
               _NumberField(
-                label: 'Every measures',
-                value: m.progressMeasures,
-                width: 140,
+                label: 'Repeat to',
+                value: m.repeatTo,
+                width: 120,
                 min: 1,
-                max: 999,
-                onSubmitted: (v) => m.change((m) => m.progressMeasures = v),
+                max: 10000,
+                enabled: !m.running,
+                onSubmitted: (v) => m.change((m) => m.repeatTo = v),
               ),
             ],
           ]),
-        ],
-      ),
+        _section(context, 'Practice settings', Icons.timer_outlined, [
+          Text(
+            'Elapsed ${Duration(seconds: m.elapsed.floor()).toString().split('.').first}',
+          ),
+          _Select<int>(
+            label: 'Count-in',
+            value: m.countIn,
+            width: 160,
+            options: const [
+              (0, 'None'),
+              (1, 'One measure'),
+              (2, 'Two measures'),
+              (4, 'Four measures'),
+            ],
+            onChanged: (v) => m.change((m) => m.countIn = v),
+          ),
+          _NumberField(
+            label: 'Duration (min)',
+            value: m.practiceDuration ~/ 60,
+            width: 140,
+            min: 0,
+            max: 1440,
+            onSubmitted: (v) => m.change((m) => m.practiceDuration = v * 60),
+          ),
+          FilterChip(
+            label: const Text('Progressive tempo'),
+            selected: m.progressEnabled,
+            onSelected: (v) => m.change((m) => m.progressEnabled = v),
+          ),
+          if (m.progressEnabled) ...[
+            _NumberField(
+              label: 'Start BPM',
+              value: m.progressStart,
+              width: 110,
+              min: 20,
+              max: 300,
+              onSubmitted: (v) => m.change((m) => m.progressStart = v),
+            ),
+            _NumberField(
+              label: 'Target BPM',
+              value: m.progressTarget,
+              width: 115,
+              min: 20,
+              max: 300,
+              onSubmitted: (v) => m.change((m) => m.progressTarget = v),
+            ),
+            _NumberField(
+              label: 'Step BPM',
+              value: m.progressStep,
+              width: 105,
+              min: 1,
+              max: 100,
+              onSubmitted: (v) => m.change((m) => m.progressStep = v),
+            ),
+            _NumberField(
+              label: 'Every measures',
+              value: m.progressMeasures,
+              width: 140,
+              min: 1,
+              max: 999,
+              onSubmitted: (v) => m.change((m) => m.progressMeasures = v),
+            ),
+          ],
+        ]),
+      ],
     );
+    return fill ? list : SizedBox(height: advancedHeight, child: list);
   }
 
   Widget _section(
@@ -982,6 +1023,7 @@ class _Level extends StatelessWidget {
   final String label;
   final double value;
   final ValueChanged<double> onChanged;
+
   /// Shown value (default: a percentage of [value]).
   final String? text;
   @override

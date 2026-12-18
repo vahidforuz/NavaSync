@@ -39,8 +39,9 @@ ScoreTimeline buildFollowTimeline(AppState state, {bool strict = false}) {
     if (measure.padding ||
         measure.pageIndex == null ||
         measure.staffIndex == null ||
-        measure.measureId == null)
+        measure.measureId == null) {
       continue;
+    }
     final ordinal = int.tryParse(
       suffix.firstMatch(measure.musicXmlId)?.group(1) ?? '',
     );
@@ -208,8 +209,9 @@ ScoreTimeline buildFollowTimeline(AppState state, {bool strict = false}) {
       numerator ??= n;
       denominator ??= d;
       pickup |= rhythm.possiblePickup && rhythm.status == 'incomplete';
-      if (rhythm.status != 'complete' && rhythm.status != 'empty')
+      if (rhythm.status != 'complete' && rhythm.status != 'empty') {
         rhythmStatus = rhythm.status;
+      }
       if (part.provisional &&
           (rhythmStatus == 'complete' || rhythmStatus == 'empty')) {
         rhythmStatus = 'provisional';

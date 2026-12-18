@@ -1,4 +1,7 @@
-import '../lib/src/metronome/score_timeline.dart';
+// Command-line check: results are printed.
+// ignore_for_file: avoid_print
+
+import 'package:navasync_app/src/metronome/score_timeline.dart';
 
 FollowEvent event(
   String id,

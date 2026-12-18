@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=NavaSync
+GenericName=Music Score Reader
+Comment=Read, edit, annotate and practice sheet music offline
+Exec=navasync_app %f
+Icon=dev.navasync.navasync_app
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=score;sheet music;notation;OMR;metronome;
+MimeType=application/pdf;image/png;image/jpeg;image/tiff;image/bmp;
+StartupNotify=true
+StartupWMClass=dev.navasync.navasync_app

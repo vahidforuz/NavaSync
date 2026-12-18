@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:navasync_app/src/models/pipeline.dart';
 import 'package:navasync_app/src/ui/bottom_panel.dart';
@@ -15,9 +16,15 @@ void main() {
   testWidgets('empty state, menus and panels are present', (tester) async {
     final h = await Harness.start(tester);
     expect(find.text('No document open'), findsOneWidget);
-    for (final m in ['File', 'Edit', 'View', 'Recognition', 'Tools', 'Help']) {
+    // One application toolbar: identity and the three-dot menu, whose
+    // categories hold the former menu bar's commands.
+    expect(find.byKey(const ValueKey('tb-app-name')), findsOneWidget);
+    await h.tap(find.byKey(const ValueKey('tb-menu')));
+    for (final m in ['File', 'Edit', 'View', 'Recognition', 'Tools', 'Settings', 'Help & About']) {
       expect(find.text(m), findsOneWidget, reason: m);
     }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
     expect(find.byType(LeftSidebar), findsOneWidget);
     expect(find.byType(RightSidebar), findsOneWidget);
     // The technical bottom panel is hidden by default (responsive redesign).
@@ -26,7 +33,7 @@ void main() {
     await tester.pump();
     expect(find.byType(BottomPanel), findsOneWidget);
     // Document actions are disabled without a document.
-    final run = tester.widget<IconButton>(find.byKey(const ValueKey('tb-run')));
+    final run = tester.widget<ButtonStyleButton>(find.byKey(const ValueKey('tb-run')));
     expect(run.onPressed, isNull);
     // Collapsible panels.
     h.state.togglePanel(left: true, right: true, bottom: true);

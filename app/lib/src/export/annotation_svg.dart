@@ -46,8 +46,9 @@ String composeAnnotatedSvg(
   );
   for (final a in controller.items) {
     if (a.document != 'digital' ||
-        !(layerIds?.contains(a.layerId) ?? controller.canSee(a.layerId)))
+        !(layerIds?.contains(a.layerId) ?? controller.canSee(a.layerId))) {
       continue;
+    }
     final r = controller.resolve(
       a,
       document: 'digital',
@@ -72,10 +73,11 @@ String composeAnnotatedSvg(
           '<rect x="${_number(first.dx)}" y="${_number(first.dy)}" width="${_number(width)}" height="${_number(height)}" fill="${_rgb(a.background!)}" fill-opacity="${_number(a.background!.a)}"/>',
         );
       }
-      if (a.border)
+      if (a.border) {
         out.write(
           '<rect x="${_number(first.dx)}" y="${_number(first.dy)}" width="${_number(width)}" height="${_number(height)}" fill="none" stroke="$color"/>',
         );
+      }
       final lines = a.text.split('\n');
       for (var i = 0; i < lines.length; i++) {
         final y = first.dy + fontSize * (i + 1) * 1.2;

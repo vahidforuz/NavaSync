@@ -24,10 +24,24 @@ import 'actions.dart';
 import 'annotation_ui.dart';
 import 'app_scope.dart';
 import 'pdf_export_dialog.dart';
+import 'design/components.dart';
+import 'design/tokens.dart';
+import 'editing/adaptive_toolbars.dart';
+import 'editing/floating_toolbars.dart' show FloatingEditToolbar;
 import 'responsive/form_factor.dart';
 import 'responsive/responsive_scope.dart';
 import 'score_editor_ui.dart';
 import 'staff_line_ui.dart';
+
+/// Generates (or regenerates) the digital score and shows it: the action of
+/// [GenerateScoreButton] and of the application menu.
+Future<void> generateDigitalScore(AppState s) async {
+  final pv = s.preview;
+  if (pv.mode == ScoreMode.original || pv.mode == ScoreMode.recognition) {
+    pv.setMode(ScoreMode.digital);
+  }
+  await s.generatePreview();
+}
 
 /// "Generate Digital Score" / "Regenerate" (main toolbar and pane).
 class GenerateScoreButton extends StatelessWidget {
@@ -54,15 +68,7 @@ class GenerateScoreButton extends StatelessWidget {
       child: FilledButton.icon(
         key: ValueKey(compact ? 'preview-generate-pane' : 'tb-generate-score'),
         style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-        onPressed: enabled
-            ? () async {
-                if (pv.mode == ScoreMode.original ||
-                    pv.mode == ScoreMode.recognition) {
-                  pv.setMode(ScoreMode.digital);
-                }
-                await s.generatePreview();
-              }
-            : null,
+        onPressed: enabled ? () => generateDigitalScore(s) : null,
         icon: pv.busy
             ? const SizedBox(
                 width: 14,
@@ -153,8 +159,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted ||
             s.preview.result == null ||
-            s.preview.page == cursor.page)
+            s.preview.page == cursor.page) {
           return;
+        }
         _fittedFor = (
           identityHashCode(s.preview.result),
           cursor.page,
@@ -188,6 +195,82 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       );
       _transform.value = matrix;
     }
+  }
+
+  /// The selected notes and rests on the shown rendered page, in score
+  /// (scene) units; null without a selection there.
+  Rect? _selectionBounds(AppState s) {
+    final r = s.preview.result;
+    if (r == null || s.selection.isEmpty) return null;
+    Rect? bounds;
+    for (final x in r.score.entries) {
+      final box = x.box;
+      if (x.renderedPage != s.preview.page ||
+          box == null ||
+          x.sourcePageIndex != s.currentPage ||
+          !s.selection.contains(x.sourceSymbolId)) {
+        continue;
+      }
+      final rect = Rect.fromLTWH(box.x, box.y, box.width, box.height);
+      bounds = bounds == null ? rect : bounds.expandToInclude(rect);
+    }
+    return bounds;
+  }
+
+  /// Tablets: the floating editing toolbar over the score, inside the pane
+  /// and on the edge away from the selection (it moves when the view pans
+  /// or zooms under it). The toolbar only takes its own taps: the score
+  /// keeps every gesture elsewhere.
+  Widget _withFloatingEditToolbar(
+    BuildContext context,
+    AppState s,
+    SvgScene scene,
+    Widget score,
+  ) {
+    final toolbar = AdaptiveEditToolbar.forSlot(
+      context,
+      s,
+      ToolbarSlot.paneOverlay,
+    );
+    if (toolbar == null) return score;
+    return LayoutBuilder(
+      builder: (context, box) => Stack(
+        children: [
+          Positioned.fill(child: score),
+          AnimatedBuilder(
+            animation: _transform,
+            builder: (context, child) {
+              final bounds = _selectionBounds(s);
+              final onScreen = bounds == null
+                  ? null
+                  : MatrixUtils.transformRect(_transform.value, bounds);
+              final edge = FloatingToolbarPlacement.edgeFor(
+                pane: box.biggest,
+                toolbarHeight: FloatingEditToolbar.height,
+                selection: onScreen,
+              );
+              return AnimatedAlign(
+                duration: NavaMotion.of(context, NavaMotion.normal),
+                curve: NavaMotion.curve,
+                alignment: edge == FloatingEdge.top
+                    ? Alignment.topCenter
+                    : Alignment.bottomCenter,
+                child: child,
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(FloatingToolbarPlacement.margin),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(0, box.maxWidth - 24),
+                ),
+                child: toolbar,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _changeInteractionMode(AppState s, ScoreInteractionMode mode) {
@@ -716,10 +799,11 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
                       title: Text(layer.name),
                       value: chosen.contains(layer.id),
                       onChanged: (value) => refresh(() {
-                        if (value == true)
+                        if (value == true) {
                           chosen.add(layer.id);
-                        else
+                        } else {
                           chosen.remove(layer.id);
+                        }
                       }),
                     ),
                 ],
@@ -749,8 +833,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       try {
         for (var i = 1; i <= result.svgPages.length; i++) {
           final scene = result.scene(i);
-          if (scene == null)
+          if (scene == null) {
             throw FormatException('Rendered page $i cannot be read');
+          }
           final content = composeAnnotatedSvg(
             result.svgPages[i - 1],
             s.annotations,
@@ -794,6 +879,12 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     final theme = Theme.of(context);
     final form = ResponsiveScope.of(context);
     final touch = form.touchFirst;
+    final desktop = form == FormFactor.desktop;
+    // Touch layouts in Read and Practice: the score alone, with a small
+    // floating column of zoom, fit, export and settings controls instead of
+    // the technical toolbar.
+    final touchReading =
+        touch && s.annotations.mode == ScoreInteractionMode.read;
     if (_lastMode != s.annotations.mode) {
       if (_lastMode != null) _resetGestures();
       _lastMode = s.annotations.mode;
@@ -814,8 +905,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
               score: r.score,
               slots: s.staffSlots(page),
             ) !=
-            null)
+            null) {
           return true;
+        }
       }
       return false;
     }
@@ -854,70 +946,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       PreviewStatus.noRenderableEvents => theme.colorScheme.error,
       _ => theme.colorScheme.outline,
     };
-    final toolbar = Container(
-      height: touch ? 52 : 40,
-      color: theme.colorScheme.surfaceContainer,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            Text('Digital score', style: theme.textTheme.labelMedium),
-            const SizedBox(width: 8),
-            Text(
-              pv.status.label,
-              key: const ValueKey('preview-status'),
-              style: theme.textTheme.labelSmall?.copyWith(color: statusColor),
-            ),
-            const SizedBox(width: 8),
-            const GenerateScoreButton(compact: true),
-            const SizedBox(width: 4),
-            iconBtn(
-              Icons.navigate_before,
-              'Previous rendered page',
-              pv.page > 1 ? () => pv.setPage(pv.page - 1) : null,
-              key: const ValueKey('preview-prev'),
-            ),
-            Text(
-              pv.pageCount == 0 ? '–' : '${pv.page} / ${pv.pageCount}',
-              style: theme.textTheme.labelMedium,
-            ),
-            iconBtn(
-              Icons.navigate_next,
-              'Next rendered page',
-              pv.page < pv.pageCount ? () => pv.setPage(pv.page + 1) : null,
-              key: const ValueKey('preview-next'),
-            ),
-            iconBtn(
-              Icons.zoom_out,
-              'Zoom out',
-              scene == null ? null : () => _zoom(0.8),
-            ),
-            iconBtn(
-              Icons.zoom_in,
-              'Zoom in',
-              scene == null ? null : () => _zoom(1.25),
-            ),
-            iconBtn(
-              Icons.width_full,
-              'Fit width',
-              scene == null
-                  ? null
-                  : () {
-                      pv.setFit(PreviewFit.width);
-                      _fit(s, scene, PreviewFit.width);
-                    },
-            ),
-            iconBtn(
-              Icons.fit_screen,
-              'Fit page',
-              scene == null
-                  ? null
-                  : () {
-                      pv.setFit(PreviewFit.page);
-                      _fit(s, scene, PreviewFit.page);
-                    },
-            ),
+    // Export and preview settings (the toolbar, and the floating reading
+    // controls of the touch layouts).
+    final menus = <Widget>[
             PopupMenuButton<String>(
               key: const ValueKey('preview-export'),
               tooltip: 'Export',
@@ -1004,6 +1035,80 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
                 ),
               ],
             ),
+    ];
+    final toolbar = Container(
+      height: touch ? 52 : 40,
+      color: theme.colorScheme.surfaceContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            Text('Digital score', style: theme.textTheme.labelMedium),
+            const SizedBox(width: 8),
+            Text(
+              pv.status.label,
+              key: const ValueKey('preview-status'),
+              style: theme.textTheme.labelSmall?.copyWith(color: statusColor),
+            ),
+            // On the desktop the application toolbar carries Generate /
+            // Regenerate, and, when the digital score is shown alone, its
+            // page navigation: the pane does not repeat them. Side by side,
+            // the toolbar pages through the scan, so the pane keeps its own.
+            if (!desktop) ...[
+              const SizedBox(width: 8),
+              const GenerateScoreButton(compact: true),
+            ],
+            const SizedBox(width: 4),
+            if (!desktop || pv.mode != ScoreMode.digital) ...[
+              iconBtn(
+                Icons.navigate_before,
+                'Previous rendered page',
+                pv.page > 1 ? () => pv.setPage(pv.page - 1) : null,
+                key: const ValueKey('preview-prev'),
+              ),
+              Text(
+                pv.pageCount == 0 ? '–' : '${pv.page} / ${pv.pageCount}',
+                style: theme.textTheme.labelMedium,
+              ),
+              iconBtn(
+                Icons.navigate_next,
+                'Next rendered page',
+                pv.page < pv.pageCount ? () => pv.setPage(pv.page + 1) : null,
+                key: const ValueKey('preview-next'),
+              ),
+            ],
+            iconBtn(
+              Icons.zoom_out,
+              'Zoom out',
+              scene == null ? null : () => _zoom(0.8),
+            ),
+            iconBtn(
+              Icons.zoom_in,
+              'Zoom in',
+              scene == null ? null : () => _zoom(1.25),
+            ),
+            iconBtn(
+              Icons.width_full,
+              'Fit width',
+              scene == null
+                  ? null
+                  : () {
+                      pv.setFit(PreviewFit.width);
+                      _fit(s, scene, PreviewFit.width);
+                    },
+            ),
+            iconBtn(
+              Icons.fit_screen,
+              'Fit page',
+              scene == null
+                  ? null
+                  : () {
+                      pv.setFit(PreviewFit.page);
+                      _fit(s, scene, PreviewFit.page);
+                    },
+            ),
+            ...menus,
             iconBtn(
               Icons.info_outline,
               _showDiagnostics
@@ -1020,91 +1125,10 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
               r == null ? null : () => showScoreLayoutPanel(context, s),
               key: const ValueKey('preview-layout'),
             ),
-            if (s.canEditMusic &&
-                s.annotations.mode == ScoreInteractionMode.edit)
-              PopupMenuButton<String>(
-                key: const ValueKey('edit-more'),
-                tooltip: 'More editing commands',
-                icon: const Icon(Icons.more_vert, size: 18),
-                onSelected: (v) async {
-                  switch (v) {
-                    case 'keep':
-                      s.scoreEditor.setKeepAccidentalOnMove(
-                        !s.scoreEditor.keepAccidentalOnMove,
-                      );
-                    case 'full':
-                      s.scoreEditor.setFullMeasureRest(
-                        !s.scoreEditor.fullMeasureRest,
-                      );
-                    case 'verify':
-                      s.verifySelectedEvents();
-                    case 'restore':
-                      s.restoreSelectedEvents();
-                    case 'reset':
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (c) => AlertDialog(
-                          title: const Text('Reset musical edits'),
-                          content: const Text(
-                            'Remove every inserted note and rest of this page and every pitch, '
-                            'duration and accidental edit? Other corrections are kept. This can be undone.',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(c, false),
-                              child: const Text('Cancel'),
-                            ),
-                            FilledButton(
-                              onPressed: () => Navigator.pop(c, true),
-                              child: const Text('Reset'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (ok ?? false) s.resetMusicEdits();
-                  }
-                },
-                itemBuilder: (_) => [
-                  CheckedPopupMenuItem(
-                    value: 'keep',
-                    checked: s.scoreEditor.keepAccidentalOnMove,
-                    child: const Text('Keep accidentals when moving notes'),
-                  ),
-                  CheckedPopupMenuItem(
-                    value: 'full',
-                    checked: s.scoreEditor.fullMeasureRest,
-                    child: const Text(
-                      'Insert full-measure rests (known time signature)',
-                    ),
-                  ),
-                  const PopupMenuDivider(),
-                  const PopupMenuItem(
-                    value: 'verify',
-                    child: Text('Verify selection'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'restore',
-                    child: Text('Restore automatic recognition'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'reset',
-                    child: Text('Reset musical edits of this page…'),
-                  ),
-                ],
-              ),
           ],
         ),
       ),
     );
-    final editToolbar =
-        s.canEditMusic &&
-            r != null &&
-            s.annotations.mode == ScoreInteractionMode.edit
-        ? ScoreEditToolbar(
-            state: s,
-            onSave: () => AppCommands(context).saveProject(),
-          )
-        : null;
 
     final banners = <Widget>[
       if (pv.busy) const LinearProgressIndicator(minHeight: 2),
@@ -1320,7 +1344,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
           child: LayoutBuilder(
             builder: (context, box) => Row(
               children: [
-                Expanded(child: inner),
+                Expanded(
+                  child: _withFloatingEditToolbar(context, s, scene, inner),
+                ),
                 // Narrow screens: the contextual bar and its Properties
                 // sheet replace the side inspector.
                 if (ResponsivePolicy.sideMusicInspector(form, box.maxWidth))
@@ -1331,20 +1357,120 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         );
       }
     }
+    if (touchReading) {
+      final inner = body;
+      body = LayoutBuilder(
+        builder: (context, box) => Stack(
+          children: [
+            Positioned.fill(child: inner),
+            Positioned(
+              top: 8,
+              left: 8,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: math.max(0, box.maxHeight - 16)),
+                child: _ReadingControls(
+                  children: [
+                    if (r == null || pv.busy)
+                      Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: pv.busy
+                            ? const SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                                ),
+                              )
+                            : const GenerateScoreButton(compact: true),
+                      ),
+                    if (scene != null) ...[
+                      iconBtn(Icons.zoom_in, 'Zoom in', () => _zoom(1.25)),
+                      iconBtn(Icons.zoom_out, 'Zoom out', () => _zoom(0.8)),
+                      iconBtn(
+                        Icons.width_full,
+                        'Fit width',
+                        () {
+                          pv.setFit(PreviewFit.width);
+                          _fit(s, scene, PreviewFit.width);
+                        },
+                        key: const ValueKey('preview-fit-width'),
+                      ),
+                      iconBtn(
+                        Icons.fit_screen,
+                        'Fit page',
+                        () {
+                          pv.setFit(PreviewFit.page);
+                          _fit(s, scene, PreviewFit.page);
+                        },
+                        key: const ValueKey('preview-fit-page'),
+                      ),
+                    ],
+                    ...menus,
+                    iconBtn(
+                      Icons.view_column_outlined,
+                      'Score layout (measures per system and manual breaks)',
+                      r == null ? null : () => showScoreLayoutPanel(context, s),
+                    ),
+                    iconBtn(
+                      Icons.info_outline,
+                      _showDiagnostics
+                          ? 'Hide preview diagnostics'
+                          : 'Show preview diagnostics',
+                      r == null && pv.error == null
+                          ? null
+                          : () => setState(() => _showDiagnostics = !_showDiagnostics),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Column(
       children: [
-        toolbar,
-        if (!touch || AnnotationToolbar.visibleOnTouch(s.annotations))
-          AnnotationToolbar(
-            controller: s.annotations,
-            digital: true,
-            unresolved: unresolved,
-            showModeSelector: !touch,
-            onModeSelected: (mode) => _changeInteractionMode(s, mode),
+        if (!touchReading) toolbar,
+        // Touch layouts have their own floating annotation toolbar; an
+        // annotation whose anchor was lost stays reachable here.
+        if (touch && unresolved.isNotEmpty &&
+            s.annotations.mode == ScoreInteractionMode.annotate)
+          _Banner(
+            key: const ValueKey('unresolved-anchors'),
+            color: const Color(0xFFF3E8FF),
+            text:
+                '${unresolved.length} annotation${unresolved.length == 1 ? '' : 's'} lost '
+                '${unresolved.length == 1 ? 'its' : 'their'} anchor after the score changed.',
+            action: PopupMenuButton<String>(
+              tooltip: 'Reassign an anchor',
+              onSelected: (id) {
+                s.annotations.select(id);
+                s.annotations.startReassign();
+              },
+              itemBuilder: (_) => [
+                for (final a in unresolved)
+                  PopupMenuItem(
+                    value: a.id,
+                    child: Text('Reassign ${a.kind.name} annotation'),
+                  ),
+              ],
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Text('Reassign'),
+              ),
+            ),
           ),
-        // Phones: with a selection the contextual bar replaces the full
-        // editing toolbar.
-        if (!(form == FormFactor.mobile && s.hasMusicSelection)) ?editToolbar,
+        // Desktop: the mode selector and the grouped Edit / Annotate tools
+        // in one row. Tablets float their toolbars over the score; phones
+        // have a bottom toolbar (adaptive_toolbars.dart).
+        ?desktopModeToolbar(
+          context,
+          s,
+          onModeSelected: (mode) => _changeInteractionMode(s, mode),
+          musicEditing: s.canEditMusic && r != null,
+          unresolved: unresolved,
+        ),
         if (s.canEditMusic &&
             s.annotations.mode == ScoreInteractionMode.edit &&
             s.correctionMessage != null &&
@@ -1357,12 +1483,32 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         ...banners,
         Expanded(
           child: ClipRect(
-            child: Container(color: const Color(0xFFE0E0E0), child: body),
+            child: Container(
+              color: NavaColors.canvas(theme.brightness),
+              child: body,
+            ),
           ),
         ),
       ],
     );
   }
+}
+
+/// The floating reading controls of the digital score on touch layouts:
+/// a vertical rounded column that scrolls when the pane is short.
+class _ReadingControls extends StatelessWidget {
+  const _ReadingControls({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => FloatingBar(
+    key: const ValueKey('preview-reading-controls'),
+    padding: const EdgeInsets.all(2),
+    radius: NavaRadii.lg,
+    child: SingleChildScrollView(
+      child: Column(mainAxisSize: MainAxisSize.min, children: children),
+    ),
+  );
 }
 
 /// One ghost note: proposed (drag) or to be inserted (insert tools).

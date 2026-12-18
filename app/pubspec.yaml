@@ -65,6 +65,9 @@ flutter:
   # assets/fonts/LICENSE-fonts.txt). Loaded as files by the native writer.
   assets:
     - assets/fonts/
+    # The NavaSync icon (256 px; window icon and in-app logo). The full
+    # resolution original is kept in assets/icons/source/ (not bundled).
+    - assets/icons/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

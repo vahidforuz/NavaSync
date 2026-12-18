@@ -29,6 +29,7 @@ import '../project/project_file.dart';
 import 'correction.dart';
 import 'log.dart';
 import 'preview_controller.dart';
+import 'recent_documents.dart';
 import 'score_editor.dart';
 
 export '../models/music_edit.dart';
@@ -153,6 +154,9 @@ class AppState extends ChangeNotifier {
   final ScoreEditController scoreEditor = ScoreEditController();
   final AnnotationController annotations = AnnotationController();
   final MetronomeController metronome = MetronomeController();
+
+  /// Recently opened scores and projects (home screen; stored locally).
+  final RecentDocuments recents = RecentDocuments.platform();
   int _lastAnnotationRevision = 0;
   void _annotationChanged() {
     if (_lastAnnotationRevision != annotations.contentRevision) {
@@ -255,6 +259,11 @@ class AppState extends ChangeNotifier {
   /// hidden, on every form factor. Not persisted.
   bool focusMode = false;
   double leftWidth = 260, rightWidth = 320, bottomHeight = 190;
+
+  /// Selected tab of the left (Pages, Pipeline) and right (Inspector,
+  /// Properties, Overlays) panels, kept while a panel is hidden so that it
+  /// reopens where it was. Not a notification source.
+  int leftPanelTab = 0, rightPanelTab = 0;
   Stage selectedStage = Stage.last;
 
   // --- selection & filters -----------------------------------------------------
@@ -1908,6 +1917,7 @@ class AppState extends ChangeNotifier {
     annotations.removeListener(_annotationChanged);
     annotations.dispose();
     metronome.dispose();
+    recents.dispose();
     transform.dispose();
     final e = _engine;
     _engine = null;

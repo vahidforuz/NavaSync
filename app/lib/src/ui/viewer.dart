@@ -7,11 +7,13 @@ import '../models/pipeline.dart';
 import '../state/app_state.dart';
 import '../state/annotations.dart';
 import 'annotation_ui.dart';
+import 'editing/adaptive_toolbars.dart';
 import 'app_scope.dart';
 import 'correction_panel.dart';
 import 'digital_score.dart';
 import 'interaction.dart';
 import 'overlay_painter.dart';
+import 'responsive/form_factor.dart' show TouchPolicy;
 import 'responsive/responsive_scope.dart';
 
 class CentralWorkspace extends StatelessWidget {
@@ -92,8 +94,16 @@ class CentralWorkspace extends StatelessWidget {
           bottom: 12,
           child: panel);
       final maxHeight = (box.maxHeight - 24).clamp(120.0, 640.0);
+      // Touch layouts: a portrait phone stacks the two panes of a
+      // comparison instead of squeezing two unreadable columns.
+      final axis = ResponsiveScope.of(context).touchFirst
+          ? TouchPolicy.sideBySideAxis(box.biggest)
+          : Axis.horizontal;
+      final flexPanes = axis == Axis.horizontal
+          ? panes
+          : [for (final w in panes) w is VerticalDivider ? const Divider(height: 1) : w];
       return Stack(children: [
-        Row(children: panes),
+        Flex(direction: axis, children: flexPanes),
         if (s.draft != null)
           place(DraftPanel(maxHeight: maxHeight))
         else if (s.regionResult != null)
@@ -121,17 +131,19 @@ class ScorePane extends StatelessWidget {
     final touch = ResponsiveScope.of(context).touchFirst;
     return Column(
       children: [
-        if (primary &&
-            s.preview.mode != ScoreMode.sideBySide &&
-            (!touch || AnnotationToolbar.visibleOnTouch(s.annotations)))
-          AnnotationToolbar(
-            controller: s.annotations,
-            // Touch layouts select the mode in their bottom bar.
-            showModeSelector: !touch,
+        // Desktop: the mode selector and the grouped annotation tools
+        // (tablets and phones have their own toolbars and mode bar).
+        if (primary && s.preview.mode != ScoreMode.sideBySide)
+          ?desktopModeToolbar(
+            context,
+            s,
             onModeSelected: s.setScoreInteractionMode,
           ),
+        // The Original view on touch layouts is the plain page: the view
+        // strip (a recognition tool) is left to the Recognition view.
+        if (!(touch && !overlays))
         Container(
-          height: 34,
+          height: touch ? 44 : 34,
           padding: const EdgeInsets.symmetric(horizontal: 8),
           color: theme.colorScheme.surfaceContainer,
           // Narrow panes (side-by-side in a small window) drop the labels

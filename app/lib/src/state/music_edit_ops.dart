@@ -168,8 +168,9 @@ extension MusicEditOps on AppState {
       notifyListeners();
       return;
     }
-    if (entry is MusicHistoryEntry && entry.page != currentPage)
+    if (entry is MusicHistoryEntry && entry.page != currentPage) {
       goToPage(entry.page);
+    }
     undoCorrection();
     _musicEventsKey = null;
     _scheduleScoreRegeneration();
@@ -183,8 +184,9 @@ extension MusicEditOps on AppState {
       notifyListeners();
       return;
     }
-    if (entry is MusicHistoryEntry && entry.page != currentPage)
+    if (entry is MusicHistoryEntry && entry.page != currentPage) {
       goToPage(entry.page);
+    }
     redoCorrection();
     _musicEventsKey = null;
     _scheduleScoreRegeneration();
@@ -206,8 +208,9 @@ extension MusicEditOps on AppState {
       final clip = MusicClipboard.fromJson(
         e.musicEdit(currentPage, ClipboardOps.copy(ids)),
       );
-      if (clip == null)
+      if (clip == null) {
         throw EngineException(0, 'the engine returned no clipboard');
+      }
       scoreEditor.setClipboard(clip, append: append);
       _feedback(
         '${append ? 'Added to the clipboard' : 'Copied'}: ${clip.summary}'
@@ -374,8 +377,9 @@ extension MusicEditOps on AppState {
       final column = number.firstMatch(measure.musicXmlId);
       if (column == null ||
           measure.pageIndex == null ||
-          measure.measureId == null)
+          measure.measureId == null) {
         continue;
+      }
       byColumn.putIfAbsent(
         int.parse(column.group(1)!),
         () => measureLayoutKey(measure.pageIndex!, measure.measureId!),
@@ -389,35 +393,39 @@ extension MusicEditOps on AppState {
 
   void startSystemAtLayoutMeasure() {
     final key = scoreEditor.layoutMeasure;
-    if (key != null)
+    if (key != null) {
       setScoreLayout(
         scoreLayout.withBreak(key),
         'Start a new system at the selected measure',
       );
+    }
   }
 
   void removeBreakAtLayoutMeasure() {
     final key = scoreEditor.layoutMeasure;
-    if (key != null)
+    if (key != null) {
       setScoreLayout(scoreLayout.withoutBreak(key), 'Remove the system break');
+    }
   }
 
   void moveLayoutMeasureToNextSystem() {
     final key = scoreEditor.layoutMeasure;
-    if (key != null)
+    if (key != null) {
       setScoreLayout(
         scoreLayout.moveToNextSystem(key, renderedSystemKeys),
         'Move the measure to the next system',
       );
+    }
   }
 
   void moveLayoutMeasureToPreviousSystem() {
     final key = scoreEditor.layoutMeasure;
-    if (key != null)
+    if (key != null) {
       setScoreLayout(
         scoreLayout.moveToPreviousSystem(key, renderedSystemKeys),
         'Move the measure to the previous system',
       );
+    }
   }
 
   /// Debounced regeneration after an edit; a render that finishes after a
@@ -748,8 +756,9 @@ extension MusicEditOps on AppState {
   List<StaffLineSystem> staffLinesOf(int page) {
     final e = _engine;
     if (e == null || !hasDocument || running) return const [];
-    if (this.page(page)?.state(Stage.duration) != StageState.completed)
+    if (this.page(page)?.state(Stage.duration) != StageState.completed) {
       return const [];
+    }
     if (_staffLinesRevision != recognitionRevision) {
       _staffLines.clear();
       _staffLinesRevision = recognitionRevision;

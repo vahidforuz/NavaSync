@@ -828,8 +828,9 @@ List<String> eventsOfVoice(
 String? chordProblem(List<EditableEvent> selected) {
   final notes = selected.where((e) => e.isNote).toList();
   if (notes.length < 2) return 'Select two or more notes.';
-  if (notes.length != selected.length)
+  if (notes.length != selected.length) {
     return 'Rests cannot be part of a chord.';
+  }
   final first = notes.first;
   for (final n in notes) {
     if (n.staffIndex != first.staffIndex || n.measureId != first.measureId) {
@@ -841,8 +842,9 @@ String? chordProblem(List<EditableEvent> selected) {
       return 'Give the notes one duration first.';
     }
   }
-  if (notes.every((n) => n.isChord && n.chordId == first.chordId))
+  if (notes.every((n) => n.isChord && n.chordId == first.chordId)) {
     return 'These notes already form a chord.';
+  }
   return null;
 }
 

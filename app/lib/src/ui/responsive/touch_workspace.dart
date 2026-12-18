@@ -1,30 +1,86 @@
-// Tablet and mobile workspaces. The musical score fills the screen; panels
-// open as drawers (tablet) or bottom sheets (mobile); a bottom bar gives
-// Read / Edit / Annotate and the metronome. The score widget and the
-// metronome panel are passed in by the Workspace with global keys, so a
-// change of layout (rotation, window resize, split screen) keeps their
-// state: zoom, selection, annotations and playback.
+// Tablet and mobile workspaces.
+//
+// Without a document: the home screen (import, recent scores, practice,
+// settings). With a document: the score workspace, where the score fills
+// the screen and four colour-coded modes (Read indigo, Edit sky blue,
+// Annotate purple, Practice emerald) bring their own floating toolbar.
+// Phones and portrait tablets switch modes in a rounded bottom bar;
+// landscape tablets use a navigation rail with collapsible inline page and
+// inspector panels. Technical tools live in the Recognition workspace.
+//
+// The score widget is passed in by the Workspace under a global key, so a
+// change of layout (rotation, resize, split screen) or of mode keeps its
+// state: zoom, scroll, selection, annotations and playback. Every button
+// calls existing AppState, AppCommands, MetronomeController or
+// AnnotationController operations.
 
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
-import '../../metronome/metronome_controller.dart';
-import '../../metronome/playback_controls.dart';
-import '../../state/annotations.dart';
 import '../../state/app_state.dart';
-import '../../state/correction.dart';
 import '../actions.dart';
+import '../app_menu.dart';
 import '../app_scope.dart';
 import '../correction_toolbar.dart';
+import '../design/components.dart';
+import '../design/tokens.dart';
+import '../editing/adaptive_toolbars.dart';
+import '../home/home_screen.dart' show HomeScreen;
 import '../left_sidebar.dart';
-import '../parameters_dialog.dart';
+import '../mode_selector.dart';
+import '../practice/practice_bar.dart';
 import '../right_sidebar.dart';
-import '../workspace.dart' show showAboutNavaSync, showShortcutsDialog;
-import 'contextual_edit_bar.dart';
 import 'form_factor.dart';
 import 'panel_sheets.dart';
+import 'recognition_workspace.dart';
 
-class TouchWorkspace extends StatefulWidget {
+/// Accent, icons and description of each workspace mode.
+extension WorkspaceModeStyle on WorkspaceMode {
+  ModeAccent get accent => switch (this) {
+    WorkspaceMode.read => ModeAccent.read,
+    WorkspaceMode.edit => ModeAccent.edit,
+    WorkspaceMode.annotate => ModeAccent.annotate,
+    WorkspaceMode.practice => ModeAccent.practice,
+  };
+
+  /// The same icons as the desktop mode selector (one icon per mode, not
+  /// changed by the selection).
+  IconData get icon => switch (this) {
+    WorkspaceMode.read => ScoreModes.readIcon,
+    WorkspaceMode.edit => ScoreModes.editIcon,
+    WorkspaceMode.annotate => ScoreModes.annotateIcon,
+    WorkspaceMode.practice => Icons.av_timer_outlined,
+  };
+
+  String get description => switch (this) {
+    WorkspaceMode.read => 'Read the score',
+    WorkspaceMode.edit => 'Edit notes and rests of the digital score',
+    WorkspaceMode.annotate => 'Write and highlight on the score',
+    WorkspaceMode.practice => 'Practice with the metronome',
+  };
+
+  String get key => switch (this) {
+    WorkspaceMode.read => 'nav-read',
+    WorkspaceMode.edit => 'nav-edit',
+    WorkspaceMode.annotate => 'nav-annotate',
+    WorkspaceMode.practice => 'nav-practice',
+  };
+}
+
+/// The touch modes for the shared mode selector.
+final List<ModeOption<WorkspaceMode>> _modeOptions = [
+  for (final m in WorkspaceMode.values)
+    ModeOption(
+      value: m,
+      label: m.label,
+      icon: m.icon,
+      accent: m.accent,
+      description: m.description,
+      key: ValueKey(m.key),
+    ),
+];
+
+class TouchWorkspace extends StatelessWidget {
   const TouchWorkspace({
     super.key,
     required this.formFactor,
@@ -36,55 +92,106 @@ class TouchWorkspace extends StatefulWidget {
   final FormFactor formFactor;
   final AppCommands commands;
   final Widget score;
+
+  /// The desktop metronome panel. Touch layouts use the Practice bar
+  /// instead (the same controller), so it is not placed here.
   final Widget metronome;
 
   @override
-  State<TouchWorkspace> createState() => _TouchWorkspaceState();
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final atHome = !s.hasDocument && !s.opening;
+    // No cross-fade here: the score subtree has a global key and must
+    // never exist twice, even for the length of a transition.
+    return atHome
+        ? HomeScreen(key: const ValueKey('home'), commands: commands)
+        : ScoreWorkspace(
+            key: const ValueKey('score-workspace'),
+            formFactor: formFactor,
+            commands: commands,
+            score: score,
+          );
+  }
 }
 
-class _TouchWorkspaceState extends State<TouchWorkspace> {
+class ScoreWorkspace extends StatefulWidget {
+  const ScoreWorkspace({
+    super.key,
+    required this.formFactor,
+    required this.commands,
+    required this.score,
+  });
+  final FormFactor formFactor;
+  final AppCommands commands;
+  final Widget score;
+
+  @override
+  State<ScoreWorkspace> createState() => _ScoreWorkspaceState();
+}
+
+class _ScoreWorkspaceState extends State<ScoreWorkspace> {
   final _scaffold = GlobalKey<ScaffoldState>();
   int? _inspectorRequests;
 
-  bool get _mobile => widget.formFactor == FormFactor.mobile;
+  // Landscape tablets: inline panels, closed by default in Read and
+  // Practice, opened by the user (kept per session).
+  bool _pagesOpen = false;
+  bool _inspectorOpen = false;
 
-  /// "Edit properties…" (context menus) brings the inspector forward: on
-  /// touch layouts it lives in a drawer or a sheet.
-  void _followInspectorRequests(AppState s) {
+  AppCommands get _cmd => widget.commands;
+
+  /// "Edit properties…" (context menus) brings the inspector forward.
+  void _followInspectorRequests(AppState s, TouchLayout layout) {
     final seen = _inspectorRequests;
     _inspectorRequests = s.inspectorRequests;
     if (seen == null || seen == s.inspectorRequests) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _openInspector();
+      _openInspector(layout);
     });
   }
 
-  void _openPages() {
-    if (_mobile) {
-      showPagesSheet(context);
-    } else {
-      _scaffold.currentState?.openDrawer();
+  void _openPages(TouchLayout layout) {
+    switch (layout) {
+      case TouchLayout.phone:
+        showPagesSheet(context);
+      case TouchLayout.tabletPortrait:
+        _scaffold.currentState?.openDrawer();
+      case TouchLayout.tabletLandscape:
+        setState(() => _pagesOpen = !_pagesOpen);
     }
   }
 
-  void _openInspector() {
-    if (_mobile) {
-      showInspectorSheet(context);
-    } else {
-      _scaffold.currentState?.openEndDrawer();
+  void _openInspector(TouchLayout layout) {
+    switch (layout) {
+      case TouchLayout.phone:
+        showInspectorSheet(context);
+      case TouchLayout.tabletPortrait:
+        _scaffold.currentState?.openEndDrawer();
+      case TouchLayout.tabletLandscape:
+        setState(() => _inspectorOpen = true);
     }
   }
 
-  void _setMode(AppState s, ScoreInteractionMode mode) {
+  void _setMode(AppState s, WorkspaceMode mode) {
+    final m = s.metronome;
+    // Practice opens the metronome; other modes close its bar but never
+    // stop a running metronome (the mini player keeps it in reach).
+    if (mode.metronomeOpen && !m.panelOpen) m.showPanel();
+    if (!mode.metronomeOpen && m.panelOpen) m.hidePanel();
+    final interaction = mode.interaction;
     final view = ResponsivePolicy.viewForInteraction(
-      mode,
+      interaction,
       current: s.preview.mode,
       hasDigitalScore: s.preview.result != null,
     );
     if (view != null) s.preview.setMode(view);
-    s.setScoreInteractionMode(mode);
-    if (mode == ScoreInteractionMode.edit &&
+    s.setScoreInteractionMode(interaction);
+    // Read and Practice give the width back to the score.
+    if (!mode.sidePanelsByDefault && (_inspectorOpen || _pagesOpen)) {
+      setState(() => _inspectorOpen = _pagesOpen = false);
+    }
+    if (mode == WorkspaceMode.edit &&
         s.preview.result == null &&
         s.hasDocument) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -102,182 +209,540 @@ class _TouchWorkspaceState extends State<TouchWorkspace> {
                     await s.generatePreview();
                   },
                 )
-              : null,
+              : SnackBarAction(
+                  label: 'Recognise',
+                  onPressed: () => openRecognitionWorkspace(context),
+                ),
         ),
       );
     }
   }
 
+  _PanelOpenListenable? _panel;
+
+  @override
+  void dispose() {
+    _panel?.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    _followInspectorRequests(s);
+    if (!identical(_panel?.state, s)) {
+      _panel?.dispose();
+      _panel = _PanelOpenListenable(s);
+    }
+    return ListenableBuilder(
+      // The mode depends on the metronome panel; the metronome's beats do
+      // not reach here (only panelOpen changes matter, and the bars listen
+      // to the metronome themselves).
+      listenable: _panel!,
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, box) =>
+            _build(context, s, TouchLayout.of(box.biggest), box),
+      ),
+    );
+  }
+
+  Widget _build(
+    BuildContext context,
+    AppState s,
+    TouchLayout layout,
+    BoxConstraints box,
+  ) {
+    _followInspectorRequests(s, layout);
     final focus = s.focusMode;
-    final editing = s.annotations.mode == ScoreInteractionMode.edit;
-    final mq = MediaQuery.of(context);
+    final mode = WorkspaceMode.of(
+      interaction: s.annotations.mode,
+      metronomeOpen: s.metronome.panelOpen,
+    );
+    final rail = layout.usesRail && !focus;
+    final panelWidth = TouchPolicy.inlinePanelWidth(
+      box.maxWidth - (rail ? 88 : 0),
+      panels: (_pagesOpen ? 1 : 0) + (_inspectorOpen ? 1 : 0),
+    );
+    final scoreArea = _ScoreArea(
+      state: s,
+      layout: layout,
+      mode: mode,
+      score: widget.score,
+      commands: _cmd,
+      onMode: (m) => _setMode(s, m),
+      onPages: () => _openPages(layout),
+    );
     return Scaffold(
       key: _scaffold,
-      drawer: _mobile
-          ? null
-          : const Drawer(width: 340, child: SafeArea(child: LeftSidebar())),
-      endDrawer: _mobile
-          ? null
-          : const Drawer(width: 380, child: SafeArea(child: RightSidebar())),
+      backgroundColor: NavaColors.canvas(Theme.of(context).brightness),
+      drawer: layout == TouchLayout.tabletPortrait
+          ? Drawer(
+              width: 340,
+              child: SafeArea(
+                child: Builder(
+                  builder: (drawer) => LeftSidebar(
+                    onCollapse: () => Scaffold.of(drawer).closeDrawer(),
+                  ),
+                ),
+              ),
+            )
+          : null,
+      endDrawer: layout == TouchLayout.tabletPortrait
+          ? Drawer(
+              width: 380,
+              child: SafeArea(
+                child: Builder(
+                  builder: (drawer) => RightSidebar(
+                    onCollapse: () => Scaffold.of(drawer).closeEndDrawer(),
+                  ),
+                ),
+              ),
+            )
+          : null,
       appBar: focus
           ? null
           : _TopBar(
-              mobile: _mobile,
-              commands: widget.commands,
-              onPages: _openPages,
-              onInspector: _openInspector,
+              layout: layout,
+              mode: mode,
+              commands: _cmd,
+              onPages: () => _openPages(layout),
+              onInspector: () => layout.usesRail
+                  ? setState(() => _inspectorOpen = !_inspectorOpen)
+                  : _openInspector(layout),
+              inspectorOpen: _inspectorOpen,
+              pagesOpen: _pagesOpen,
+              onMore: () => _showMoreOptions(context, s, layout),
             ),
       body: SafeArea(
         top: focus,
         bottom: false,
-        child: Column(
+        left: !rail,
+        child: Row(
           children: [
-            if (s.running) _RunStrip(state: s),
-            if (!_mobile && !focus) widget.metronome,
-            if (s.correcting && s.hasDocument && !focus) ...[
-              const CorrectionToolbar(),
-              const Divider(height: 1),
-            ],
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(child: widget.score),
-                  if (focus)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: _ExitFullScreen(state: s),
-                    ),
-                ],
+            if (rail)
+              _ModeRail(
+                state: s,
+                mode: mode,
+                onMode: (m) => _setMode(s, m),
+                pagesOpen: _pagesOpen,
+                inspectorOpen: _inspectorOpen,
+                onPages: () => setState(() => _pagesOpen = !_pagesOpen),
+                onInspector: () =>
+                    setState(() => _inspectorOpen = !_inspectorOpen),
               ),
-            ),
-            // The metronome sits below the score on phones (thumb reach)
-            // and never covers it; it scrolls when it is taller than the
-            // space allowed.
-            if (_mobile || focus)
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: mq.size.height * 0.42),
-                child: SingleChildScrollView(child: widget.metronome),
+            if (rail && _pagesOpen && panelWidth > 0)
+              _InlinePanel(
+                key: const ValueKey('inline-pages'),
+                width: panelWidth,
+                child: LeftSidebar(
+                  onCollapse: () => setState(() => _pagesOpen = false),
+                ),
               ),
-            if (editing && ContextualEditBar.visibleFor(s) && !focus)
-              ContextualEditBar(state: s),
+            Expanded(child: scoreArea),
+            if (rail && _inspectorOpen && panelWidth > 0)
+              _InlinePanel(
+                key: const ValueKey('inline-inspector'),
+                width: panelWidth,
+                child: RightSidebar(
+                  onCollapse: () => setState(() => _inspectorOpen = false),
+                ),
+              ),
           ],
         ),
       ),
-      bottomNavigationBar: focus
+      bottomNavigationBar: focus || rail
           ? null
-          : _BottomBar(
-              mobile: _mobile,
+          : _ModeBar(
               state: s,
-              onPages: _openPages,
+              mode: mode,
+              compact: layout.isPhone,
               onMode: (m) => _setMode(s, m),
-              onMore: () => _showMoreTools(context, s),
             ),
     );
   }
 
-  /// "More tools": the less frequent and technical functions.
-  Future<void> _showMoreTools(BuildContext context, AppState s) {
-    final cmd = widget.commands;
-    final doc = s.hasDocument;
-    final idle = !s.running;
-    return showWorkspaceSheet(
-      context,
-      title: 'More tools',
-      heightFactor: 0.7,
-      child: Builder(
-        builder: (sheet) {
-          void run(VoidCallback f) {
-            Navigator.pop(sheet);
-            f();
-          }
+  /// The three-dot menu: every application command by category (File,
+  /// Edit, View, Recognition, Tools, Settings, Help & About), shared with the
+  /// desktop menu; here with the touch layout's sheets for pages, the
+  /// inspector, export, overlays and the recognition workspace.
+  Future<void> _showMoreOptions(
+    BuildContext context,
+    AppState s,
+    TouchLayout layout,
+  ) => showAppMenuSheet(
+    context,
+    title: 'Menu',
+    build: (sheet) => appMenuCategories(
+      sheet,
+      _cmd,
+      touch: true,
+      onPages: () => _openPages(layout),
+      onInspector: () => _openInspector(layout),
+      onExport: () => _showExport(context, s),
+      onOverlays: () => showOverlaysSheet(context),
+      onRecognitionWorkspace: () => openRecognitionWorkspace(context),
+    ),
+  );
 
-          Widget tile(
-            IconData icon,
-            String title,
-            VoidCallback? f, {
-            String? subtitle,
-          }) => ListTile(
-            leading: Icon(icon),
-            title: Text(title),
-            subtitle: subtitle == null ? null : Text(subtitle),
-            enabled: f != null,
-            onTap: f == null ? null : () => run(f),
-          );
-          return ListView(
+  Future<void> _showExport(BuildContext context, AppState s) =>
+      showWorkspaceSheet(
+        context,
+        title: 'Export',
+        icon: Icons.ios_share_rounded,
+        heightFactor: 0.5,
+        child: Builder(
+          builder: (sheet) {
+            void run(VoidCallback f) {
+              Navigator.pop(sheet);
+              f();
+            }
+
+            return ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                ListTile(
+                  leading: const IconBadge(
+                    icon: Icons.picture_as_pdf_outlined,
+                    accent: ModeAccent.danger,
+                    size: 40,
+                  ),
+                  title: const Text('PDF of the score'),
+                  subtitle: Text(
+                    _cmd.canExportPdf
+                        ? 'Clean score with your edits and annotations; save, share or print'
+                        : 'Generate the digital score first',
+                  ),
+                  enabled: _cmd.canExportPdf,
+                  onTap: () => run(_cmd.exportPdf),
+                ),
+                ListTile(
+                  leading: const IconBadge(
+                    icon: Icons.image_outlined,
+                    accent: ModeAccent.annotate,
+                    size: 40,
+                  ),
+                  title: const Text('Image of the current view (PNG)'),
+                  subtitle: const Text('The page as shown, with overlays'),
+                  onTap: () => run(_cmd.exportViewImage),
+                ),
+                ListTile(
+                  leading: const IconBadge(
+                    icon: Icons.data_object_rounded,
+                    accent: ModeAccent.read,
+                    size: 40,
+                  ),
+                  title: const Text('Recognition results'),
+                  subtitle: const Text(
+                    'JSON, images and reports of every stage',
+                  ),
+                  enabled: !s.running,
+                  onTap: () => run(_cmd.exportResults),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Text(
+                    'MusicXML and SVG exports are in the Edit mode toolbar of the digital score.',
+                    style: Theme.of(sheet).textTheme.bodySmall,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+}
+
+/// Notifies only when the metronome panel opens or closes (the Practice
+/// mode), not on every beat.
+class _PanelOpenListenable extends ChangeNotifier {
+  _PanelOpenListenable(this.state) : _open = state.metronome.panelOpen {
+    state.metronome.addListener(_tick);
+  }
+  final AppState state;
+  bool _open;
+
+  void _tick() {
+    final open = state.metronome.panelOpen;
+    if (open != _open) {
+      _open = open;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    state.metronome.removeListener(_tick);
+    super.dispose();
+  }
+}
+
+// =============================================================================
+// Score area: the score and its floating, mode-specific controls
+// =============================================================================
+
+class _ScoreArea extends StatelessWidget {
+  const _ScoreArea({
+    required this.state,
+    required this.layout,
+    required this.mode,
+    required this.score,
+    required this.commands,
+    required this.onMode,
+    required this.onPages,
+  });
+  final AppState state;
+  final TouchLayout layout;
+  final WorkspaceMode mode;
+  final Widget score;
+  final AppCommands commands;
+  final ValueChanged<WorkspaceMode> onMode;
+  final VoidCallback onPages;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final focus = s.focusMode;
+    final phone = layout.isPhone;
+    final view = s.preview.mode;
+    final tapToggles = TouchPolicy.tapTogglesChrome(
+      mode: mode,
+      view: view,
+      correcting: s.correcting,
+    );
+    // Read mode: a tap on the original page or the digital score shows or
+    // hides the controls (double tap still zooms; drags still pan).
+    // The wrapper is always there (only its tap handler changes), so the
+    // score subtree keeps one stable position in the tree.
+    final scoreLayer = GestureDetector(
+      key: const ValueKey('score-tap-toggle'),
+      behavior: HitTestBehavior.translucent,
+      onTap: tapToggles || (focus && mode == WorkspaceMode.read)
+          ? () => s.setFocusMode(!s.focusMode)
+          : null,
+      child: score,
+    );
+    final showPagePill =
+        s.hasDocument &&
+        (mode == WorkspaceMode.read ||
+            mode == WorkspaceMode.practice && !phone ||
+            mode == WorkspaceMode.annotate && view != ScoreMode.digital) &&
+        !focus;
+    final contextual = focus
+        ? null
+        : switch (mode) {
+            WorkspaceMode.practice => PracticeBar(
+              metronome: s.metronome,
+              compact: phone,
+            ),
+            // Tablets: the floating annotation toolbar (the floating edit
+            // toolbar lives in the digital score pane, next to the
+            // selection it follows).
+            WorkspaceMode.annotate => AdaptiveAnnotationToolbar.forSlot(
+              context,
+              s.annotations,
+              ToolbarSlot.areaOverlay,
+            ),
+            _ => null,
+          };
+    // Phones: the expandable bottom toolbar of Edit or Annotate, below the
+    // score so that it never covers notes.
+    final bottomToolbar = focus
+        ? null
+        : switch (mode) {
+            WorkspaceMode.edit => AdaptiveEditToolbar.forSlot(
+              context,
+              s,
+              ToolbarSlot.areaBottom,
+            ),
+            WorkspaceMode.annotate => AdaptiveAnnotationToolbar.forSlot(
+              context,
+              s.annotations,
+              ToolbarSlot.areaBottom,
+            ),
+            _ => null,
+          };
+    return Column(
+      children: [
+        if (s.running) _RunStrip(state: s),
+        if (s.correcting && s.hasDocument && !focus) ...[
+          const CorrectionToolbar(),
+          const Divider(height: 1),
+        ],
+        Expanded(
+          child: Stack(
             children: [
-              tile(Icons.view_list_outlined, 'Pages', _openPages),
-              tile(
-                Icons.info_outline,
-                'Inspector and properties',
-                doc ? _openInspector : null,
+              Positioned.fill(child: ClipRect(child: scoreLayer)),
+              if (focus)
+                Positioned(top: 8, right: 8, child: _FocusControls(state: s)),
+              // The metronome stays in reach while it runs in other modes.
+              if (mode != WorkspaceMode.practice || focus)
+                Positioned(
+                  top: focus ? 68 : 8,
+                  right: 8,
+                  child: MiniPlayer(
+                    metronome: s.metronome,
+                    onOpen: () {
+                      if (focus) s.setFocusMode(false);
+                      onMode(WorkspaceMode.practice);
+                    },
+                  ),
+                ),
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 8,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: NavaMotion.of(context, NavaMotion.fast),
+                      child: showPagePill
+                          ? _PagePill(
+                              key: const ValueKey('page-pill'),
+                              state: s,
+                              commands: commands,
+                              compact: phone,
+                              onPages: onPages,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    if (contextual != null) const SizedBox(height: 8),
+                    AnimatedSwitcher(
+                      duration: NavaMotion.of(context, NavaMotion.normal),
+                      switchInCurve: NavaMotion.curve,
+                      transitionBuilder: (child, a) => FadeTransition(
+                        opacity: a,
+                        child: SlideTransition(
+                          position: Tween(
+                            begin: const Offset(0, 0.15),
+                            end: Offset.zero,
+                          ).animate(a),
+                          child: child,
+                        ),
+                      ),
+                      child: contextual == null
+                          ? const SizedBox.shrink()
+                          : ConstrainedBox(
+                              key: ValueKey('contextual-${mode.name}'),
+                              constraints: const BoxConstraints(maxWidth: 980),
+                              child: contextual,
+                            ),
+                    ),
+                  ],
+                ),
               ),
-              tile(
-                Icons.layers_outlined,
-                'Overlays',
-                doc ? () => showOverlaysSheet(context) : null,
-              ),
-              tile(
-                Icons.monitor_heart_outlined,
-                'Recognition and diagnostics',
-                () => showDiagnosticsSheet(context),
-                subtitle:
-                    'Pipeline, progress, log, warnings, errors, statistics',
-              ),
-              const Divider(),
-              tile(
-                Icons.play_arrow,
-                'Run recognition on this page',
-                doc && idle ? cmd.runPage : null,
-              ),
-              tile(
-                Icons.fast_forward,
-                'Run recognition on all pages',
-                doc && idle ? cmd.runAll : null,
-              ),
-              tile(Icons.stop, 'Stop recognition', s.running ? cmd.stop : null),
-              tile(
-                s.correcting ? Icons.check_box : Icons.check_box_outline_blank,
-                'Correct recognition results',
-                doc
-                    ? () => s.setMode(
-                        s.correcting
-                            ? InteractionMode.inspection
-                            : InteractionMode.correction,
-                      )
-                    : null,
-                subtitle: 'Add, move, delete and link recognised symbols',
-              ),
-              tile(
-                Icons.tune,
-                'Recognition parameters',
-                s.engineAvailable ? () => showParametersDialog(context) : null,
-              ),
-              const Divider(),
-              tile(
-                Icons.file_download_outlined,
-                'Export recognition results',
-                doc && idle ? cmd.exportResults : null,
-              ),
-              tile(
-                Icons.picture_as_pdf_outlined,
-                'Export PDF',
-                cmd.canExportPdf ? cmd.exportPdf : null,
-                subtitle: 'Clean score with your edits; save, share or print',
-              ),
-              tile(
-                Icons.image_outlined,
-                'Export current view with overlays (PNG)',
-                doc ? cmd.exportViewImage : null,
-              ),
-              tile(Icons.delete_sweep_outlined, 'Clear log', s.clearLog),
             ],
-          );
-        },
+          ),
+        ),
+        ?bottomToolbar,
+      ],
+    );
+  }
+}
+
+/// Page navigation (and, for the scanned page views, zoom and fit) as a
+/// floating pill. The digital score has its own zoom controls in its pane.
+class _PagePill extends StatelessWidget {
+  const _PagePill({
+    super.key,
+    required this.state,
+    required this.commands,
+    required this.compact,
+    required this.onPages,
+  });
+  final AppState state;
+  final AppCommands commands;
+  final bool compact;
+  final VoidCallback onPages;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final nav = s.pageNavigation;
+    final theme = Theme.of(context);
+    final scanned =
+        s.preview.mode == ScoreMode.original ||
+        s.preview.mode == ScoreMode.recognition;
+    return FloatingBar(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.3,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ToolButton(
+              key: const ValueKey('pill-prev'),
+              icon: Icons.chevron_left_rounded,
+              tooltip: nav.previousTooltip,
+              onPressed: nav.canPrevious ? commands.previousPage : null,
+            ),
+            Tooltip(
+              message: 'Pages',
+              child: InkWell(
+                key: const ValueKey('pill-pages'),
+                borderRadius: BorderRadius.circular(NavaRadii.md),
+                onTap: onPages,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: 48,
+                    minWidth: 64,
+                  ),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        nav.count == 0
+                            ? '–'
+                            : '${nav.index + 1} / ${nav.count}',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            ToolButton(
+              key: const ValueKey('pill-next'),
+              icon: Icons.chevron_right_rounded,
+              tooltip: nav.nextTooltip,
+              onPressed: nav.canNext ? commands.nextPage : null,
+            ),
+            if (scanned) ...[
+              if (!compact)
+                ToolButton(
+                  icon: Icons.zoom_out_rounded,
+                  tooltip: 'Zoom out',
+                  onPressed: () => s.zoomBy(0.8),
+                ),
+              if (!compact)
+                ToolButton(
+                  icon: Icons.zoom_in_rounded,
+                  tooltip: 'Zoom in',
+                  onPressed: () => s.zoomBy(1.25),
+                ),
+              ToolButton(
+                key: const ValueKey('pill-fit-width'),
+                icon: Icons.width_full_outlined,
+                tooltip: 'Fit width',
+                onPressed: s.fitWidth,
+              ),
+              if (!compact)
+                ToolButton(
+                  key: const ValueKey('pill-fit-page'),
+                  icon: Icons.fit_screen_outlined,
+                  tooltip: 'Fit page',
+                  onPressed: s.fitPage,
+                ),
+            ],
+            ToolButton(
+              key: const ValueKey('touch-fullscreen'),
+              icon: Icons.fullscreen_rounded,
+              tooltip: 'Full-screen reading',
+              onPressed: () => s.setFocusMode(true),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -289,123 +754,191 @@ class _TouchWorkspaceState extends State<TouchWorkspace> {
 
 class _TopBar extends StatelessWidget implements PreferredSizeWidget {
   const _TopBar({
-    required this.mobile,
+    required this.layout,
+    required this.mode,
     required this.commands,
     required this.onPages,
     required this.onInspector,
+    required this.onMore,
+    required this.inspectorOpen,
+    required this.pagesOpen,
   });
-  final bool mobile;
+  final TouchLayout layout;
+  final WorkspaceMode mode;
   final AppCommands commands;
   final VoidCallback onPages;
   final VoidCallback onInspector;
+  final VoidCallback onMore;
+  final bool inspectorOpen, pagesOpen;
 
   @override
-  Size get preferredSize => const Size.fromHeight(56);
+  Size get preferredSize => const Size.fromHeight(64);
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     final cmd = commands;
     final theme = Theme.of(context);
+    final phone = layout.isPhone;
     final doc = s.hasDocument;
     final idle = !s.running;
     final name = doc
-        ? p.basename(s.projectPath ?? s.documentPath!)
-        : 'NavaSync';
-    final status = !doc
-        ? null
+        ? p.basenameWithoutExtension(s.projectPath ?? s.documentPath!)
+        : (s.opening ? 'Opening…' : 'NavaSync');
+    final (IconData statusIcon, String status, ModeAccent statusAccent) = !doc
+        ? (Icons.hourglass_top_rounded, 'Opening the score…', ModeAccent.read)
         : s.running
-        ? 'Recognising…'
+        ? (Icons.autorenew_rounded, 'Recognising…', ModeAccent.read)
         : s.dirty
-        ? 'Unsaved changes'
-        : (s.projectPath != null ? 'Saved' : 'Not saved as a project');
+        ? (Icons.edit_rounded, 'Unsaved changes', ModeAccent.warning)
+        : s.projectPath != null
+        ? (Icons.cloud_done_outlined, 'Saved', ModeAccent.practice)
+        : (Icons.save_outlined, 'Not saved yet', ModeAccent.read);
+    final health = RecognitionHealth.of(s);
+    final undoRedo = _UndoRedo(state: s);
+    final width = MediaQuery.sizeOf(context).width;
+    // Phones: Back, the title, Save and the menu always fit; Undo and Redo
+    // join them where there is room (they are also in the menu's Edit).
+    final showUndo = undoRedo.hasTarget && (!phone || width >= 380);
+    final segmentedView = !phone && width >= 980;
+    // Narrow tablets keep the title readable: icon-only warning, and Pages
+    // and Inspector move to the More sheet.
+    final compactActions = phone || width < 700;
     return AppBar(
-      toolbarHeight: 56,
-      titleSpacing: mobile && doc ? 0 : null,
-      leading: mobile
-          ? (doc
-                ? IconButton(
-                    key: const ValueKey('touch-close'),
-                    tooltip: 'Close document',
-                    icon: const Icon(Icons.arrow_back),
-                    onPressed: idle ? cmd.closeDocument : null,
-                  )
-                : null)
-          : IconButton(
-              key: const ValueKey('touch-pages-drawer'),
-              tooltip: 'Pages and pipeline',
-              icon: const Icon(Icons.menu),
-              onPressed: onPages,
-            ),
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+      toolbarHeight: 64,
+      titleSpacing: 0,
+      backgroundColor: theme.colorScheme.surfaceContainerLow,
+      leading: IconButton(
+        key: const ValueKey('touch-close'),
+        tooltip: 'Back to the library (close the score)',
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: doc && idle ? cmd.closeDocument : null,
+      ),
+      title: Row(
         children: [
-          Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleMedium,
-          ),
-          if (status != null)
-            Text(
-              status,
-              key: const ValueKey('touch-save-status'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: s.dirty
-                    ? theme.colorScheme.tertiary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
+          if (!phone) ...[const NavaLogo(size: 30), const SizedBox(width: 10)],
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Semantics(
+                  label: 'Save status: $status',
+                  excludeSemantics: true,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        statusIcon,
+                        size: 14,
+                        color: statusAccent.foreground(context),
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          status,
+                          key: const ValueKey('touch-save-status'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: statusAccent.foreground(context),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
+          ),
+          if (segmentedView && doc) ...[
+            const SizedBox(width: 12),
+            _ViewSelector(state: s),
+          ],
         ],
       ),
       actions: [
-        if (!mobile) ...[
-          _UndoRedo(state: s),
-          _ViewMenu(state: s),
-          if (!doc)
-            IconButton(
-              tooltip: 'Open document',
-              icon: const Icon(Icons.folder_open),
-              onPressed: idle ? () => cmd.openDocument() : null,
-            ),
-        ],
-        if (!doc && mobile)
-          IconButton(
-            key: const ValueKey('touch-open'),
-            tooltip: 'Open document',
-            icon: const Icon(Icons.folder_open),
-            onPressed: idle ? () => cmd.openDocument() : null,
+        if (health.needsAttention)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: compactActions
+                ? IconButton(
+                    key: const ValueKey('touch-recognition-warning'),
+                    tooltip: 'Review recognition: ${health.description}',
+                    icon: Icon(
+                      health.errors > 0
+                          ? Icons.error_outline_rounded
+                          : Icons.warning_amber_rounded,
+                      color:
+                          (health.errors > 0
+                                  ? ModeAccent.danger
+                                  : ModeAccent.warning)
+                              .foreground(context),
+                    ),
+                    onPressed: () => openRecognitionWorkspace(
+                      context,
+                      tab: RecognitionTab.overview,
+                    ),
+                  )
+                : StatusPill(
+                    key: const ValueKey('touch-recognition-warning'),
+                    icon: health.errors > 0
+                        ? Icons.error_outline_rounded
+                        : Icons.warning_amber_rounded,
+                    label: health.shortLabel,
+                    accent: health.errors > 0
+                        ? ModeAccent.danger
+                        : ModeAccent.warning,
+                    tooltip: 'Review recognition: ${health.description}',
+                    onTap: () => openRecognitionWorkspace(
+                      context,
+                      tab: RecognitionTab.overview,
+                    ),
+                  ),
           ),
-        if (doc)
-          IconButton(
-            key: const ValueKey('touch-save'),
-            tooltip: s.dirty
-                ? 'Save project (unsaved changes)'
-                : 'Save project',
-            icon: Badge(
-              isLabelVisible: s.dirty,
-              smallSize: 8,
-              child: const Icon(Icons.save_outlined),
-            ),
-            onPressed: idle ? () => cmd.saveProject() : null,
+        if (showUndo) undoRedo,
+        if (!segmentedView && !phone && doc) _ViewMenuButton(state: s),
+        IconButton(
+          key: const ValueKey('touch-save'),
+          tooltip: s.dirty ? 'Save project (unsaved changes)' : 'Save project',
+          icon: Badge(
+            isLabelVisible: s.dirty,
+            smallSize: 8,
+            backgroundColor: NavaColors.amber,
+            child: const Icon(Icons.save_outlined),
           ),
-        if (!mobile)
+          onPressed: doc && idle ? () => cmd.saveProject() : null,
+        ),
+        if (layout == TouchLayout.tabletPortrait && !compactActions) ...[
           IconButton(
+            key: const ValueKey('touch-pages-drawer'),
+            tooltip: 'Pages',
+            icon: const Icon(Icons.auto_stories_outlined),
+            onPressed: doc ? onPages : null,
+          ),
+          IconButton(
+            key: const ValueKey('touch-inspector'),
             tooltip: 'Inspector and properties',
-            icon: const Icon(Icons.info_outline),
+            icon: const Icon(Icons.info_outline_rounded),
             onPressed: doc ? onInspector : null,
           ),
-        if (!mobile)
-          IconButton(
-            key: const ValueKey('touch-fullscreen'),
-            tooltip: 'Full-screen reading',
-            icon: const Icon(Icons.fullscreen),
-            onPressed: doc ? () => s.setFocusMode(true) : null,
-          ),
-        _MoreMenu(mobile: mobile, commands: cmd),
+        ],
+        IconButton(
+          key: const ValueKey('touch-more'),
+          tooltip: 'Menu',
+          icon: const Icon(Icons.more_vert_rounded),
+          onPressed: onMore,
+        ),
+        const SizedBox(width: 4),
       ],
     );
   }
@@ -417,50 +950,66 @@ class _UndoRedo extends StatelessWidget {
   const _UndoRedo({required this.state});
   final AppState state;
 
+  bool get hasTarget => UndoRedoCommands.of(state).hasTarget;
+
   @override
   Widget build(BuildContext context) {
-    final s = state;
-    final target = ResponsivePolicy.undoTarget(
-      mode: s.annotations.mode,
-      correcting: s.correcting,
-    );
-    final (VoidCallback? undo, VoidCallback? redo) = switch (target) {
-      UndoTarget.annotations => (
-        s.annotations.canUndo ? s.annotations.undo : null,
-        s.annotations.canRedo ? s.annotations.redo : null,
-      ),
-      UndoTarget.music => (
-        s.canEditMusic && s.corrections.canUndo ? s.undoMusicEdit : null,
-        s.canEditMusic && s.corrections.canRedo ? s.redoMusicEdit : null,
-      ),
-      UndoTarget.recognition => (
-        s.corrections.canUndo ? s.undoCorrection : null,
-        s.corrections.canRedo ? s.redoCorrection : null,
-      ),
-      UndoTarget.none => (null, null),
-    };
+    final c = UndoRedoCommands.of(state);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
           key: const ValueKey('touch-undo'),
-          tooltip: 'Undo',
-          icon: const Icon(Icons.undo),
-          onPressed: undo,
+          tooltip: 'Undo ${c.subject}',
+          icon: const Icon(Icons.undo_rounded),
+          onPressed: c.undo,
         ),
         IconButton(
           key: const ValueKey('touch-redo'),
-          tooltip: 'Redo',
-          icon: const Icon(Icons.redo),
-          onPressed: redo,
+          tooltip: 'Redo ${c.subject}',
+          icon: const Icon(Icons.redo_rounded),
+          onPressed: c.redo,
         ),
       ],
     );
   }
 }
 
-class _ViewMenu extends StatelessWidget {
-  const _ViewMenu({required this.state});
+/// Original / Recognition / Digital score / Side by side as a segmented
+/// control (wide tablets; narrower layouts use [_ViewMenuButton] and the
+/// menu's View section).
+class _ViewSelector extends StatelessWidget {
+  const _ViewSelector({required this.state});
+  final AppState state;
+
+  static IconData icon(ScoreMode m) => scoreModeIcon(m);
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    return SegmentedButton<ScoreMode>(
+      key: const ValueKey('touch-view-segmented'),
+      showSelectedIcon: false,
+      style: const ButtonStyle(visualDensity: VisualDensity.compact),
+      segments: [
+        for (final m in ScoreMode.values)
+          ButtonSegment(
+            value: m,
+            icon: Icon(icon(m), size: 18),
+            label: Text(m == ScoreMode.digital ? 'Digital' : m.label),
+            tooltip: m.description,
+          ),
+      ],
+      selected: {s.preview.mode},
+      onSelectionChanged: s.hasDocument
+          ? (v) => s.preview.setMode(v.first)
+          : null,
+    );
+  }
+}
+
+class _ViewMenuButton extends StatelessWidget {
+  const _ViewMenuButton({required this.state});
   final AppState state;
 
   @override
@@ -470,7 +1019,7 @@ class _ViewMenu extends StatelessWidget {
       key: const ValueKey('touch-view'),
       tooltip: 'View: ${s.preview.mode.label}',
       enabled: s.hasDocument,
-      icon: const Icon(Icons.visibility_outlined),
+      icon: Icon(_ViewSelector.icon(s.preview.mode)),
       initialValue: s.preview.mode,
       onSelected: s.preview.setMode,
       itemBuilder: (_) => [
@@ -485,237 +1034,47 @@ class _ViewMenu extends StatelessWidget {
   }
 }
 
-class _MoreMenu extends StatelessWidget {
-  const _MoreMenu({required this.mobile, required this.commands});
-  final bool mobile;
-  final AppCommands commands;
+// =============================================================================
+// Mode bar (phones and portrait tablets) and mode rail (landscape tablets)
+// =============================================================================
+
+class _ModeBar extends StatelessWidget {
+  const _ModeBar({
+    required this.state,
+    required this.mode,
+    required this.compact,
+    required this.onMode,
+  });
+  final AppState state;
+  final WorkspaceMode mode;
+  final bool compact;
+  final ValueChanged<WorkspaceMode> onMode;
 
   @override
   Widget build(BuildContext context) {
-    final s = AppScope.of(context);
-    final cmd = commands;
-    final doc = s.hasDocument;
-    final idle = !s.running;
-    final target = ResponsivePolicy.undoTarget(
-      mode: s.annotations.mode,
-      correcting: s.correcting,
-    );
-    PopupMenuItem<VoidCallback> item(
-      String label,
-      VoidCallback? f, {
-      IconData? icon,
-    }) => PopupMenuItem<VoidCallback>(
-      value: f,
-      enabled: f != null,
-      child: ListTile(
-        dense: true,
-        contentPadding: EdgeInsets.zero,
-        leading: Icon(icon ?? Icons.circle_outlined, size: 20),
-        title: Text(label),
-      ),
-    );
-    PopupMenuItem<VoidCallback> check(String label, bool v, VoidCallback f) =>
-        CheckedPopupMenuItem<VoidCallback>(
-          value: f,
-          checked: v,
-          child: Text(label),
-        );
-    return PopupMenuButton<VoidCallback>(
-      key: const ValueKey('touch-more'),
-      tooltip: 'More options',
-      icon: const Icon(Icons.more_vert),
-      onSelected: (f) => f(),
-      itemBuilder: (_) => [
-        item(
-          'Open document…',
-          idle ? () => cmd.openDocument() : null,
-          icon: Icons.folder_open,
-        ),
-        item(
-          'Open project…',
-          idle ? () => cmd.openProject() : null,
-          icon: Icons.inventory_2_outlined,
-        ),
-        item(
-          'Save project as…',
-          doc && idle ? () => cmd.saveProject(saveAs: true) : null,
-          icon: Icons.save_as_outlined,
-        ),
-        if (!mobile)
-          item(
-            'Close document',
-            doc && idle ? cmd.closeDocument : null,
-            icon: Icons.close,
-          ),
-        if (mobile) ...[
-          const PopupMenuDivider(),
-          item('Undo', switch (target) {
-            UndoTarget.annotations when s.annotations.canUndo =>
-              s.annotations.undo,
-            UndoTarget.music when s.canEditMusic && s.corrections.canUndo =>
-              s.undoMusicEdit,
-            UndoTarget.recognition when s.corrections.canUndo =>
-              s.undoCorrection,
-            _ => null,
-          }, icon: Icons.undo),
-          item('Redo', switch (target) {
-            UndoTarget.annotations when s.annotations.canRedo =>
-              s.annotations.redo,
-            UndoTarget.music when s.canEditMusic && s.corrections.canRedo =>
-              s.redoMusicEdit,
-            UndoTarget.recognition when s.corrections.canRedo =>
-              s.redoCorrection,
-            _ => null,
-          }, icon: Icons.redo),
-          const PopupMenuDivider(),
-          for (final m in ScoreMode.values)
-            check('View: ${m.label}', s.preview.mode == m, () {
-              if (doc) s.preview.setMode(m);
-            }),
-          item(
-            'Full-screen reading',
-            doc ? () => s.setFocusMode(true) : null,
-            icon: Icons.fullscreen,
-          ),
-        ],
-        const PopupMenuDivider(),
-        for (final (label, mode) in const [
-          ('Theme: system', ThemeMode.system),
-          ('Theme: light', ThemeMode.light),
-          ('Theme: dark', ThemeMode.dark),
-        ])
-          check(label, s.themeMode == mode, () => s.setThemeMode(mode)),
-        const PopupMenuDivider(),
-        item(
-          'Keyboard shortcuts',
-          () => showShortcutsDialog(context),
-          icon: Icons.keyboard,
-        ),
-        item(
-          'About NavaSync',
-          () => showAboutNavaSync(context),
-          icon: Icons.info_outline,
-        ),
-      ],
-    );
-  }
-}
-
-// =============================================================================
-// Bottom bar
-// =============================================================================
-
-class _BottomBar extends StatelessWidget {
-  const _BottomBar({
-    required this.mobile,
-    required this.state,
-    required this.onPages,
-    required this.onMode,
-    required this.onMore,
-  });
-  final bool mobile;
-  final AppState state;
-  final VoidCallback onPages;
-  final ValueChanged<ScoreInteractionMode> onMode;
-  final VoidCallback onMore;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: state.metronome,
-    builder: (context, _) => _build(context),
-  );
-
-  Widget _build(BuildContext context) {
-    final s = state;
-    final doc = s.hasDocument;
-    final mode = s.annotations.mode;
-    final m = s.metronome;
-    Widget dest(
-      String key,
-      IconData icon,
-      IconData selectedIcon,
-      String label,
-      bool selected,
-      VoidCallback? onTap,
-    ) => Expanded(
-      child: _NavItem(
-        key: ValueKey(key),
-        icon: icon,
-        selectedIcon: selectedIcon,
-        label: label,
-        selected: selected,
-        onTap: onTap,
-      ),
-    );
     final scheme = Theme.of(context).colorScheme;
-    // Large system text still fits the fixed-height bar: labels scale up to
-    // 1.4×; the tooltips and semantics labels carry the full text.
+    final doc = state.hasDocument;
+    // Large system text still fits the bar: labels scale up to 1.3×; the
+    // tooltips and semantics labels carry the full text.
     return MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 1.4,
+      maxScaleFactor: 1.3,
       child: Material(
-        color: scheme.surfaceContainer,
+        color: scheme.surfaceContainerLow,
         child: SafeArea(
           top: false,
-          child: SizedBox(
-            height: 68,
-            child: Row(
-              children: [
-                if (!mobile)
-                  dest(
-                    'nav-pages',
-                    Icons.view_list_outlined,
-                    Icons.view_list,
-                    'Pages',
-                    false,
-                    doc ? onPages : null,
-                  ),
-                dest(
-                  'nav-read',
-                  Icons.chrome_reader_mode_outlined,
-                  Icons.chrome_reader_mode,
-                  'Read',
-                  mode == ScoreInteractionMode.read,
-                  doc ? () => onMode(ScoreInteractionMode.read) : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+            child: Center(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: ModeSelector<WorkspaceMode>(
+                  options: _modeOptions,
+                  selected: mode,
+                  layout: ModeSelectorLayout.bar,
+                  onSelected: doc ? onMode : null,
                 ),
-                dest(
-                  'nav-edit',
-                  Icons.edit_outlined,
-                  Icons.edit,
-                  'Edit',
-                  mode == ScoreInteractionMode.edit,
-                  doc ? () => onMode(ScoreInteractionMode.edit) : null,
-                ),
-                dest(
-                  'nav-annotate',
-                  Icons.draw_outlined,
-                  Icons.draw,
-                  'Annotate',
-                  mode == ScoreInteractionMode.annotate,
-                  doc ? () => onMode(ScoreInteractionMode.annotate) : null,
-                ),
-                if (!mobile)
-                  dest(
-                    'nav-metronome',
-                    Icons.av_timer_outlined,
-                    Icons.av_timer,
-                    'Metronome',
-                    m.panelOpen,
-                    () => m.panelOpen ? m.hidePanel() : m.showPanel(),
-                  ),
-                dest(
-                  'nav-more',
-                  Icons.more_horiz,
-                  Icons.more_horiz,
-                  mobile ? 'More' : 'More tools',
-                  false,
-                  onMore,
-                ),
-                if (mobile)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8, left: 4),
-                    child: _MobileMetronomeControl(metronome: m),
-                  ),
-              ],
+              ),
             ),
           ),
         ),
@@ -724,113 +1083,107 @@ class _BottomBar extends StatelessWidget {
   }
 }
 
-/// Phones: the dedicated playback control at the end of the bottom bar.
-/// While the metronome panel is closed it opens it; once open, the panel
-/// (above the bar) carries Play/Pause and Stop.
-class _MobileMetronomeControl extends StatelessWidget {
-  const _MobileMetronomeControl({required this.metronome});
-  final MetronomeController metronome;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: metronome,
-    builder: (context, _) {
-      final m = metronome;
-      if (m.panelOpen) {
-        return IconButton.filledTonal(
-          key: const ValueKey('nav-metronome'),
-          tooltip: 'Hide metronome',
-          iconSize: 24,
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          icon: const Icon(Icons.keyboard_arrow_down),
-          onPressed: m.hidePanel,
-        );
-      }
-      return IconButton(
-        key: const ValueKey('nav-metronome'),
-        tooltip: 'Metronome',
-        style: IconButton.styleFrom(
-          backgroundColor: PlaybackColors.play,
-          foregroundColor: PlaybackColors.icon,
-          fixedSize: const Size(48, 48),
-        ),
-        icon: const Icon(Icons.av_timer),
-        onPressed: m.showPanel,
-      );
-    },
-  );
-}
-
-class _NavItem extends StatelessWidget {
-  const _NavItem({
-    super.key,
-    required this.icon,
-    required this.selectedIcon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
+class _ModeRail extends StatelessWidget {
+  const _ModeRail({
+    required this.state,
+    required this.mode,
+    required this.onMode,
+    required this.pagesOpen,
+    required this.inspectorOpen,
+    required this.onPages,
+    required this.onInspector,
   });
-  final IconData icon, selectedIcon;
-  final String label;
-  final bool selected;
-  final VoidCallback? onTap;
+  final AppState state;
+  final WorkspaceMode mode;
+  final ValueChanged<WorkspaceMode> onMode;
+  final bool pagesOpen, inspectorOpen;
+  final VoidCallback onPages, onInspector;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final enabled = onTap != null;
-    final fg = !enabled
-        ? scheme.onSurface.withValues(alpha: 0.38)
-        : selected
-        ? scheme.onSecondaryContainer
-        : scheme.onSurfaceVariant;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      excludeSemantics: true,
-      child: Tooltip(
-        message: label,
-        child: InkWell(
-          onTap: onTap,
-          customBorder: const StadiumBorder(),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                // The selected destination has a filled pill, a filled icon
-                // and a bold label: never colour alone.
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  width: 56,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? scheme.secondaryContainer
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: Icon(selected ? selectedIcon : icon, color: fg),
+    final scheme = Theme.of(context).colorScheme;
+    final doc = state.hasDocument;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      child: SafeArea(
+        right: false,
+        child: SizedBox(
+          width: 88,
+          child: LayoutBuilder(
+            builder: (context, box) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: box.maxHeight),
+                child: Column(
+                  children: [
+                    const SizedBox(height: 12),
+                    ModeSelector<WorkspaceMode>(
+                      options: _modeOptions,
+                      selected: mode,
+                      layout: ModeSelectorLayout.rail,
+                      onSelected: doc ? onMode : null,
+                    ),
+                    const SizedBox(height: 12),
+                    Divider(
+                      indent: 20,
+                      endIndent: 20,
+                      color: scheme.outlineVariant,
+                    ),
+                    const SizedBox(height: 8),
+                    ToolButton(
+                      key: const ValueKey('rail-pages'),
+                      icon: Icons.auto_stories_outlined,
+                      selectedIcon: Icons.auto_stories,
+                      tooltip: pagesOpen
+                          ? 'Hide left panel'
+                          : 'Show left panel',
+                      label: 'Pages',
+                      selected: pagesOpen,
+                      onPressed: doc ? onPages : null,
+                    ),
+                    const SizedBox(height: 4),
+                    ToolButton(
+                      key: const ValueKey('rail-inspector'),
+                      icon: Icons.info_outline_rounded,
+                      selectedIcon: Icons.info_rounded,
+                      tooltip: inspectorOpen
+                          ? 'Hide right panel'
+                          : 'Show right panel',
+                      label: 'Inspector',
+                      selected: inspectorOpen,
+                      onPressed: doc ? onInspector : null,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: fg,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// A collapsible side panel of the landscape tablet layout.
+class _InlinePanel extends StatelessWidget {
+  const _InlinePanel({super.key, required this.width, required this.child});
+  final double width;
+
+  /// A side panel with its own tab header and collapse button.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: width,
+    margin: const EdgeInsets.all(8),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(NavaRadii.lg),
+      boxShadow: navaShadow(context, strength: 0.6),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
 }
 
 // =============================================================================
@@ -838,7 +1191,7 @@ class _NavItem extends StatelessWidget {
 // =============================================================================
 
 /// A recognition is running: a thin progress line and what is happening,
-/// tappable for the diagnostics.
+/// tappable for the Recognition workspace.
 class _RunStrip extends StatelessWidget {
   const _RunStrip({required this.state});
   final AppState state;
@@ -849,30 +1202,43 @@ class _RunStrip extends StatelessWidget {
     final theme = Theme.of(context);
     final text =
         '${s.activeRun?.description ?? 'Recognition'}'
-        '${s.runStage != null ? ' — ${s.runStage!.label}' : ''}'
+        '${s.runStage != null ? ' · ${s.runStage!.label}' : ''}'
         '${s.runPage != null ? ' (page ${s.runPage! + 1})' : ''}';
     return Material(
-      color: theme.colorScheme.surfaceContainerHigh,
+      color: ModeAccent.read.container(context),
       child: InkWell(
-        onTap: () => showDiagnosticsSheet(context, initialTab: 1),
+        onTap: () =>
+            openRecognitionWorkspace(context, tab: RecognitionTab.messages),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const LinearProgressIndicator(minHeight: 2),
+            LinearProgressIndicator(
+              minHeight: 3,
+              value: s.runStagesPlanned > 0
+                  ? s.runStagesDone / s.runStagesPlanned
+                  : null,
+            ),
             SizedBox(
-              height: 36,
+              height: 44,
               child: Row(
                 children: [
                   const SizedBox(width: 12),
+                  Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 18,
+                    color: ModeAccent.read.foreground(context),
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       text,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium,
+                      style: theme.textTheme.labelLarge,
                     ),
                   ),
                   TextButton(onPressed: s.cancelRun, child: const Text('Stop')),
+                  const SizedBox(width: 4),
                 ],
               ),
             ),
@@ -883,38 +1249,42 @@ class _RunStrip extends StatelessWidget {
   }
 }
 
-class _ExitFullScreen extends StatelessWidget {
-  const _ExitFullScreen({required this.state});
+/// Full-screen reading: page turns and the way out.
+class _FocusControls extends StatelessWidget {
+  const _FocusControls({required this.state});
   final AppState state;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: state.metronome,
-    builder: (context, _) => _build(context),
-  );
-
-  Widget _build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.surfaceContainerHigh
-        .withValues(alpha: 0.92),
-    shape: const StadiumBorder(),
-    elevation: 1,
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          tooltip: state.metronome.panelOpen ? 'Hide metronome' : 'Metronome',
-          icon: const Icon(Icons.av_timer),
-          onPressed: state.metronome.panelOpen
-              ? state.metronome.hidePanel
-              : state.metronome.showPanel,
-        ),
-        IconButton(
-          key: const ValueKey('exit-fullscreen'),
-          tooltip: 'Exit full-screen reading (Esc)',
-          icon: const Icon(Icons.fullscreen_exit),
-          onPressed: () => state.setFocusMode(false),
-        ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final s = state;
+    final nav = s.pageNavigation;
+    return FloatingBar(
+      padding: const EdgeInsets.all(2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ToolButton(
+            icon: Icons.chevron_left_rounded,
+            tooltip: nav.previousTooltip,
+            onPressed: nav.canPrevious
+                ? () => s.goToNavigationPage(nav.index - 1)
+                : null,
+          ),
+          ToolButton(
+            icon: Icons.chevron_right_rounded,
+            tooltip: nav.nextTooltip,
+            onPressed: nav.canNext
+                ? () => s.goToNavigationPage(nav.index + 1)
+                : null,
+          ),
+          ToolButton(
+            key: const ValueKey('exit-fullscreen'),
+            icon: Icons.fullscreen_exit_rounded,
+            tooltip: 'Exit full-screen reading (Esc)',
+            onPressed: () => s.setFocusMode(false),
+          ),
+        ],
+      ),
+    );
+  }
 }

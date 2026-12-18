@@ -129,6 +129,17 @@ if(NAVASYNC_WITH_PDFIUM AND PDFium_LIBRARY)
     COMPONENT Runtime)
 endif()
 
+# NavaSync launcher entry and icon theme files (share/navasync/), installed for the
+# user by share/navasync/install_desktop_entry.sh; the window icon itself is
+# the bundled Flutter asset assets/icons/navasync_icon.png.
+set(NAVASYNC_PACKAGING_DIR "${CMAKE_CURRENT_SOURCE_DIR}/packaging")
+install(PROGRAMS "${NAVASYNC_PACKAGING_DIR}/install_desktop_entry.sh"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/navasync" COMPONENT Runtime)
+install(DIRECTORY "${NAVASYNC_PACKAGING_DIR}/icons"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/navasync" COMPONENT Runtime)
+install(FILES "${NAVASYNC_PACKAGING_DIR}/${APPLICATION_ID}.desktop"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/navasync" COMPONENT Runtime)
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/linux/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

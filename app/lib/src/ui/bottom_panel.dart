@@ -249,3 +249,10 @@ class StatisticsView extends StatelessWidget {
     });
   }
 }
+
+/// Recognition warnings of every page (the Warnings tab's count).
+int recognitionWarningCount(AppState s) => _allWarnings(s).length;
+
+/// Recognition errors of every page and logged errors (the Errors tab's
+/// count).
+int recognitionErrorCount(AppState s) => _allErrors(s).length;

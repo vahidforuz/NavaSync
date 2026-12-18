@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/annotations.dart';
-import '../models/score_layout.dart';
 import '../geometry/geometry_guard.dart';
 import '../models/preview.dart';
 import '../models/music_edit.dart';
@@ -73,8 +72,9 @@ class AnnotationController extends ChangeNotifier {
       ..addAll(snapshot.layers);
     activeLayer = snapshot.activeLayer;
     selectedIds.removeWhere((id) => !items.any((a) => a.id == id));
-    if (selectedId != null && !selectedIds.contains(selectedId))
+    if (selectedId != null && !selectedIds.contains(selectedId)) {
       selectedId = selectedIds.firstOrNull;
+    }
     reassigning = false;
   }
 
@@ -135,10 +135,11 @@ class AnnotationController extends ChangeNotifier {
   void select(String? id, {bool toggle = false, bool preserveGroup = false}) {
     if (!toggle && !preserveGroup) selectedIds.clear();
     if (id != null) {
-      if (toggle && selectedIds.contains(id))
+      if (toggle && selectedIds.contains(id)) {
         selectedIds.remove(id);
-      else
+      } else {
         selectedIds.add(id);
+      }
     }
     selectedId = selectedIds.contains(id) ? id : selectedIds.firstOrNull;
     notifyListeners();
@@ -180,8 +181,9 @@ class AnnotationController extends ChangeNotifier {
   }
 
   void deleteSelected() {
-    if (!items.any((x) => selectedIds.contains(x.id) && canEdit(x.layerId)))
+    if (!items.any((x) => selectedIds.contains(x.id) && canEdit(x.layerId))) {
       return;
+    }
     _checkpoint();
     items.removeWhere((x) => selectedIds.contains(x.id) && canEdit(x.layerId));
     selectedIds.clear();
@@ -195,8 +197,9 @@ class AnnotationController extends ChangeNotifier {
     _checkpoint();
     for (var i = 0; i < items.length; i++) {
       final next = byId[items[i].id];
-      if (next != null && canEdit(items[i].layerId) && canEdit(next.layerId))
+      if (next != null && canEdit(items[i].layerId) && canEdit(next.layerId)) {
         items[i] = next;
+      }
     }
     notifyListeners();
   }
@@ -295,10 +298,11 @@ class AnnotationController extends ChangeNotifier {
           in raw['layers'] is List ? raw['layers'] as List : const []) {
         try {
           final l = AnnotationLayer.fromJson(value);
-          if (seen.add(l.id))
+          if (seen.add(l.id)) {
             layers.add(l);
-          else
+          } else {
             loadWarnings.add('A duplicate annotation layer was skipped.');
+          }
         } on FormatException {
           loadWarnings.add('A malformed annotation layer was skipped.');
         } on TypeError {
@@ -309,12 +313,13 @@ class AnnotationController extends ChangeNotifier {
           in raw['items'] is List ? raw['items'] as List : const []) {
         try {
           final a = ScoreAnnotation.fromJson(value);
-          if (!seen.add(a.id))
+          if (!seen.add(a.id)) {
             loadWarnings.add('A duplicate annotation was skipped.');
-          else if (!layers.any((l) => l.id == a.layerId))
+          } else if (!layers.any((l) => l.id == a.layerId)) {
             loadWarnings.add('An annotation with a missing layer was skipped.');
-          else
+          } else {
             items.add(a);
+          }
         } on FormatException {
           loadWarnings.add('A malformed annotation was skipped.');
         } on TypeError {
@@ -380,7 +385,9 @@ class AnnotationController extends ChangeNotifier {
         .toList();
     if (matching.isEmpty) return null;
     if (matching.any((s) => !s.left.isFinite || !s.right.isFinite ||
-        !s.top.isFinite || !s.bottom.isFinite)) return null;
+        !s.top.isFinite || !s.bottom.isFinite)) {
+      return null;
+    }
     final left = matching.map((s) => s.left).reduce(math.min),
         right = matching.map((s) => s.right).reduce(math.max);
     final top = matching.map((s) => s.top).reduce(math.min),

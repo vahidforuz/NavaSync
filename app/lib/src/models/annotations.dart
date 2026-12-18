@@ -187,8 +187,9 @@ class ScoreAnnotation {
 
     double number(String key, {double min = 0, double max = double.infinity}) {
       final v = raw[key];
-      if (v is! num || !v.isFinite || v < min || v > max)
+      if (v is! num || !v.isFinite || v < min || v > max) {
         throw FormatException('Invalid annotation $key');
+      }
       return v.toDouble();
     }
 
@@ -201,8 +202,9 @@ class ScoreAnnotation {
     final align =
         TextAlign.values.where((v) => v.name == raw['align']).firstOrNull ??
         TextAlign.left;
-    if (kind == null || anchor == null)
+    if (kind == null || anchor == null) {
       throw const FormatException('Unsupported annotation kind or anchor');
+    }
     final points = field<List>('points').map(InkPoint.fromJson).toList();
     if (points.isEmpty ||
         points.length > 100000 ||
@@ -285,8 +287,9 @@ List<ScoreAnnotation> splitStrokeAt(
   if (!erased.contains(true)) {
     var nearest = 0;
     for (var i = 1; i < absolute.length; i++) {
-      if ((absolute[i] - at).distance < (absolute[nearest] - at).distance)
+      if ((absolute[i] - at).distance < (absolute[nearest] - at).distance) {
         nearest = i;
+      }
     }
     erased[nearest] = true;
   }

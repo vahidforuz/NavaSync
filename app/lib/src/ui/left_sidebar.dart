@@ -4,27 +4,55 @@ import '../models/pipeline.dart';
 import '../preview/svg_scene.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
+import 'panel_header.dart';
 import 'pipeline_panel.dart';
 import 'theme.dart';
 
-class LeftSidebar extends StatelessWidget {
-  const LeftSidebar({super.key});
+class LeftSidebar extends StatefulWidget {
+  const LeftSidebar({super.key, this.onCollapse});
+
+  /// Hides the panel (header collapse button); null: no button.
+  final VoidCallback? onCollapse;
+
+  @override
+  State<LeftSidebar> createState() => _LeftSidebarState();
+}
+
+class _LeftSidebarState extends State<LeftSidebar> with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
+
+  @override
+  void initState() {
+    super.initState();
+    final s = AppScope.read(context);
+    // Reopens on the tab it was closed on.
+    _tabs = TabController(length: 2, vsync: this, initialIndex: s.leftPanelTab.clamp(0, 1))
+      ..addListener(() => s.leftPanelTab = _tabs.index);
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return const DefaultTabController(
-      length: 2,
-      child: Column(
-        children: [
-          TabBar(
-            tabs: [
+    return Column(
+      children: [
+        PanelHeader(
+          side: PanelSide.left,
+          onCollapse: widget.onCollapse,
+          tabBar: TabBar(
+            controller: _tabs,
+            tabs: const [
               Tab(height: 34, text: 'Pages'),
               Tab(height: 34, text: 'Pipeline'),
             ],
           ),
-          Expanded(child: TabBarView(children: [PagesPanel(), PipelinePanel()])),
-        ],
-      ),
+        ),
+        Expanded(child: TabBarView(controller: _tabs, children: const [PagesPanel(), PipelinePanel()])),
+      ],
     );
   }
 }

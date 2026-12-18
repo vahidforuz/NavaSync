@@ -192,8 +192,9 @@ class NativeMetronome {
     final ptr = calloc<NativeMetronomeConfig>();
     try {
       fill(ptr.ref);
-      if (_configure(_handle, ptr) != 0)
+      if (_configure(_handle, ptr) != 0) {
         throw StateError('Invalid metronome configuration');
+      }
     } finally {
       calloc.free(ptr);
     }
@@ -231,8 +232,9 @@ class NativeMetronome {
   }
 
   void setFollowStart(double quarter) {
-    if (_followStart(_handle, quarter) != 0)
+    if (_followStart(_handle, quarter) != 0) {
       throw StateError('Invalid score starting position');
+    }
   }
 
   void pause() {
@@ -259,8 +261,9 @@ class NativeMetronome {
   state() {
     final ptr = calloc<NativeMetronomeState>();
     try {
-      if (_state(_handle, ptr) != 0)
+      if (_state(_handle, ptr) != 0) {
         throw StateError('Could not read metronome state');
+      }
       final s = ptr.ref;
       return (
         running: s.running != 0,

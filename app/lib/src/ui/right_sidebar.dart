@@ -5,17 +5,32 @@ import '../models/pipeline.dart';
 import 'app_scope.dart';
 import 'inspector.dart';
 import 'overlay_controls.dart';
+import 'panel_header.dart';
 
 class RightSidebar extends StatefulWidget {
-  const RightSidebar({super.key});
+  const RightSidebar({super.key, this.onCollapse});
+
+  /// Hides the panel (header collapse button); null: no button.
+  final VoidCallback? onCollapse;
 
   @override
   State<RightSidebar> createState() => _RightSidebarState();
 }
 
 class _RightSidebarState extends State<RightSidebar> with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 3, vsync: this);
-  int _requests = 0;
+  late final TabController _tabs;
+  late int _requests;
+
+  @override
+  void initState() {
+    super.initState();
+    final s = AppScope.read(context);
+    // Reopens on the tab it was closed on; only requests made after this
+    // point ("Edit properties…") bring the inspector forward.
+    _requests = s.inspectorRequests;
+    _tabs = TabController(length: 3, vsync: this, initialIndex: s.rightPanelTab.clamp(0, 2))
+      ..addListener(() => s.rightPanelTab = _tabs.index);
+  }
 
   @override
   void dispose() {
@@ -33,11 +48,15 @@ class _RightSidebarState extends State<RightSidebar> with SingleTickerProviderSt
     }
     return Column(
         children: [
-          TabBar(controller: _tabs, tabs: const [
-            Tab(height: 34, text: 'Inspector'),
-            Tab(height: 34, text: 'Properties'),
-            Tab(height: 34, text: 'Overlays'),
-          ]),
+          PanelHeader(
+            side: PanelSide.right,
+            onCollapse: widget.onCollapse,
+            tabBar: TabBar(controller: _tabs, tabs: const [
+              Tab(height: 34, text: 'Inspector'),
+              Tab(height: 34, text: 'Properties'),
+              Tab(height: 34, text: 'Overlays'),
+            ]),
+          ),
           Expanded(
               child: TabBarView(
                   controller: _tabs, children: const [InspectorPanel(), PropertiesPanel(), OverlayControls()])),

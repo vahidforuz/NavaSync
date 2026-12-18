@@ -1,11 +1,14 @@
 // User commands shared by the menu bar, the toolbar and keyboard shortcuts.
 
+import 'dart:io' show File;
+
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/pipeline.dart';
 import '../project/project_file.dart';
 import '../state/app_state.dart';
+import '../state/recent_documents.dart';
 import 'app_scope.dart';
 import 'export_dialog.dart';
 import 'pdf_export_dialog.dart';
@@ -90,8 +93,9 @@ class AppCommands {
   }
 
   Future<void> openProject([String? path]) async {
-    if (s.running)
+    if (s.running) {
       return _snack('Stop the running recognition first.', error: true);
+    }
     if (!await confirmDiscard('Open another project')) return;
     path ??= await dialogs.openProject();
     if (path == null) return;
@@ -171,13 +175,46 @@ class AppCommands {
   }
 
   Future<void> openDocument([String? path]) async {
-    if (s.running)
+    if (s.running) {
       return _snack('Stop the running recognition first.', error: true);
+    }
     if (!await confirmDiscard('Open another document')) return;
     path ??= await dialogs.openScore();
     if (path == null) return;
     final ok = await s.openDocument(path);
     if (!ok) _snack(s.lastError ?? 'Cannot open the document', error: true);
+  }
+
+  /// Home screen: import a PDF or an image of a score (same import as
+  /// [openDocument], with the file picker limited to that kind).
+  Future<void> importPdf() => _import(dialogs.openPdf);
+  Future<void> importImage() => _import(dialogs.openImage);
+
+  Future<void> _import(Future<String?> Function() pick) async {
+    if (s.running) {
+      return _snack('Stop the running recognition first.', error: true);
+    }
+    if (!await confirmDiscard('Open another document')) return;
+    final path = await pick();
+    if (path == null) return;
+    final ok = await s.openDocument(path);
+    if (!ok) _snack(s.lastError ?? 'Cannot open the document', error: true);
+  }
+
+  /// Reopens a recent score or project. A file that no longer exists is
+  /// reported (and can be removed from the list by the caller).
+  Future<bool> openRecent(RecentDocument r) async {
+    final path = r.projectPath ?? r.documentPath;
+    if (!File(path).existsSync()) {
+      _snack('${p.basename(path)} was moved or deleted.', error: true);
+      return false;
+    }
+    if (r.isProject) {
+      await openProject(path);
+    } else {
+      await openDocument(path);
+    }
+    return true;
   }
 
   Future<void> closeDocument() async {
