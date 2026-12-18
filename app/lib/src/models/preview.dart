@@ -451,7 +451,13 @@ class RenderedScore {
   });
 
   static RenderedScore? fromJson(Map<String, dynamic>? j) {
-    if (j == null || j['format'] != 'navasync.preview_render/1') return null;
+    // Step 21.5: an export render (navasync.export_render/1) has the same
+    // manifest, map and report.
+    if (j == null ||
+        (j['format'] != 'navasync.preview_render/1' &&
+            j['format'] != 'navasync.export_render/1')) {
+      return null;
+    }
     final manifest = j['manifest'] as Map<String, dynamic>? ?? const {};
     final map = j['map'] as Map<String, dynamic>? ?? const {};
     final report = j['report'] as Map<String, dynamic>? ?? const {};

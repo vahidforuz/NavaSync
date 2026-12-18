@@ -18,6 +18,9 @@ import 'correction_toolbar.dart';
 import 'digital_score.dart';
 import 'left_sidebar.dart';
 import 'parameters_dialog.dart';
+import 'responsive/form_factor.dart';
+import 'responsive/responsive_scope.dart';
+import 'responsive/touch_workspace.dart';
 import 'right_sidebar.dart';
 import 'viewer.dart';
 
@@ -55,6 +58,11 @@ class _WorkspaceState extends State<Workspace> {
     return ok ? AppExitResponse.exit : AppExitResponse.cancel;
   }
 
+  // The score and the metronome keep their state (zoom, scroll, gestures,
+  // sliders) when the layout changes: global keys move them between shells.
+  final _scoreKey = GlobalKey(debugLabel: 'score-workspace');
+  final _metronomeKey = GlobalKey(debugLabel: 'metronome-panel');
+
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
@@ -70,30 +78,100 @@ class _WorkspaceState extends State<Workspace> {
         bindings: buildShortcuts(cmd, s),
         child: Focus(
           autofocus: true,
-          child: Scaffold(
-            body: Column(
-              children: [
-                AppMenuBar(commands: cmd),
-                const Divider(height: 1),
-                ListenableBuilder(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final form = FormFactor.of(box.biggest);
+              final score = KeyedSubtree(
+                key: _scoreKey,
+                child: const CentralWorkspace(),
+              );
+              final metronome = KeyedSubtree(
+                key: _metronomeKey,
+                child: ListenableBuilder(
                   listenable: s.metronome,
-                  builder: (context, _) => MainToolbar(commands: cmd),
+                  builder: (context, _) => const MetronomePanel(),
                 ),
-                const Divider(height: 1),
-                ListenableBuilder(
-                  listenable: s.metronome,
-                  builder: (context, _) => MetronomePanel(),
-                ),
-                if (s.correcting && s.hasDocument) ...[
-                  const CorrectionToolbar(),
-                  const Divider(height: 1),
-                ],
-                Expanded(child: _Body(state: s)),
-                StatusBar(state: s),
-              ],
-            ),
+              );
+              return ResponsiveScope(
+                formFactor: form,
+                child: form == FormFactor.desktop
+                    ? _DesktopShell(
+                        state: s,
+                        commands: cmd,
+                        score: score,
+                        metronome: metronome,
+                      )
+                    : TouchWorkspace(
+                        formFactor: form,
+                        commands: cmd,
+                        score: score,
+                        metronome: metronome,
+                      ),
+              );
+            },
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Desktop: menu bar, one main toolbar, collapsible and resizable side
+/// panels, the bottom panel on demand (and while recognition runs).
+class _DesktopShell extends StatelessWidget {
+  const _DesktopShell({
+    required this.state,
+    required this.commands,
+    required this.score,
+    required this.metronome,
+  });
+  final AppState state;
+  final AppCommands commands;
+  final Widget score;
+  final Widget metronome;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final focus = s.focusMode;
+    return Scaffold(
+      body: Column(
+        children: [
+          if (!focus) ...[
+            AppMenuBar(commands: commands),
+            const Divider(height: 1),
+            ListenableBuilder(
+              listenable: s.metronome,
+              builder: (context, _) => MainToolbar(commands: commands),
+            ),
+            const Divider(height: 1),
+          ],
+          metronome,
+          if (s.correcting && s.hasDocument && !focus) ...[
+            const CorrectionToolbar(),
+            const Divider(height: 1),
+          ],
+          Expanded(
+            child: focus
+                ? Stack(
+                    children: [
+                      Positioned.fill(child: score),
+                      Positioned(
+                        top: 6,
+                        right: 10,
+                        child: FilledButton.tonalIcon(
+                          key: const ValueKey('exit-fullscreen'),
+                          onPressed: () => s.setFocusMode(false),
+                          icon: const Icon(Icons.fullscreen_exit),
+                          label: const Text('Exit full screen (Esc)'),
+                        ),
+                      ),
+                    ],
+                  )
+                : _Body(state: s, score: score),
+          ),
+          if (!focus) StatusBar(state: s),
+        ],
       ),
     );
   }
@@ -117,9 +195,21 @@ Map<ShortcutActivator, VoidCallback> buildShortcuts(
     shift: true,
   ): () =>
       cmd.saveProject(saveAs: true),
+  const SingleActivator(
+    LogicalKeyboardKey.keyP,
+    control: true,
+    shift: true,
+  ): () {
+    if (cmd.canExportPdf) cmd.exportPdf();
+  },
   const SingleActivator(LogicalKeyboardKey.f5): cmd.runPage,
   const SingleActivator(LogicalKeyboardKey.f5, shift: true): cmd.runAll,
-  const SingleActivator(LogicalKeyboardKey.escape): () => s.running
+  const SingleActivator(LogicalKeyboardKey.f11): () {
+    if (s.hasDocument || s.focusMode) s.setFocusMode(!s.focusMode);
+  },
+  const SingleActivator(LogicalKeyboardKey.escape): () => s.focusMode
+      ? s.setFocusMode(false)
+      : s.running
       ? cmd.stop()
       : s.correcting
       ? s.cancelCorrectionOperation()
@@ -228,43 +318,65 @@ class _UnlessEditingText extends Action<VoidCallbackIntent> {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.state});
+  const _Body({required this.state, required this.score});
   final AppState state;
+  final Widget score;
 
   @override
   Widget build(BuildContext context) {
     final s = state;
-    return Row(
-      children: [
-        if (s.leftVisible) ...[
-          SizedBox(width: s.leftWidth, child: const LeftSidebar()),
-          PanelSplitter(
-            axis: Axis.horizontal,
-            onDrag: (d) => s.resizePanel(left: s.leftWidth + d),
-          ),
-        ],
-        Expanded(
-          child: Column(
-            children: [
-              const Expanded(child: CentralWorkspace()),
-              if (s.bottomVisible) ...[
-                PanelSplitter(
-                  axis: Axis.vertical,
-                  onDrag: (d) => s.resizePanel(bottom: s.bottomHeight - d),
-                ),
-                SizedBox(height: s.bottomHeight, child: const BottomPanel()),
-              ],
+    final bottom = ResponsivePolicy.showBottomPanel(
+      visible: s.bottomVisible,
+      running: s.running,
+      focusMode: s.focusMode,
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Side panels give way before the score does.
+        final fit = ResponsivePolicy.fitSidePanels(
+          available: box.maxWidth,
+          left: s.leftWidth,
+          right: s.rightWidth,
+          leftVisible: s.leftVisible,
+          rightVisible: s.rightVisible,
+        );
+        final maxBottom = (box.maxHeight * 0.5).clamp(90.0, 600.0);
+        return Row(
+          children: [
+            if (fit.left > 0) ...[
+              SizedBox(width: fit.left, child: const LeftSidebar()),
+              PanelSplitter(
+                axis: Axis.horizontal,
+                onDrag: (d) => s.resizePanel(left: fit.left + d),
+              ),
             ],
-          ),
-        ),
-        if (s.rightVisible) ...[
-          PanelSplitter(
-            axis: Axis.horizontal,
-            onDrag: (d) => s.resizePanel(right: s.rightWidth - d),
-          ),
-          SizedBox(width: s.rightWidth, child: const RightSidebar()),
-        ],
-      ],
+            Expanded(
+              child: Column(
+                children: [
+                  Expanded(child: score),
+                  if (bottom) ...[
+                    PanelSplitter(
+                      axis: Axis.vertical,
+                      onDrag: (d) => s.resizePanel(bottom: s.bottomHeight - d),
+                    ),
+                    SizedBox(
+                      height: s.bottomHeight.clamp(90.0, maxBottom),
+                      child: const BottomPanel(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (fit.right > 0) ...[
+              PanelSplitter(
+                axis: Axis.horizontal,
+                onDrag: (d) => s.resizePanel(right: fit.right - d),
+              ),
+              SizedBox(width: fit.right, child: const RightSidebar()),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -585,6 +697,17 @@ List<Widget> fileMenuExtras(BuildContext context, AppCommands cmd) {
       child: const Text('Export recognition results…'),
     ),
     MenuItemButton(
+      key: const ValueKey('menu-export-pdf'),
+      leadingIcon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+      shortcut: const SingleActivator(
+        LogicalKeyboardKey.keyP,
+        control: true,
+        shift: true,
+      ),
+      onPressed: cmd.canExportPdf ? cmd.exportPdf : null,
+      child: const Text('Export PDF…'),
+    ),
+    MenuItemButton(
       leadingIcon: const Icon(Icons.image_outlined, size: 18),
       onPressed: doc ? cmd.exportViewImage : null,
       child: const Text('Export current view with overlays (PNG)…'),
@@ -808,37 +931,41 @@ class MainToolbar extends StatelessWidget {
               doc && s.pageNavigation.canNext ? cmd.nextPage : null,
               key: const ValueKey('tb-next'),
             ),
-            sep,
-            btn(
-              Icons.zoom_out,
-              'Zoom out (Ctrl+-)',
-              doc ? () => s.zoomBy(0.8) : null,
-            ),
-            SizedBox(
-              width: 52,
-              child: Text(
-                doc ? '${(s.zoom * 100).round()}%' : '',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelMedium,
+            // The digital score has its own zoom and fit controls in its
+            // pane; the page zoom is shown only for the scanned-page views.
+            if (s.preview.mode != ScoreMode.digital) ...[
+              sep,
+              btn(
+                Icons.zoom_out,
+                'Zoom out (Ctrl+-)',
+                doc ? () => s.zoomBy(0.8) : null,
               ),
-            ),
-            btn(
-              Icons.zoom_in,
-              'Zoom in (Ctrl+=)',
-              doc ? () => s.zoomBy(1.25) : null,
-            ),
-            btn(
-              Icons.fit_screen,
-              'Fit page (Ctrl+0)',
-              doc ? s.fitPage : null,
-              key: const ValueKey('tb-fit-page'),
-            ),
-            btn(
-              Icons.width_full,
-              'Fit width (Ctrl+9)',
-              doc ? s.fitWidth : null,
-              key: const ValueKey('tb-fit-width'),
-            ),
+              SizedBox(
+                width: 52,
+                child: Text(
+                  doc ? '${(s.zoom * 100).round()}%' : '',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+              btn(
+                Icons.zoom_in,
+                'Zoom in (Ctrl+=)',
+                doc ? () => s.zoomBy(1.25) : null,
+              ),
+              btn(
+                Icons.fit_screen,
+                'Fit page (Ctrl+0)',
+                doc ? s.fitPage : null,
+                key: const ValueKey('tb-fit-page'),
+              ),
+              btn(
+                Icons.width_full,
+                'Fit width (Ctrl+9)',
+                doc ? s.fitWidth : null,
+                key: const ValueKey('tb-fit-width'),
+              ),
+            ],
             sep,
             btn(
               s.sideBySide
@@ -861,14 +988,79 @@ class MainToolbar extends StatelessWidget {
               s.metronome.showPanel,
               key: const ValueKey('tb-metronome'),
             ),
-            if (s.metronome.running)
+            if (s.metronome.running && !s.metronome.panelOpen)
               btn(
                 Icons.stop_circle_outlined,
                 'Stop metronome',
                 s.metronome.stop,
               ),
+            sep,
+            _PanelToggle(
+              key: const ValueKey('tb-left-panel'),
+              icon: Icons.view_sidebar_outlined,
+              flip: true,
+              tip: 'Pages and pipeline panel',
+              on: s.leftVisible,
+              onPressed: () => s.togglePanel(left: true),
+            ),
+            _PanelToggle(
+              key: const ValueKey('tb-bottom-panel'),
+              icon: Icons.terminal,
+              tip: 'Progress, log, warnings, errors and statistics',
+              on: s.bottomVisible,
+              onPressed: () => s.togglePanel(bottom: true),
+            ),
+            _PanelToggle(
+              key: const ValueKey('tb-right-panel'),
+              icon: Icons.view_sidebar_outlined,
+              tip: 'Inspector, properties and overlays panel',
+              on: s.rightVisible,
+              onPressed: () => s.togglePanel(right: true),
+            ),
+            btn(
+              Icons.fullscreen,
+              'Full-screen reading (F11)',
+              doc ? () => s.setFocusMode(true) : null,
+              key: const ValueKey('tb-fullscreen'),
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A toolbar toggle for a panel: highlighted and marked "shown" in its
+/// tooltip when on (not colour alone).
+class _PanelToggle extends StatelessWidget {
+  const _PanelToggle({
+    super.key,
+    required this.icon,
+    required this.tip,
+    required this.on,
+    required this.onPressed,
+    this.flip = false,
+  });
+  final IconData icon;
+  final String tip;
+  final bool on;
+  final VoidCallback onPressed;
+  final bool flip;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget i = Icon(icon, size: 20);
+    if (flip) i = Transform.flip(flipX: true, child: i);
+    return IconButton(
+      icon: i,
+      isSelected: on,
+      tooltip: '$tip (${on ? 'shown' : 'hidden'})',
+      onPressed: onPressed,
+      visualDensity: VisualDensity.compact,
+      style: IconButton.styleFrom(
+        backgroundColor: on
+            ? Theme.of(context).colorScheme.secondaryContainer
+            : null,
       ),
     );
   }
@@ -1088,7 +1280,8 @@ void showShortcutsDialog(BuildContext context) {
     ('Ctrl+W', 'Close document'),
     ('Ctrl+S / Ctrl+Shift+S', 'Save project / Save project as'),
     ('F5 / Shift+F5', 'Run all stages on this page / all pages'),
-    ('Esc', 'Stop recognition, or clear the selection'),
+    ('Esc', 'Leave full screen, stop recognition, or clear the selection'),
+    ('F11', 'Full-screen reading'),
     ('PgUp / PgDn', 'Previous / next page'),
     ('Ctrl+= / Ctrl+-', 'Zoom in / out'),
     ('Ctrl+0 / Ctrl+9', 'Fit page / fit width'),

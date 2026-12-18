@@ -14,6 +14,40 @@ ThemeData buildTheme(Brightness brightness) {
     scaffoldBackgroundColor: scheme.surface,
     dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1, thickness: 1),
     tooltipTheme: const TooltipThemeData(waitDuration: Duration(milliseconds: 500)),
+    // Design system: neutral surfaces, restrained blue for navigation and
+    // selected tools, rounded controls, flat (no decorative shadows).
+    appBarTheme: AppBarTheme(
+      backgroundColor: scheme.surface,
+      foregroundColor: scheme.onSurface,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      surfaceTintColor: Colors.transparent,
+      shape: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surfaceContainerLow,
+      surfaceTintColor: Colors.transparent,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+    ),
+    drawerTheme: DrawerThemeData(
+      backgroundColor: scheme.surfaceContainerLow,
+      surfaceTintColor: Colors.transparent,
+    ),
+    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(shape: const StadiumBorder()),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      surfaceTintColor: Colors.transparent,
+      color: scheme.surfaceContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
     menuButtonTheme: const MenuButtonThemeData(
       style: ButtonStyle(
         minimumSize: WidgetStatePropertyAll(Size(180, 34)),

@@ -23,6 +23,9 @@ import '../state/log.dart';
 import 'actions.dart';
 import 'annotation_ui.dart';
 import 'app_scope.dart';
+import 'pdf_export_dialog.dart';
+import 'responsive/form_factor.dart';
+import 'responsive/responsive_scope.dart';
 import 'score_editor_ui.dart';
 import 'staff_line_ui.dart';
 
@@ -189,16 +192,36 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
 
   void _changeInteractionMode(AppState s, ScoreInteractionMode mode) {
     if (s.annotations.mode == mode) return;
+    _resetGestures();
+    s.setScoreInteractionMode(mode);
+  }
+
+  /// Pending pointer gestures of this pane; also dropped when the mode is
+  /// changed from elsewhere (the touch layouts' bottom bar).
+  void _resetGestures() {
     _pointers.clear();
     _dragArmed = false;
     _insertDown = null;
     _pasteDown = null;
     _rectStart = _rectEnd = null;
-    s.scoreEditor.cancelDrag();
-    s.scoreEditor.cancelPaste();
-    s.scoreEditor.moveGhost(null, 0, 0);
-    s.correctionMessage = null;
-    s.annotations.setMode(mode);
+  }
+
+  ScoreInteractionMode? _lastMode;
+  Offset? _doubleTapAt;
+  bool _doubleTapZoomed = false;
+
+  /// Read mode: double tap zooms in twice around the tapped point, and a
+  /// second double tap returns to the chosen fit (width or page).
+  void _doubleTap(AppState s, SvgScene scene) {
+    final at = _doubleTapAt;
+    if (at == null) return;
+    if (_doubleTapZoomed) {
+      _fit(s, scene, s.preview.fit);
+      _doubleTapZoomed = false;
+    } else {
+      _zoom(2, around: at);
+      _doubleTapZoomed = true;
+    }
   }
 
   bool get _ctrl =>
@@ -252,7 +275,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       if (measure != null) {
         m.setStartPosition(measure.start.value, play: true);
       } else if (timeline != null) {
-        m.reportFollowError('This measure is not part of the follow-along timeline.');
+        m.reportFollowError(
+          'This measure is not part of the follow-along timeline.',
+        );
       }
     }
   }
@@ -295,7 +320,9 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
           .firstOrNull;
       if (timeline == null) return; // the reason is shown in the panel
       if (measure == null) {
-        m.reportFollowError('This measure is not part of the follow-along timeline.');
+        m.reportFollowError(
+          'This measure is not part of the follow-along timeline.',
+        );
         return;
       }
       m.setStartPosition(measure.start.value, play: true);
@@ -636,7 +663,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     return true;
   }
 
-  void _zoom(double f) {
+  void _zoom(double f, {Offset? around}) {
     if (!hasPositiveFiniteSize(_viewport) ||
         !hasPositiveFiniteScale(f) ||
         !hasInvertibleFiniteMatrix(
@@ -645,7 +672,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         )) {
       return;
     }
-    final c = _viewport.center(Offset.zero);
+    final c = around ?? _viewport.center(Offset.zero);
     final matrix = Matrix4.identity()
       ..translateByDouble(c.dx, c.dy, 0, 1)
       ..scaleByDouble(f, f, 1, 1)
@@ -765,6 +792,12 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     final s = AppScope.of(context);
     final pv = s.preview;
     final theme = Theme.of(context);
+    final form = ResponsiveScope.of(context);
+    final touch = form.touchFirst;
+    if (_lastMode != s.annotations.mode) {
+      if (_lastMode != null) _resetGestures();
+      _lastMode = s.annotations.mode;
+    }
     final r = pv.result;
     final scene = r?.scene(pv.page);
     final d = r?.diagnostics;
@@ -808,10 +841,10 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     Widget iconBtn(IconData icon, String tip, VoidCallback? f, {Key? key}) =>
         IconButton(
           key: key,
-          icon: Icon(icon, size: 18),
+          icon: Icon(icon, size: touch ? 22 : 18),
           tooltip: tip,
           onPressed: f,
-          visualDensity: VisualDensity.compact,
+          visualDensity: touch ? VisualDensity.standard : VisualDensity.compact,
         );
     final statusColor = switch (pv.status) {
       PreviewStatus.ready => const Color(0xFF2E7D32),
@@ -822,7 +855,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       _ => theme.colorScheme.outline,
     };
     final toolbar = Container(
-      height: 40,
+      height: touch ? 52 : 40,
       color: theme.colorScheme.surfaceContainer,
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: SingleChildScrollView(
@@ -890,18 +923,29 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
               tooltip: 'Export',
               icon: const Icon(Icons.download, size: 18),
               enabled: s.canGeneratePreview,
-              onSelected: (v) => _export(s, variant: v),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'xml', child: Text('Export MusicXML…')),
+              onSelected: (v) => v == 'pdf'
+                  ? showPdfExportDialog(context, s)
+                  : _export(s, variant: v),
+              itemBuilder: (_) => [
                 PopupMenuItem(
+                  value: 'pdf',
+                  enabled: pv.result != null && !s.running,
+                  child: const Text('Export PDF…'),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                  value: 'xml',
+                  child: Text('Export MusicXML…'),
+                ),
+                const PopupMenuItem(
                   value: 'svg',
                   child: Text('Export MusicXML and SVG pages…'),
                 ),
-                PopupMenuItem(
+                const PopupMenuItem(
                   value: 'annotated_visible',
                   child: Text('Export SVG with visible annotation layers…'),
                 ),
-                PopupMenuItem(
+                const PopupMenuItem(
                   value: 'annotated_selected',
                   child: Text('Export SVG with selected annotation layers…'),
                 ),
@@ -1180,12 +1224,13 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
               for (final e in r.score.entries.where(
                 (e) => e.renderedPage == pv.page && e.box != null,
               ))
-                '${e.sourcePageIndex}|${e.sourceSymbolId}': score_model.RenderBox(
-                  e.box!.x - scene.viewBoxOrigin.dx,
-                  e.box!.y - scene.viewBoxOrigin.dy,
-                  e.box!.width,
-                  e.box!.height,
-                ),
+                '${e.sourcePageIndex}|${e.sourceSymbolId}':
+                    score_model.RenderBox(
+                      e.box!.x - scene.viewBoxOrigin.dx,
+                      e.box!.y - scene.viewBoxOrigin.dy,
+                      e.box!.width,
+                      e.box!.height,
+                    ),
             }),
           ),
         ),
@@ -1193,7 +1238,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       body = LayoutBuilder(
         builder: (context, box) {
           _viewport = box.biggest;
-          return InteractiveViewer(
+          final viewer = InteractiveViewer(
             transformationController: _transform,
             constrained: false,
             minScale: 0.05,
@@ -1210,64 +1255,78 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
                 fit: StackFit.expand,
                 children: [
                   AnnotationSurface(
-              controller: s.annotations,
-              viewportTransform: _transform,
-              document: 'digital',
-              page: pv.page,
-              size: Size(scene.width, scene.height),
-              score: r.score,
-              slots: s.staffSlots(pv.page),
-              child: editing
-                  ? Listener(
-                      key: const ValueKey('preview-canvas'),
-                      behavior: HitTestBehavior.opaque,
-                      onPointerDown: (e) => _pointerDown(s, e),
-                      onPointerMove: (e) => _pointerMove(s, e),
-                      onPointerHover: (e) => _pointerHover(s, e),
-                      onPointerUp: (e) => _pointerUp(s, e),
-                      onPointerCancel: (e) => _pointerCancel(s, e),
-                      child: MouseRegion(
-                        cursor: switch (s.scoreEditor.tool) {
-                          ScoreTool.pan => SystemMouseCursors.grab,
-                          ScoreTool.insertNote ||
-                          ScoreTool.insertRest ||
-                          ScoreTool.addToChord => SystemMouseCursors.precise,
-                          ScoreTool.select =>
-                            s.scoreEditor.dragActive
-                                ? SystemMouseCursors.resizeUpDown
-                                : SystemMouseCursors.basic,
-                        },
-                        child: canvas,
-                      ),
-                    )
-                  : s.annotations.mode == ScoreInteractionMode.read
-                  ? Listener(
-                      behavior: HitTestBehavior.opaque,
-                      onPointerDown: (e) => _showFollowMenu(s, e),
-                      child: canvas,
-                    )
-                  : Listener(
-                      behavior: HitTestBehavior.opaque,
-                      onPointerDown: (e) => _showFollowMenu(s, e),
-                      child: IgnorePointer(child: canvas),
-                    ),
+                    controller: s.annotations,
+                    viewportTransform: _transform,
+                    document: 'digital',
+                    page: pv.page,
+                    size: Size(scene.width, scene.height),
+                    score: r.score,
+                    slots: s.staffSlots(pv.page),
+                    child: editing
+                        ? Listener(
+                            key: const ValueKey('preview-canvas'),
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (e) => _pointerDown(s, e),
+                            onPointerMove: (e) => _pointerMove(s, e),
+                            onPointerHover: (e) => _pointerHover(s, e),
+                            onPointerUp: (e) => _pointerUp(s, e),
+                            onPointerCancel: (e) => _pointerCancel(s, e),
+                            child: MouseRegion(
+                              cursor: switch (s.scoreEditor.tool) {
+                                ScoreTool.pan => SystemMouseCursors.grab,
+                                ScoreTool.insertNote ||
+                                ScoreTool.insertRest ||
+                                ScoreTool.addToChord =>
+                                  SystemMouseCursors.precise,
+                                ScoreTool.select =>
+                                  s.scoreEditor.dragActive
+                                      ? SystemMouseCursors.resizeUpDown
+                                      : SystemMouseCursors.basic,
+                              },
+                              child: canvas,
+                            ),
+                          )
+                        : s.annotations.mode == ScoreInteractionMode.read
+                        ? Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (e) => _showFollowMenu(s, e),
+                            child: canvas,
+                          )
+                        : Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (e) => _showFollowMenu(s, e),
+                            child: IgnorePointer(child: canvas),
+                          ),
                   ),
                   followOverlay,
                 ],
               ),
             ),
           );
+          if (s.annotations.mode != ScoreInteractionMode.read) return viewer;
+          return GestureDetector(
+            key: const ValueKey('preview-double-tap'),
+            onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
+            onDoubleTap: () => _doubleTap(s, scene),
+            child: viewer,
+          );
         },
       );
       if (editing) {
+        final inner = body;
         body = Focus(
           focusNode: _focus,
           onKeyEvent: (_, e) => _key(s, e),
-          child: Row(
-            children: [
-              Expanded(child: body),
-              MusicInspector(events: s.selectedMusicEvents),
-            ],
+          child: LayoutBuilder(
+            builder: (context, box) => Row(
+              children: [
+                Expanded(child: inner),
+                // Narrow screens: the contextual bar and its Properties
+                // sheet replace the side inspector.
+                if (ResponsivePolicy.sideMusicInspector(form, box.maxWidth))
+                  MusicInspector(events: s.selectedMusicEvents),
+              ],
+            ),
           ),
         );
       }
@@ -1275,13 +1334,17 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
     return Column(
       children: [
         toolbar,
-        AnnotationToolbar(
-          controller: s.annotations,
-          digital: true,
-          unresolved: unresolved,
-          onModeSelected: (mode) => _changeInteractionMode(s, mode),
-        ),
-        ?editToolbar,
+        if (!touch || AnnotationToolbar.visibleOnTouch(s.annotations))
+          AnnotationToolbar(
+            controller: s.annotations,
+            digital: true,
+            unresolved: unresolved,
+            showModeSelector: !touch,
+            onModeSelected: (mode) => _changeInteractionMode(s, mode),
+          ),
+        // Phones: with a selection the contextual bar replaces the full
+        // editing toolbar.
+        if (!(form == FormFactor.mobile && s.hasMusicSelection)) ?editToolbar,
         if (s.canEditMusic &&
             s.annotations.mode == ScoreInteractionMode.edit &&
             s.correctionMessage != null &&
@@ -1444,7 +1507,12 @@ class _FollowCursorPainter extends CustomPainter {
           final box = boxes[id];
           if (box == null) continue;
           final center = Offset(box.x + box.width / 2, box.y + box.height / 2);
-          final radius = math.max(box.width, box.height) / 2 * 1.35 * metronome.circleScale + 2;
+          final radius =
+              math.max(box.width, box.height) /
+                  2 *
+                  1.35 *
+                  metronome.circleScale +
+              2;
           if (opacity > 0) canvas.drawCircle(center, radius, fill);
           canvas.drawCircle(
             center,

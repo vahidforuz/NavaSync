@@ -115,6 +115,79 @@ void _openWorker(int address, String path) {
   }
 }
 
+/// Step 21.5: the export render (not kept by the session) with its SVG pages.
+String _renderExportWorker(int address, int page, String request) {
+  final b = loadNavaSync();
+  final q = request.toNativeUtf8();
+  final out = calloc<Pointer<Utf8>>();
+  try {
+    _check(b, b.sessionRenderExport(_session(address), page, q, out));
+    return b.takeString(out.value) ?? '{}';
+  } finally {
+    calloc.free(q);
+    calloc.free(out);
+  }
+}
+
+String _pdfWriteWorker(String request, List<String> svgs, String path) {
+  final b = loadNavaSync();
+  final q = request.toNativeUtf8();
+  final p = path.toNativeUtf8();
+  final pages = calloc<Pointer<Utf8>>(svgs.isEmpty ? 1 : svgs.length);
+  final out = calloc<Pointer<Utf8>>();
+  try {
+    for (var i = 0; i < svgs.length; i++) {
+      pages[i] = svgs[i].toNativeUtf8();
+    }
+    _check(b, b.pdfWrite(q, pages, svgs.length, p, out));
+    return b.takeString(out.value) ?? '{}';
+  } finally {
+    for (var i = 0; i < svgs.length; i++) {
+      if (pages[i] != nullptr) calloc.free(pages[i]);
+    }
+    calloc.free(pages);
+    calloc.free(q);
+    calloc.free(p);
+    calloc.free(out);
+  }
+}
+
+int _pdfPageCountWorker(String path) {
+  final b = loadNavaSync();
+  final p = path.toNativeUtf8();
+  try {
+    final n = b.pdfFilePageCount(p);
+    if (n < 0) throw EngineException(NsStatus.io, b.takeLastError());
+    return n;
+  } finally {
+    calloc.free(p);
+  }
+}
+
+(int, int, TransferableTypedData) _pdfPageImageWorker(
+  String path,
+  int page,
+  int maxDim,
+) {
+  final b = loadNavaSync();
+  final p = path.toNativeUtf8();
+  final img = calloc<NsImage>();
+  try {
+    _check(b, b.pdfRenderFilePage(p, page, maxDim, img));
+    final w = img.ref.width, h = img.ref.height, stride = img.ref.stride;
+    final out = Uint8List(w * h * 4);
+    final src = img.ref.pixels.asTypedList(stride * h);
+    for (var y = 0; y < h; y++) {
+      out.setRange(y * w * 4, (y + 1) * w * 4, src, y * stride);
+    }
+    return (w, h, TransferableTypedData.fromList([out]));
+  } finally {
+    b.imageFree(img);
+    calloc.free(img);
+    calloc.free(p);
+  }
+}
+
 String _previewWorker(int address, int page, String request) {
   final b = loadNavaSync();
   final q = request.toNativeUtf8();
@@ -556,6 +629,54 @@ class NativeEngine {
     final q = jsonEncode(request);
     final (json, pages) = await _worker(() => _renderWorker(a, page, q));
     return (jsonDecode(json) as Map<String, dynamic>, pages);
+  }
+
+  /// Step 21.5: renders the current edited score for export (paper size,
+  /// clean colours) on a worker isolate. The session's own render (the
+  /// digital score on screen) is not replaced. Returns the render JSON
+  /// (navasync.export_render/1, without "svg") and the SVG pages.
+  Future<(Map<String, dynamic>, List<String>)> renderExportAsync(
+    int page,
+    Map<String, dynamic> request,
+  ) async {
+    final a = _address;
+    final q = jsonEncode(request);
+    final text = await _worker(() => _renderExportWorker(a, page, q));
+    final json = jsonDecode(text) as Map<String, dynamic>;
+    final svgs = [
+      for (final s in (json.remove('svg') as List? ?? const []))
+        s as String,
+    ];
+    return (json, svgs);
+  }
+
+  /// Step 21.5: writes [svgs] as a vector PDF to [path] (worker isolate);
+  /// returns the navasync.pdf_export/1 report. Needs no session.
+  static Future<Map<String, dynamic>> writePdf(
+    Map<String, dynamic> request,
+    List<String> svgs,
+    String path,
+  ) async {
+    final q = jsonEncode(request);
+    final text = await Isolate.run(() => _pdfWriteWorker(q, svgs, path));
+    return jsonDecode(text) as Map<String, dynamic>;
+  }
+
+  /// Step 21.5: page count of a PDF file (for previews).
+  static Future<int> pdfPageCount(String path) =>
+      Isolate.run(() => _pdfPageCountWorker(path));
+
+  /// Step 21.5: one page (0-based) of a PDF file as RGBA, the larger side
+  /// [maxDimension] pixels.
+  static Future<RgbaImage> pdfPageImage(
+    String path,
+    int page, {
+    int maxDimension = 1200,
+  }) async {
+    final (w, h, data) = await Isolate.run(
+      () => _pdfPageImageWorker(path, page, maxDimension),
+    );
+    return RgbaImage(w, h, data.materialize().asUint8List());
   }
 
   /// [previewMusicXml] on a worker isolate.

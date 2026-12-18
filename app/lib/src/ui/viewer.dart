@@ -12,6 +12,7 @@ import 'correction_panel.dart';
 import 'digital_score.dart';
 import 'interaction.dart';
 import 'overlay_painter.dart';
+import 'responsive/responsive_scope.dart';
 
 class CentralWorkspace extends StatelessWidget {
   const CentralWorkspace({super.key});
@@ -117,18 +118,17 @@ class ScorePane extends StatelessWidget {
     final s = AppScope.of(context);
     final theme = Theme.of(context);
     final pageState = s.engine?.stageState(s.currentPage, view.requires);
+    final touch = ResponsiveScope.of(context).touchFirst;
     return Column(
       children: [
-        if (primary && s.preview.mode != ScoreMode.sideBySide)
+        if (primary &&
+            s.preview.mode != ScoreMode.sideBySide &&
+            (!touch || AnnotationToolbar.visibleOnTouch(s.annotations)))
           AnnotationToolbar(
             controller: s.annotations,
-            onModeSelected: (mode) {
-              s.scoreEditor.cancelDrag();
-              s.scoreEditor.cancelPaste();
-              s.scoreEditor.moveGhost(null, 0, 0);
-              s.correctionMessage = null;
-              s.annotations.setMode(mode);
-            },
+            // Touch layouts select the mode in their bottom bar.
+            showModeSelector: !touch,
+            onModeSelected: s.setScoreInteractionMode,
           ),
         Container(
           height: 34,

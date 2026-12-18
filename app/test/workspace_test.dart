@@ -20,6 +20,10 @@ void main() {
     }
     expect(find.byType(LeftSidebar), findsOneWidget);
     expect(find.byType(RightSidebar), findsOneWidget);
+    // The technical bottom panel is hidden by default (responsive redesign).
+    expect(find.byType(BottomPanel), findsNothing);
+    h.state.togglePanel(bottom: true);
+    await tester.pump();
     expect(find.byType(BottomPanel), findsOneWidget);
     // Document actions are disabled without a document.
     final run = tester.widget<IconButton>(find.byKey(const ValueKey('tb-run')));
@@ -97,7 +101,9 @@ void main() {
   });
 
   testWidgets('small window: every panel and side-by-side lay out without overflow', (tester) async {
-    final h = await Harness.start(tester, size: const Size(1024, 640));
+    // The smallest desktop layout (narrower windows use the tablet layout).
+    final h = await Harness.start(tester, size: const Size(1200, 640));
+    h.state.togglePanel(bottom: true);
     await h.run(() => h.state.openDocument(fx.singlePage));
     await h.idle();
     await h.run(() => h.state.runCurrentPage(Stage.rests, RunMode.upTo));

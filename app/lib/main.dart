@@ -4,6 +4,8 @@ import 'src/project/project_file.dart';
 import 'src/state/app_state.dart';
 import 'src/state/log.dart';
 import 'src/ui/app_scope.dart';
+import 'src/ui/responsive/form_factor.dart';
+import 'src/ui/responsive/responsive_scope.dart';
 import 'src/ui/theme.dart';
 import 'src/ui/workspace.dart';
 
@@ -32,7 +34,11 @@ void main(List<String> args) {
 }
 
 class NavaSyncApp extends StatelessWidget {
-  const NavaSyncApp({super.key, required this.state, this.dialogs = const FileDialogs()});
+  const NavaSyncApp({
+    super.key,
+    required this.state,
+    this.dialogs = const FileDialogs(),
+  });
   final AppState state;
   final FileDialogs dialogs;
 
@@ -52,6 +58,27 @@ class NavaSyncApp extends StatelessWidget {
           theme: buildTheme(Brightness.light),
           darkTheme: buildTheme(Brightness.dark),
           themeMode: state.themeMode,
+          // Touch-sized windows (tablet and phone widths) get standard
+          // density and 48 dp tap targets in every route, sheets and
+          // dialogs included; the desktop keeps its compact density.
+          builder: (context, child) => LayoutBuilder(
+            builder: (context, box) {
+              final form = FormFactor.of(box.biggest);
+              final theme = Theme.of(context);
+              return ResponsiveScope(
+                formFactor: form,
+                child: form.touchFirst
+                    ? Theme(
+                        data: theme.copyWith(
+                          visualDensity: VisualDensity.standard,
+                          materialTapTargetSize: MaterialTapTargetSize.padded,
+                        ),
+                        child: child!,
+                      )
+                    : child!,
+              );
+            },
+          ),
           home: const Workspace(),
         ),
       ),

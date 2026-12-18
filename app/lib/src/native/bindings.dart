@@ -9,7 +9,7 @@ import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
 const int kExpectedAbiVersion =
-    11; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
+    12; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
 // 6: pitch interpretation (stage 14, view 21, JSON 26-29, note pitch,
 //    pitch correction, recalculation)
 // 7: augmentation dots and durations (stage 15, views 22-23, JSON 30-35,
@@ -19,6 +19,8 @@ const int kExpectedAbiVersion =
 //    rendered_svg, rendered_json, export_rendered_preview)
 // 10: musical editing of the digital score (step 16.6: music_edit)
 // 11: metronome musical clock, pause/resume, score follow plan
+// 12: PDF export (step 21.5: session_render_export, pdf_write,
+//     pdf_file_page_count, pdf_render_file_page)
 
 /// ns_status values.
 abstract final class NsStatus {
@@ -226,6 +228,30 @@ typedef _ExportDocument = int Function(
   int,
 );
 
+typedef _PdfWriteC = Int32 Function(
+  Pointer<Utf8>,
+  Pointer<Pointer<Utf8>>,
+  Int32,
+  Pointer<Utf8>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _PdfWrite = int Function(
+  Pointer<Utf8>,
+  Pointer<Pointer<Utf8>>,
+  int,
+  Pointer<Utf8>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _PdfCountC = Int32 Function(Pointer<Utf8>);
+typedef _PdfCount = int Function(Pointer<Utf8>);
+typedef _PdfRenderC = Int32 Function(
+  Pointer<Utf8>,
+  Int32,
+  Int32,
+  Pointer<NsImage>,
+);
+typedef _PdfRender = int Function(Pointer<Utf8>, int, int, Pointer<NsImage>);
+
 /// Function pointers of one loaded libnavasync_c.
 class NavaSyncBindings {
   NavaSyncBindings(this.library)
@@ -402,6 +428,18 @@ class NavaSyncBindings {
   final _Edit sessionPreviewMusicXml;
   final _ExportPreview sessionExportPreview;
   final _Edit sessionRenderPreview;
+
+  // Step 21.5: PDF export.
+  late final _Edit sessionRenderExport = library.lookupFunction<_EditC, _Edit>(
+    'ns_session_render_export',
+  );
+  late final _PdfWrite pdfWrite = library.lookupFunction<_PdfWriteC, _PdfWrite>(
+    'ns_pdf_write',
+  );
+  late final _PdfCount pdfFilePageCount = library
+      .lookupFunction<_PdfCountC, _PdfCount>('ns_pdf_file_page_count');
+  late final _PdfRender pdfRenderFilePage = library
+      .lookupFunction<_PdfRenderC, _PdfRender>('ns_pdf_render_file_page');
   final _SessStatus sessionRenderedPageCount;
   final _Rendered sessionRenderedSvg;
   final _Rendered sessionRenderedJson;

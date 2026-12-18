@@ -10,6 +10,7 @@ import '../geometry/geometry_guard.dart';
 import '../models/music_edit.dart';
 import '../models/preview.dart';
 import '../state/annotations.dart';
+import 'responsive/responsive_scope.dart';
 
 class AnnotationToolbar extends StatelessWidget {
   const AnnotationToolbar({
@@ -18,15 +19,25 @@ class AnnotationToolbar extends StatelessWidget {
     this.digital = false,
     this.unresolved = const [],
     this.onModeSelected,
+    this.showModeSelector = true,
   });
   final AnnotationController controller;
   final bool digital;
   final List<ScoreAnnotation> unresolved;
   final ValueChanged<ScoreInteractionMode>? onModeSelected;
 
+  /// False on touch layouts, whose bottom bar selects Read / Edit / Annotate.
+  final bool showModeSelector;
+
+  /// Whether the toolbar has anything to show (touch layouts show it only
+  /// in Annotate mode, without the mode selector).
+  static bool visibleOnTouch(AnnotationController c) =>
+      c.mode == ScoreInteractionMode.annotate;
+
   @override
   Widget build(BuildContext context) {
     final c = controller;
+    final touch = ResponsiveScope.of(context).touchFirst;
     IconButton button(
       IconData icon,
       String tip,
@@ -39,7 +50,7 @@ class AnnotationToolbar extends StatelessWidget {
       ),
       tooltip: tip,
       onPressed: action,
-      visualDensity: VisualDensity.compact,
+      visualDensity: touch ? VisualDensity.standard : VisualDensity.compact,
     );
     Future<String?> ask(String title, String value) async {
       final input = TextEditingController(text: value);
@@ -69,10 +80,11 @@ class AnnotationToolbar extends StatelessWidget {
     }
 
     return SizedBox(
-      height: 44,
+      height: touch ? 52 : 44,
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
+          if (showModeSelector)
           SegmentedButton<ScoreInteractionMode>(
             showSelectedIcon: false,
             selected: {c.mode},

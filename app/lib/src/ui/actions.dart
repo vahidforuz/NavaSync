@@ -8,6 +8,7 @@ import '../project/project_file.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
 import 'export_dialog.dart';
+import 'pdf_export_dialog.dart';
 
 class AppCommands {
   AppCommands(this.context);
@@ -18,11 +19,13 @@ class AppCommands {
 
   void _snack(String text, {bool error = false}) {
     final m = ScaffoldMessenger.maybeOf(context);
-    m?.showSnackBar(SnackBar(
-      content: Text(text),
-      backgroundColor: error ? Theme.of(context).colorScheme.error : null,
-      duration: Duration(seconds: error ? 6 : 3),
-    ));
+    m?.showSnackBar(
+      SnackBar(
+        content: Text(text),
+        backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+        duration: Duration(seconds: error ? 6 : 3),
+      ),
+    );
   }
 
   /// Asks before discarding unsaved results; true = continue.
@@ -32,11 +35,20 @@ class AppCommands {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Unsaved changes'),
-        content: Text('The recognition results and settings of '
-            '“${p.basename(s.documentPath ?? '')}” have not been saved.\n$action anyway?'),
+        content: Text(
+          'The recognition results and settings of '
+          '“${p.basename(s.documentPath ?? '')}” have not been saved.\n$action anyway?',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, 'cancel'), child: const Text('Cancel')),
-          if (canSave) TextButton(onPressed: () => Navigator.pop(c, 'save'), child: const Text('Save project…')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, 'cancel'),
+            child: const Text('Cancel'),
+          ),
+          if (canSave)
+            TextButton(
+              onPressed: () => Navigator.pop(c, 'save'),
+              child: const Text('Save project…'),
+            ),
           FilledButton(
             key: const ValueKey('discard-button'),
             onPressed: () => Navigator.pop(c, 'discard'),
@@ -56,11 +68,16 @@ class AppCommands {
   Future<bool> saveProject({bool saveAs = false}) async {
     if (!s.hasDocument) return false;
     if (s.running) {
-      _snack('Wait for the running recognition to finish before saving.', error: true);
+      _snack(
+        'Wait for the running recognition to finish before saving.',
+        error: true,
+      );
       return false;
     }
     var path = saveAs ? null : s.projectPath;
-    path ??= await dialogs.saveProject('${p.basenameWithoutExtension(s.documentPath!)}.$kProjectExtension');
+    path ??= await dialogs.saveProject(
+      '${p.basenameWithoutExtension(s.documentPath!)}.$kProjectExtension',
+    );
     if (path == null) return false;
     try {
       await s.saveProject(path);
@@ -73,12 +90,16 @@ class AppCommands {
   }
 
   Future<void> openProject([String? path]) async {
-    if (s.running) return _snack('Stop the running recognition first.', error: true);
+    if (s.running)
+      return _snack('Stop the running recognition first.', error: true);
     if (!await confirmDiscard('Open another project')) return;
     path ??= await dialogs.openProject();
     if (path == null) return;
     try {
-      final warnings = await s.openProject(path, locateDocument: _locateDocument);
+      final warnings = await s.openProject(
+        path,
+        locateDocument: _locateDocument,
+      );
       if (warnings.isNotEmpty && context.mounted) {
         await showDialog<void>(
           context: context,
@@ -86,11 +107,24 @@ class AppCommands {
             title: const Text('Project opened with warnings'),
             content: SizedBox(
               width: 520,
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                for (final w in warnings) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('• $w')),
-              ]),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final w in warnings)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text('• $w'),
+                    ),
+                ],
+              ),
             ),
-            actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('OK'),
+              ),
+            ],
           ),
         );
       }
@@ -101,7 +135,12 @@ class AppCommands {
         builder: (c) => AlertDialog(
           title: const Text('Cannot open the project'),
           content: SelectableText(e.message),
-          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('OK'),
+            ),
+          ],
         ),
       );
     }
@@ -113,10 +152,18 @@ class AppCommands {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Score document not found'),
-        content: Text('The project refers to\n${ref.path}\nwhich no longer exists. Locate the document?'),
+        content: Text(
+          'The project refers to\n${ref.path}\nwhich no longer exists. Locate the document?',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Locate…')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Locate…'),
+          ),
         ],
       ),
     );
@@ -124,7 +171,8 @@ class AppCommands {
   }
 
   Future<void> openDocument([String? path]) async {
-    if (s.running) return _snack('Stop the running recognition first.', error: true);
+    if (s.running)
+      return _snack('Stop the running recognition first.', error: true);
     if (!await confirmDiscard('Open another document')) return;
     path ??= await dialogs.openScore();
     if (path == null) return;
@@ -155,13 +203,23 @@ class AppCommands {
     await showExportDialog(context);
   }
 
+  /// Step 21.5: Export PDF of the digital score (enabled with [canExportPdf]).
+  bool get canExportPdf =>
+      s.hasDocument && s.preview.result != null && !s.running;
+  Future<void> exportPdf() => showPdfExportDialog(context, s);
+
   Future<void> exportViewImage() async {
     if (!s.hasDocument) return;
     final view = s.primaryView;
-    final name = '${p.basenameWithoutExtension(s.documentPath!)}-p${s.currentPage + 1}-${view.name}.png';
+    final name =
+        '${p.basenameWithoutExtension(s.documentPath!)}-p${s.currentPage + 1}-${view.name}.png';
     final path = await dialogs.savePng(name);
     if (path == null) return;
-    final err = await exportViewPng(s, view, path.endsWith('.png') ? path : '$path.png');
+    final err = await exportViewPng(
+      s,
+      view,
+      path.endsWith('.png') ? path : '$path.png',
+    );
     _snack(err ?? 'View exported to ${p.basename(path)}', error: err != null);
   }
 

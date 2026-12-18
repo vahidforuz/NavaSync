@@ -246,7 +246,14 @@ class AppState extends ChangeNotifier {
   bool _invalidViewerGeometryReported = false;
   Size viewportSize = Size.zero;
   ThemeMode themeMode = ThemeMode.system;
-  bool leftVisible = true, rightVisible = true, bottomVisible = true;
+  // The bottom (technical) panel is hidden by default: the score comes first.
+  // It is shown automatically while recognition runs (see
+  // ResponsivePolicy.showBottomPanel).
+  bool leftVisible = true, rightVisible = true, bottomVisible = false;
+
+  /// Full-screen reading: every panel and toolbar except a minimal bar is
+  /// hidden, on every form factor. Not persisted.
+  bool focusMode = false;
   double leftWidth = 260, rightWidth = 320, bottomHeight = 190;
   Stage selectedStage = Stage.last;
 
@@ -1130,6 +1137,25 @@ class AppState extends ChangeNotifier {
     if (left) leftVisible = !leftVisible;
     if (right) rightVisible = !rightVisible;
     if (bottom) bottomVisible = !bottomVisible;
+    notifyListeners();
+  }
+
+  void setFocusMode(bool v) {
+    if (focusMode == v) return;
+    focusMode = v;
+    notifyListeners();
+  }
+
+  /// Read / Edit / Annotate for every view and layout. Pending editing
+  /// gestures (drag, paste placement, ghost note) are cancelled, as the
+  /// in-pane selectors always did.
+  void setScoreInteractionMode(ScoreInteractionMode mode) {
+    if (annotations.mode == mode) return;
+    scoreEditor.cancelDrag();
+    scoreEditor.cancelPaste();
+    scoreEditor.moveGhost(null, 0, 0);
+    correctionMessage = null;
+    annotations.setMode(mode);
     notifyListeners();
   }
 

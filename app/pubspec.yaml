@@ -61,6 +61,11 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  # Step 21.5: fonts embedded in exported PDFs (SIL Open Font License; see
+  # assets/fonts/LICENSE-fonts.txt). Loaded as files by the native writer.
+  assets:
+    - assets/fonts/
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

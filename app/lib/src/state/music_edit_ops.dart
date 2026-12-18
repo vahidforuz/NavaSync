@@ -53,29 +53,8 @@ extension MusicEditOps on AppState {
 
   /// Staff geometry of rendered page [renderedPage] with the native staff
   /// and measure each rendered staff shows.
-  List<StaffSlot> staffSlots(int renderedPage) {
-    final r = preview.result;
-    final scene = r?.scene(renderedPage);
-    final measures = r?.export?.measures ?? const <PreviewMeasure>[];
-    if (scene == null || measures.isEmpty) return const [];
-    // A measure of several parts is one SVG group with the first part's id:
-    // the staff's place in it selects the part (grand staff, ensembles).
-    final index = RenderedMeasureIndex(measures);
-    return [
-      for (final g in scene.staffRegions)
-        if (index.of(g.measureId, g.ordinal) case final m?)
-          StaffSlot(
-            lineYs: g.lineYs,
-            left: g.left,
-            right: g.right,
-            renderedPage: renderedPage,
-            sourcePage: m.pageIndex!,
-            staffIndex: m.staffIndex!,
-            measureId: m.measureId!,
-            musicXmlMeasureId: m.musicXmlId,
-          ),
-    ];
-  }
+  List<StaffSlot> staffSlots(int renderedPage) =>
+      staffSlotsOf(preview.result, renderedPage);
 
   /// The rendered staff slot of a rendered event (for drag geometry).
   StaffSlot? slotOfEntry(RenderMapEntry e) {
@@ -189,7 +168,8 @@ extension MusicEditOps on AppState {
       notifyListeners();
       return;
     }
-    if (entry is MusicHistoryEntry && entry.page != currentPage) goToPage(entry.page);
+    if (entry is MusicHistoryEntry && entry.page != currentPage)
+      goToPage(entry.page);
     undoCorrection();
     _musicEventsKey = null;
     _scheduleScoreRegeneration();
@@ -203,7 +183,8 @@ extension MusicEditOps on AppState {
       notifyListeners();
       return;
     }
-    if (entry is MusicHistoryEntry && entry.page != currentPage) goToPage(entry.page);
+    if (entry is MusicHistoryEntry && entry.page != currentPage)
+      goToPage(entry.page);
     redoCorrection();
     _musicEventsKey = null;
     _scheduleScoreRegeneration();
@@ -222,11 +203,16 @@ extension MusicEditOps on AppState {
       return false;
     }
     try {
-      final clip = MusicClipboard.fromJson(e.musicEdit(currentPage, ClipboardOps.copy(ids)));
-      if (clip == null) throw EngineException(0, 'the engine returned no clipboard');
+      final clip = MusicClipboard.fromJson(
+        e.musicEdit(currentPage, ClipboardOps.copy(ids)),
+      );
+      if (clip == null)
+        throw EngineException(0, 'the engine returned no clipboard');
       scoreEditor.setClipboard(clip, append: append);
-      _feedback('${append ? 'Added to the clipboard' : 'Copied'}: ${clip.summary}'
-          '${append ? ' (clipboard: ${scoreEditor.clipboard!.summary})' : ''}.');
+      _feedback(
+        '${append ? 'Added to the clipboard' : 'Copied'}: ${clip.summary}'
+        '${append ? ' (clipboard: ${scoreEditor.clipboard!.summary})' : ''}.',
+      );
       return true;
     } on EngineException catch (ex) {
       _feedback(ex.message, error: true);
@@ -242,12 +228,17 @@ extension MusicEditOps on AppState {
       _selectedIds.isEmpty ? null : musicEdit(ClipboardOps.cut(_selectedIds));
 
   /// Duplicate: independent copies right after the selected passage.
-  MusicEditResult? duplicateSelection() =>
-      _selectedIds.isEmpty ? null : musicEdit(ClipboardOps.duplicate(_selectedIds));
+  MusicEditResult? duplicateSelection() => _selectedIds.isEmpty
+      ? null
+      : musicEdit(ClipboardOps.duplicate(_selectedIds));
 
   /// The paste request for a destination click at x in [slot].
-  Map<String, dynamic>? pasteRequestAt(StaffSlot slot, double x,
-      {({String step, int octave, int alter})? atPitch, bool validateOnly = false}) {
+  Map<String, dynamic>? pasteRequestAt(
+    StaffSlot slot,
+    double x, {
+    ({String step, int octave, int alter})? atPitch,
+    bool validateOnly = false,
+  }) {
     final clip = scoreEditor.clipboard;
     if (clip == null) return null;
     final r = preview.result;
@@ -277,7 +268,12 @@ extension MusicEditOps on AppState {
   String? validatePasteAt(StaffSlot slot, double x) {
     final e = _engine;
     if (e == null || slot.sourcePage != currentPage) return null;
-    final req = pasteRequestAt(slot, x, atPitch: scoreEditor.pasteAtPitch, validateOnly: true);
+    final req = pasteRequestAt(
+      slot,
+      x,
+      atPitch: scoreEditor.pasteAtPitch,
+      validateOnly: true,
+    );
     if (req == null) return 'The clipboard is empty.';
     try {
       e.musicEdit(currentPage, req);
@@ -288,9 +284,17 @@ extension MusicEditOps on AppState {
   }
 
   /// Paste Insert at a destination (one undo step); selects the new events.
-  MusicEditResult? pasteAt(StaffSlot slot, double x, {({String step, int octave, int alter})? atPitch}) {
+  MusicEditResult? pasteAt(
+    StaffSlot slot,
+    double x, {
+    ({String step, int octave, int alter})? atPitch,
+  }) {
     if (slot.sourcePage != currentPage) goToPage(slot.sourcePage);
-    final req = pasteRequestAt(slot, x, atPitch: atPitch ?? scoreEditor.pasteAtPitch);
+    final req = pasteRequestAt(
+      slot,
+      x,
+      atPitch: atPitch ?? scoreEditor.pasteAtPitch,
+    );
     scoreEditor.cancelPaste();
     if (req == null) return null;
     return musicEdit(req);
@@ -301,18 +305,30 @@ extension MusicEditOps on AppState {
   MusicEditResult? pasteReplaceSelection({bool validateOnly = false}) {
     final clip = scoreEditor.clipboard;
     if (clip == null || _selectedIds.isEmpty) {
-      _feedback('Select the notes or rests to replace, then paste.', error: true);
+      _feedback(
+        'Select the notes or rests to replace, then paste.',
+        error: true,
+      );
       notifyListeners();
       return null;
     }
-    return musicEdit(clip.pasteRequest(mode: PasteMode.replace, replace: _selectedIds, validateOnly: validateOnly));
+    return musicEdit(
+      clip.pasteRequest(
+        mode: PasteMode.replace,
+        replace: _selectedIds,
+        validateOnly: validateOnly,
+      ),
+    );
   }
 
   /// Ctrl+V / Paste button: Insert mode starts choosing a destination;
   /// Replace mode replaces the selection.
   void pasteCommand() {
     if (!scoreEditor.canPaste) {
-      _feedback('The clipboard is empty: copy notes or rests first.', error: true);
+      _feedback(
+        'The clipboard is empty: copy notes or rests first.',
+        error: true,
+      );
       notifyListeners();
       return;
     }
@@ -356,34 +372,52 @@ extension MusicEditOps on AppState {
     final number = RegExp(r'-m(\d+)$');
     for (final measure in result.export?.measures ?? const <PreviewMeasure>[]) {
       final column = number.firstMatch(measure.musicXmlId);
-      if (column == null || measure.pageIndex == null || measure.measureId == null) continue;
-      byColumn.putIfAbsent(int.parse(column.group(1)!),
-          () => measureLayoutKey(measure.pageIndex!, measure.measureId!));
+      if (column == null ||
+          measure.pageIndex == null ||
+          measure.measureId == null)
+        continue;
+      byColumn.putIfAbsent(
+        int.parse(column.group(1)!),
+        () => measureLayoutKey(measure.pageIndex!, measure.measureId!),
+      );
     }
-    return [for (final system in result.score.layout.systems)
-      [for (final column in system.measures) ?byColumn[column]]];
+    return [
+      for (final system in result.score.layout.systems)
+        [for (final column in system.measures) ?byColumn[column]],
+    ];
   }
 
   void startSystemAtLayoutMeasure() {
     final key = scoreEditor.layoutMeasure;
-    if (key != null) setScoreLayout(scoreLayout.withBreak(key), 'Start a new system at the selected measure');
+    if (key != null)
+      setScoreLayout(
+        scoreLayout.withBreak(key),
+        'Start a new system at the selected measure',
+      );
   }
 
   void removeBreakAtLayoutMeasure() {
     final key = scoreEditor.layoutMeasure;
-    if (key != null) setScoreLayout(scoreLayout.withoutBreak(key), 'Remove the system break');
+    if (key != null)
+      setScoreLayout(scoreLayout.withoutBreak(key), 'Remove the system break');
   }
 
   void moveLayoutMeasureToNextSystem() {
     final key = scoreEditor.layoutMeasure;
-    if (key != null) setScoreLayout(scoreLayout.moveToNextSystem(key, renderedSystemKeys),
-        'Move the measure to the next system');
+    if (key != null)
+      setScoreLayout(
+        scoreLayout.moveToNextSystem(key, renderedSystemKeys),
+        'Move the measure to the next system',
+      );
   }
 
   void moveLayoutMeasureToPreviousSystem() {
     final key = scoreEditor.layoutMeasure;
-    if (key != null) setScoreLayout(scoreLayout.moveToPreviousSystem(key, renderedSystemKeys),
-        'Move the measure to the previous system');
+    if (key != null)
+      setScoreLayout(
+        scoreLayout.moveToPreviousSystem(key, renderedSystemKeys),
+        'Move the measure to the previous system',
+      );
   }
 
   /// Debounced regeneration after an edit; a render that finishes after a
@@ -598,23 +632,39 @@ extension MusicEditOps on AppState {
     if (sel.isEmpty) return null;
     if (sel.length == 1) return sel.single;
     final chord = sel.first.chordId;
-    return chord != null && sel.every((e) => e.chordId == chord) ? sel.first : null;
+    return chord != null && sel.every((e) => e.chordId == chord)
+        ? sel.first
+        : null;
   }
 
   /// Adds a note at [position] on [slot] to the chord of [chordAnchor].
   MusicEditResult? addNoteToChordAt(StaffSlot slot, int position) {
     final a = chordAnchor;
     if (a == null) {
-      _feedback('Select one note (or one chord) first, then click the pitch to add.', error: true);
+      _feedback(
+        'Select one note (or one chord) first, then click the pitch to add.',
+        error: true,
+      );
       notifyListeners();
       return null;
     }
-    if (slot.sourcePage != currentPage || slot.staffIndex != a.staffIndex || slot.measureId != a.measureId) {
-      _feedback('Click on the staff and measure of the selected note to add to its chord.', error: true);
+    if (slot.sourcePage != currentPage ||
+        slot.staffIndex != a.staffIndex ||
+        slot.measureId != a.measureId) {
+      _feedback(
+        'Click on the staff and measure of the selected note to add to its chord.',
+        error: true,
+      );
       notifyListeners();
       return null;
     }
-    return musicEdit(MusicEditRequests.addToChord(a.id, position, accidental: scoreEditor.accidental));
+    return musicEdit(
+      MusicEditRequests.addToChord(
+        a.id,
+        position,
+        accidental: scoreEditor.accidental,
+      ),
+    );
   }
 
   /// Extends the selection to whole chords.
@@ -628,10 +678,16 @@ extension MusicEditOps on AppState {
   /// on this page, or in the measure of the selection when [measureOnly].
   void selectVoice(int voice, {bool measureOnly = false}) {
     final first = selectedMusicEvents.firstOrNull;
-    final ids = eventsOfVoice(musicEvents, voice,
-        staff: measureOnly ? first?.staffIndex : null, measureId: measureOnly ? first?.measureId : null);
+    final ids = eventsOfVoice(
+      musicEvents,
+      voice,
+      staff: measureOnly ? first?.staffIndex : null,
+      measureId: measureOnly ? first?.measureId : null,
+    );
     if (ids.isEmpty) {
-      _feedback('No notes or rests in voice $voice${measureOnly ? ' in this measure' : ' on this page'}.');
+      _feedback(
+        'No notes or rests in voice $voice${measureOnly ? ' in this measure' : ' on this page'}.',
+      );
       notifyListeners();
       return;
     }
@@ -651,7 +707,10 @@ extension MusicEditOps on AppState {
 
   /// Takes the selected chord notes out of their chord (into [voice] if given).
   MusicEditResult? separateSelectedFromChord({int? voice}) {
-    final ids = [for (final e in selectedMusicEvents) if (e.isChord) e.id];
+    final ids = [
+      for (final e in selectedMusicEvents)
+        if (e.isChord) e.id,
+    ];
     if (ids.isEmpty) {
       _feedback('Select notes that belong to a chord.', error: true);
       notifyListeners();
@@ -680,16 +739,17 @@ extension MusicEditOps on AppState {
 
   /// Scanned pages whose musical data can be edited (Step 16 completed).
   List<int> get musicPages => [
-        for (var i = 0; i < pageCount; i++)
-          if (page(i)?.state(Stage.duration) == StageState.completed) i,
-      ];
+    for (var i = 0; i < pageCount; i++)
+      if (page(i)?.state(Stage.duration) == StageState.completed) i,
+  ];
 
   /// The staff lines of scanned page [page] in score order (cached per
   /// recognition revision).
   List<StaffLineSystem> staffLinesOf(int page) {
     final e = _engine;
     if (e == null || !hasDocument || running) return const [];
-    if (this.page(page)?.state(Stage.duration) != StageState.completed) return const [];
+    if (this.page(page)?.state(Stage.duration) != StageState.completed)
+      return const [];
     if (_staffLinesRevision != recognitionRevision) {
       _staffLines.clear();
       _staffLinesRevision = recognitionRevision;
@@ -733,23 +793,29 @@ extension MusicEditOps on AppState {
     if (result != null) {
       _staffLines.remove(page);
       // The created ids are staff lines, not notes or rests.
-      selection.removeWhere((id) => result.created.contains(id) || result.changed.contains(id));
+      selection.removeWhere(
+        (id) => result.created.contains(id) || result.changed.contains(id),
+      );
     }
     return result;
   }
 
   /// Inserts new staff lines at [position] (the selected line for above /
   /// below) with [settings].
-  MusicEditResult? insertStaffLines(StaffLinePosition position, StaffLineSettings settings) {
+  MusicEditResult? insertStaffLines(
+    StaffLinePosition position,
+    StaffLineSettings settings,
+  ) {
     final problem = settings.validate();
     final page = staffLinePage(position);
     if (problem != null || page == null) {
       _feedback(
-          problem ??
-              (position.needsAnchor
-                  ? 'Select a staff line first: click a measure of the digital score.'
-                  : 'Inserting staff lines needs Step 16 (Duration) on a page.'),
-          error: true);
+        problem ??
+            (position.needsAnchor
+                ? 'Select a staff line first: click a measure of the digital score.'
+                : 'Inserting staff lines needs Step 16 (Duration) on a page.'),
+        error: true,
+      );
       notifyListeners();
       return null;
     }
@@ -758,27 +824,59 @@ extension MusicEditOps on AppState {
   }
 
   /// Deletes an inserted staff line; [confirm] when it holds notes or rests.
-  MusicEditResult? deleteStaffLine(int page, StaffLineSystem line, {bool confirm = false}) {
+  MusicEditResult? deleteStaffLine(
+    int page,
+    StaffLineSystem line, {
+    bool confirm = false,
+  }) {
     if (!line.inserted || line.id == null) {
-      _feedback('Staff lines of the scanned page come from the image and cannot be deleted.', error: true);
+      _feedback(
+        'Staff lines of the scanned page come from the image and cannot be deleted.',
+        error: true,
+      );
       notifyListeners();
       return null;
     }
-    return staffLineEdit(page, StaffLineRequests.delete(line.id!, confirm: confirm));
+    return staffLineEdit(
+      page,
+      StaffLineRequests.delete(line.id!, confirm: confirm),
+    );
   }
 
   /// Sets the number of measures of an inserted line ([confirm]: removing
   /// measures that hold notes or rests).
-  MusicEditResult? setStaffLineMeasures(int page, StaffLineSystem line, int measures, {bool confirm = false}) =>
-      line.id == null ? null : staffLineEdit(page, StaffLineRequests.setMeasures(line.id!, measures, confirm: confirm));
+  MusicEditResult? setStaffLineMeasures(
+    int page,
+    StaffLineSystem line,
+    int measures, {
+    bool confirm = false,
+  }) => line.id == null
+      ? null
+      : staffLineEdit(
+          page,
+          StaffLineRequests.setMeasures(line.id!, measures, confirm: confirm),
+        );
 
   /// Changes clef, key or time of an inserted line.
-  MusicEditResult? setStaffLineContext(int page, StaffLineSystem line,
-          {List<String?>? clefs, int? fifths, StaffLineTime? time, Set<String> inherit = const {}}) =>
-      line.id == null
-          ? null
-          : staffLineEdit(
-              page, StaffLineRequests.setContext(line.id!, clefs: clefs, fifths: fifths, time: time, inherit: inherit));
+  MusicEditResult? setStaffLineContext(
+    int page,
+    StaffLineSystem line, {
+    List<String?>? clefs,
+    int? fifths,
+    StaffLineTime? time,
+    Set<String> inherit = const {},
+  }) => line.id == null
+      ? null
+      : staffLineEdit(
+          page,
+          StaffLineRequests.setContext(
+            line.id!,
+            clefs: clefs,
+            fifths: fifths,
+            time: time,
+            inherit: inherit,
+          ),
+        );
 
   /// Why [request] on scanned page [page] would be refused (null: it
   /// would be accepted), without changing anything; used to ask for a
@@ -806,4 +904,30 @@ extension MusicEditOps on AppState {
     scoreEditor.committed();
     return result;
   }
+}
+
+/// Staff slots of [renderedPage] of a render [r] (the digital score on
+/// screen, or a Step 21.5 export render): where each scanned staff-measure
+/// was drawn.
+List<StaffSlot> staffSlotsOf(PreviewResult? r, int renderedPage) {
+  final scene = r?.scene(renderedPage);
+  final measures = r?.export?.measures ?? const <PreviewMeasure>[];
+  if (scene == null || measures.isEmpty) return const [];
+  // A measure of several parts is one SVG group with the first part's id:
+  // the staff's place in it selects the part (grand staff, ensembles).
+  final index = RenderedMeasureIndex(measures);
+  return [
+    for (final g in scene.staffRegions)
+      if (index.of(g.measureId, g.ordinal) case final m?)
+        StaffSlot(
+          lineYs: g.lineYs,
+          left: g.left,
+          right: g.right,
+          renderedPage: renderedPage,
+          sourcePage: m.pageIndex!,
+          staffIndex: m.staffIndex!,
+          measureId: m.measureId!,
+          musicXmlMeasureId: m.musicXmlId,
+        ),
+  ];
 }
