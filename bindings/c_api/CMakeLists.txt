@@ -30,6 +30,35 @@ if(NOT APPLE AND NOT WIN32)
   target_link_options(navasync_c PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--no-undefined")
 endif()
 
+if(ANDROID)
+  # Exception unwinding must use the NDK's own libunwind, linked privately.
+  #
+  # The prebuilt libpdfium.so (bblanchon/pdfium-binaries) exports a complete
+  # _Unwind_* API from Chromium's libunwind. The NDK driver appends
+  # -l:libunwind.a after every user library, so without this lld resolves
+  # _Unwind_Resume against libpdfium.so. Cleanup landing pads in this library
+  # then re-enter PDFium's unwinder, which hands its _Unwind_Context to
+  # libc++_shared's __gxx_personality_v0 (built against the NDK libunwind):
+  # the personality routine reads a bogus function pointer and the process
+  # dies with SIGBUS/BUS_ADRALN at 0xaaaa... (Chromium's pattern-initialised
+  # stack memory). Any C++ exception, even one caught inside OpenCV, crashed.
+  #
+  # Naming the archive in the link options (before the objects and the shared
+  # libraries) makes lld define _Unwind_* from it; --exclude-libs,ALL keeps
+  # them hidden. tools/build_android_native.sh verifies that no staged library
+  # imports _Unwind_* afterwards.
+  execute_process(
+    COMMAND "${CMAKE_CXX_COMPILER}" "--target=${CMAKE_CXX_COMPILER_TARGET}" -print-file-name=libunwind.a
+    OUTPUT_VARIABLE NAVASYNC_NDK_LIBUNWIND OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(NOT IS_ABSOLUTE "${NAVASYNC_NDK_LIBUNWIND}" OR NOT EXISTS "${NAVASYNC_NDK_LIBUNWIND}")
+    message(FATAL_ERROR "NavaSync: the NDK libunwind.a was not found (${NAVASYNC_NDK_LIBUNWIND})")
+  endif()
+  message(STATUS "NavaSync: private unwinder ${NAVASYNC_NDK_LIBUNWIND}")
+  target_link_options(navasync_c PRIVATE "${NAVASYNC_NDK_LIBUNWIND}")
+  # Diagnostics are mirrored to logcat (tag "NavaSync").
+  target_link_libraries(navasync_c PRIVATE log)
+endif()
+
 add_library(NavaSync::c_api ALIAS navasync_c)
 
 install(TARGETS navasync_c LIBRARY DESTINATION lib RUNTIME DESTINATION bin)

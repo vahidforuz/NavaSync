@@ -53,7 +53,33 @@ x86 (32-bit) is not built, as Flutter no longer targets it. Minimum API level:
 24 (Flutter's default). All libraries use 16 KB ELF segment alignment.
 
 The build script fails if a staged library needs a library that is neither
-packaged nor an Android system library, or if `ns_abi_version` is not exported.
+packaged nor an Android system library, if `ns_abi_version` is not exported,
+or if a staged library imports any `_Unwind_*` symbol from another library.
+
+## Exception unwinding (C++ runtime)
+
+Every C++ library unwinds with its **own private copy of the NDK libunwind**
+(the NDK model for `c++_shared`); `libc++_shared.so` exports
+`__cxa_*`/`__gxx_personality_v0` but no `_Unwind_*`. The prebuilt
+`libpdfium.so`, however, exports a complete `_Unwind_*` API from Chromium's
+libunwind. Because the NDK driver appends `-l:libunwind.a` after all user
+libraries, `libnavasync_c.so` used to bind `_Unwind_Resume` to PDFium's copy.
+Any C++ exception unwinding through the engine, even one caught inside
+OpenCV, then crashed with `SIGBUS (BUS_ADRALN)` at `0xaaaa…`: PDFium's
+unwinder passed its context to libc++'s personality routine, which expects
+the NDK libunwind's layout. `bindings/c_api/CMakeLists.txt` therefore names
+the NDK `libunwind.a` explicitly in the link options (`_Unwind_*` defined
+locally, hidden by `--exclude-libs,ALL`). Check with:
+
+```sh
+$NDK/llvm-nm -D build/android/jniLibs/arm64-v8a/libnavasync_c.so | grep _Unwind_   # must print nothing
+```
+
+OpenCV is built with `PARALLEL_ENABLE_PLUGINS=OFF`: a static Android build
+cannot load parallel-backend plugins, and probing for them threw (and caught)
+a `cv::Exception` on the first parallel OpenCV call in every process.
+
+Engine diagnostics are mirrored to logcat: `adb logcat -s NavaSync`.
 Gradle fails if `libnavasync_c.so` is missing for a targeted ABI.
 
 ## Dart loading

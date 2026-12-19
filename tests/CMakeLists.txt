@@ -79,7 +79,7 @@ target_link_libraries(navasync-evaluate PRIVATE navasync_test_support navasync_w
 # the Dart FFI bindings do.
 if(TARGET navasync_c)
   add_executable(navasync_capi_tests capi/test_c_api.cpp capi/test_staff_lines.cpp capi/test_polyphony.cpp capi/test_metronome.cpp
-                 capi/test_pdf_export.cpp)
+                 capi/test_pdf_export.cpp capi/test_thumbnail.cpp)
   target_link_libraries(navasync_capi_tests PRIVATE navasync_c navasync_test_support GTest::gtest
                         GTest::gtest_main navasync_warnings)
   target_compile_definitions(navasync_capi_tests PRIVATE NAVASYNC_FONT_DIR="${PROJECT_SOURCE_DIR}/app/assets/fonts")

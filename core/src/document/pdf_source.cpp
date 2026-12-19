@@ -36,7 +36,7 @@ void ensurePdfiumInitialised() {
     config.m_pIsolate = nullptr;
     config.m_v8EmbedderSlot = 0;
     FPDF_InitLibraryWithConfig(&config);
-    NAVASYNC_LOG(kDebug, "pdf", "PDFium initialised");
+    NAVASYNC_LOG(kInfo, "pdf", "PDFium initialised");
   });
 }
 
@@ -123,8 +123,13 @@ class PdfSource final : public DocumentSource {
     }
 
     std::lock_guard lock(pdfiumMutex());
+    NAVASYNC_LOG(kDebug, "pdf", "rendering page " << index << " at " << pm.pixel_width << "x" << pm.pixel_height);
     ScopedFPDFPage page(FPDF_LoadPage(doc_.get(), static_cast<int>(index)));
-    if (!page) return pdfiumError("loading page " + std::to_string(index));
+    if (!page) {
+      NAVASYNC_LOG(kWarning, "pdf", "FPDF_LoadPage failed for page " << index << " (PDFium error "
+                                                                     << FPDF_GetLastError() << ")");
+      return pdfiumError("loading page " + std::to_string(index));
+    }
     ScopedFPDFBitmap bitmap(FPDFBitmap_Create(pm.pixel_width, pm.pixel_height, /*alpha=*/0));
     if (!bitmap) {
       return makeError(ErrorCode::kResourceExhausted, "cannot allocate a " + std::to_string(pm.pixel_width) +

@@ -1416,9 +1416,19 @@ Result<cv::Mat> Session::thumbnail(int page) const {
   std::lock_guard docLock(documentMutex());
   const Document* source = thumbnails_ ? thumbnails_.get() : document_.get();
   if (!source) return stateError("no document is open");
+  NAVASYNC_LOG(kDebug, "thumbnail", "page " << page << " from the "
+                                            << (thumbnails_ ? "low-resolution copy" : "full document"));
   auto p = source->loadPage(static_cast<std::size_t>(page));
   if (!p) return p.error();
-  return toRgba(p->image);
+  NAVASYNC_LOG(kDebug, "thumbnail", "page " << page << " decoded: " << p->image.cols << "x" << p->image.rows
+                                            << ", " << p->image.channels() << " channel(s)");
+  try {
+    return toRgba(p->image);
+  } catch (const cv::Exception& e) {
+    // OpenCV failures become an ordinary error for the caller.
+    NAVASYNC_LOG(kError, "thumbnail", "OpenCV failed on page " << page << ": " << e.what());
+    return makeError(ErrorCode::kProcessingFailed, std::string("thumbnail: image conversion failed: ") + e.what());
+  }
 }
 
 Status Session::exportArtifacts(int page, const std::string& directory, bool debug, bool overlays) const {

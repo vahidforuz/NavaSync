@@ -43,6 +43,8 @@ declare -A PDFIUM_SHA256=(
 )
 # Bump when the way a dependency is configured changes, to force a rebuild.
 RECIPE_REVISION=1
+# OpenCV's own revision (2: parallel-backend plugin probing disabled).
+OPENCV_RECIPE_REVISION=2
 
 log() { printf '\033[1;34m[android-native]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[android-native] error:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -145,7 +147,7 @@ stamp_ok() { [[ -f "$1" && "$(cat "$1")" == "$2" ]]; }
 
 build_opencv() { # abi
   local abi="$1" prefix="${ANDROID_TP}/${abi}/opencv" build="${ANDROID_TP}/${abi}/build/opencv"
-  local stamp="${prefix}/.navasync" want="${OPENCV_VERSION}-r${RECIPE_REVISION}-api${ANDROID_API}"
+  local stamp="${prefix}/.navasync" want="${OPENCV_VERSION}-r${RECIPE_REVISION}.${OPENCV_RECIPE_REVISION}-api${ANDROID_API}"
   if stamp_ok "$stamp" "$want"; then log "[$abi] OpenCV ${OPENCV_VERSION} up to date"; return; fi
   log "[$abi] building OpenCV ${OPENCV_VERSION} (static: core, imgproc, imgcodecs)"
   rm -rf "$build" "$prefix"
@@ -162,6 +164,7 @@ build_opencv() { # abi
     -DWITH_IPP=OFF -DWITH_ITT=OFF -DWITH_OPENCL=OFF -DWITH_TBB=OFF -DWITH_OPENMP=OFF \
     -DWITH_EIGEN=OFF -DWITH_LAPACK=OFF -DWITH_PROTOBUF=OFF -DWITH_ADE=OFF -DWITH_QUIRC=OFF \
     -DWITH_ANDROID_MEDIANDK=OFF -DWITH_ANDROID_NATIVE_CAMERA=OFF -DWITH_KLEIDICV=OFF \
+    -DPARALLEL_ENABLE_PLUGINS=OFF \
     -DWITH_FFMPEG=OFF -DWITH_GSTREAMER=OFF -DWITH_V4L=OFF -DWITH_CUDA=OFF -DWITH_VTK=OFF \
     -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_DOCS=OFF \
     -DBUILD_opencv_apps=OFF -DBUILD_JAVA=OFF -DBUILD_ANDROID_PROJECTS=OFF -DBUILD_ANDROID_EXAMPLES=OFF \
@@ -237,6 +240,17 @@ stage() { # abi
      "${LLVM}/sysroot/usr/lib/${triple}/libc++_shared.so" "$dest/"
   # Release libraries without debug sections (the Gradle strip step is then a no-op).
   for so in "$dest"/*.so; do "${LLVM}/bin/llvm-strip" --strip-unneeded "$so"; done
+  # Every C++ library must unwind with its own private NDK libunwind. Only
+  # libpdfium.so (prebuilt, Chromium's libunwind) may export _Unwind_* (and,
+  # on armeabi-v7a, the EHABI __aeabi_unwind_cpp_pr*), and
+  # nothing may bind to that copy: doing so crashed exception unwinding with
+  # SIGBUS at 0xaaaa... (see bindings/c_api/CMakeLists.txt).
+  for so in "$dest"/*.so; do
+    unwind_imports="$("${LLVM}/bin/llvm-nm" -D --undefined-only "$so" | grep -E ' (_Unwind_|__gnu_Unwind|__aeabi_unwind_cpp_pr)' || true)"
+    if [[ -n "$unwind_imports" ]]; then
+      die "[$abi] $(basename "$so") imports the unwinder from another library: $(echo "$unwind_imports" | tr -s ' ' | tr '\n' ' ')"
+    fi
+  done
   # Fail early if the staged set is not self-contained.
   local needed
   for so in "$dest"/*.so; do

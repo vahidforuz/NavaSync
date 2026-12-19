@@ -15,6 +15,10 @@
  *    (ns_session_run), concurrently with reads (images, JSON, progress) and
  *    ns_session_cancel(). ns_session_destroy() must not race with other
  *    calls on the same session.
+ *  - Session handles are validated: a handle that is null, was never
+ *    returned by ns_session_create() or was already destroyed is rejected
+ *    with NS_ERR_INVALID_ARGUMENT (or the function's neutral value), and
+ *    destroying it again is a no-op.
  *
  * Coordinates: recognition results use the deskewed page ("coordinate_space":
  * "deskewed") and additionally the imported page ("original_*" fields); the
@@ -306,7 +310,9 @@ NS_API ns_status ns_session_recalculate_context(ns_session* session, int32_t pag
 NS_API ns_status ns_session_image(ns_session* session, int32_t page, int32_t view, int32_t max_dimension,
                                   ns_image* out);
 /* Small preview of a page rendered at low resolution, without running any
-   stage (for page thumbnails). */
+   stage (for page thumbnails): RGBA, the larger side at most max_dimension
+   pixels (<= 0: 256). The caller owns *out and frees it with ns_image_free();
+   on failure *out is left empty ({0, 0, 0, NULL}). */
 NS_API ns_status ns_session_thumbnail(ns_session* session, int32_t page, int32_t max_dimension, ns_image* out);
 
 /* Write the page artifacts of the CLI (processed.png, staff_geometry.json,
