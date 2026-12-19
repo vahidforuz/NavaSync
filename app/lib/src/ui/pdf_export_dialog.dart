@@ -236,6 +236,8 @@ class _PdfExportPageState extends State<_PdfExportPage> {
         ),
         path,
       );
+      // Android: copies the PDF to the document chosen in the system dialog.
+      await _platform.finishSave(path);
       if (!mounted) return;
       _snack(
         warnings.isEmpty
@@ -244,6 +246,8 @@ class _PdfExportPageState extends State<_PdfExportPage> {
       );
       if (warnings.isEmpty) Navigator.of(context).pop();
     } on PdfExportException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on FileSystemException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
       if (mounted) setState(() => _busy = null);

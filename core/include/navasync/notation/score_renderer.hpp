@@ -43,6 +43,10 @@ struct RenderOptions {
   /// Page width the caller asked for when the layout fit enlarged the
   /// layout page (0 = not adjusted); reported, never used for rendering.
   int requested_page_width = 0;
+  /// Step 21.5: page header / footer of the renderer ("auto", "none",
+  /// "encoded", "always"); empty = the renderer's default.
+  std::string header;
+  std::string footer;
   /// Refuses inputs above these sizes (protects the engine).
   std::size_t max_input_bytes = 32u << 20;
   int max_pages = 500;

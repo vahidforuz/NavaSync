@@ -19,7 +19,92 @@ constexpr int sample_rate = 48000;
 constexpr double pi = 3.14159265358979323846;
 struct PulseSpec { int format; uint32_t rate; uint8_t channels; };
 struct PulseBuffer { uint32_t maxlength, tlength, prebuf, minreq, fragsize; };
-#if defined(__linux__)
+#if defined(__ANDROID__)
+// Android: AAudio (API 26+), loaded at run time so that the engine keeps no
+// link-time dependency on it and still loads (visual metronome) on API 24-25.
+struct AudioOut {
+  void* library = nullptr;
+  void* stream = nullptr;
+  using CreateBuilder = int32_t (*)(void**);
+  using SetInt = void (*)(void*, int32_t);
+  using OpenStream = int32_t (*)(void*, void**);
+  using StreamCall = int32_t (*)(void*);
+  using Write = int32_t (*)(void*, const void*, int32_t, int64_t);
+  using Frames = int64_t (*)(void*);
+  using Timestamp = int32_t (*)(void*, int32_t, int64_t*, int64_t*);
+  CreateBuilder create_builder = nullptr;
+  SetInt set_rate = nullptr, set_channels = nullptr, set_format = nullptr, set_performance = nullptr;
+  OpenStream open_stream = nullptr;
+  StreamCall delete_builder = nullptr, request_start = nullptr, close_stream = nullptr, get_rate = nullptr;
+  Write write_frames = nullptr;
+  Frames frames_written = nullptr, frames_read = nullptr;
+  Timestamp timestamp = nullptr;
+  template <typename F> bool load(F& f, const char* name) {
+    f = reinterpret_cast<F>(dlsym(library, name));
+    return f != nullptr;
+  }
+  bool open() {
+    library = dlopen("libaaudio.so", RTLD_NOW | RTLD_LOCAL);
+    if (!library) return false;
+    const bool ok = load(create_builder, "AAudio_createStreamBuilder") &&
+        load(set_rate, "AAudioStreamBuilder_setSampleRate") &&
+        load(set_channels, "AAudioStreamBuilder_setChannelCount") &&
+        load(set_format, "AAudioStreamBuilder_setFormat") &&
+        load(set_performance, "AAudioStreamBuilder_setPerformanceMode") &&
+        load(open_stream, "AAudioStreamBuilder_openStream") &&
+        load(delete_builder, "AAudioStreamBuilder_delete") &&
+        load(request_start, "AAudioStream_requestStart") &&
+        load(close_stream, "AAudioStream_close") &&
+        load(get_rate, "AAudioStream_getSampleRate") &&
+        load(write_frames, "AAudioStream_write") &&
+        load(frames_written, "AAudioStream_getFramesWritten") &&
+        load(frames_read, "AAudioStream_getFramesRead") &&
+        load(timestamp, "AAudioStream_getTimestamp");
+    if (!ok) { close(); return false; }
+    void* builder = nullptr;
+    if (create_builder(&builder) != 0 || !builder) { close(); return false; }
+    set_rate(builder, sample_rate);
+    set_channels(builder, 1);
+    set_format(builder, 1);          // AAUDIO_FORMAT_PCM_I16
+    set_performance(builder, 12);    // AAUDIO_PERFORMANCE_MODE_LOW_LATENCY
+    const int32_t opened = open_stream(builder, &stream);
+    delete_builder(builder);
+    if (opened != 0 || !stream || get_rate(stream) != sample_rate || request_start(stream) != 0) {
+      close();
+      return false;
+    }
+    return true;
+  }
+  bool write(const int16_t* pcm, int frames) {
+    int done = 0;
+    while (done < frames) {
+      const int32_t n = write_frames(stream, pcm + done, frames - done, 1000000000LL);  // 1 s
+      if (n <= 0) return false;
+      done += n;
+    }
+    return true;
+  }
+  // Frames written but not yet heard.
+  uint64_t latency_frames() {
+    const int64_t written = frames_written(stream);
+    int64_t position = 0, time_ns = 0;
+    if (timestamp(stream, 1 /* CLOCK_MONOTONIC */, &position, &time_ns) == 0) {
+      const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+      const int64_t heard = position + (now_ns - time_ns) * sample_rate / 1000000000LL;
+      return written > heard ? static_cast<uint64_t>(written - heard) : 0;
+    }
+    const int64_t read = frames_read(stream);
+    return written > read ? static_cast<uint64_t>(written - read) : 0;
+  }
+  void close() {
+    if (stream && close_stream) close_stream(stream);
+    stream = nullptr;
+    if (library) dlclose(library);
+    library = nullptr;
+  }
+};
+#elif defined(__linux__)
 struct Pulse {
   void* library = nullptr;
   void* stream = nullptr;
@@ -51,6 +136,29 @@ struct Pulse {
     stream = nullptr;
     if (library) dlclose(library);
     library = nullptr;
+  }
+};
+// Desktop Linux: PulseAudio (simple API), loaded at run time.
+struct AudioOut {
+  Pulse pulse;
+  void* stream = nullptr;
+  bool open() {
+    if (!pulse.open()) return false;
+    stream = pulse.stream;
+    return true;
+  }
+  bool write(const int16_t* pcm, int frames) {
+    int error = 0;
+    return pulse.write(pulse.stream, pcm, sizeof(int16_t) * static_cast<size_t>(frames), &error) >= 0;
+  }
+  uint64_t latency_frames() {
+    int error = 0;
+    const uint64_t latency_us = pulse.latency(pulse.stream, &error);
+    return error == 0 && latency_us != UINT64_MAX ? latency_us * sample_rate / 1000000 : 0;
+  }
+  void close() {
+    pulse.close();
+    stream = nullptr;
   }
 };
 #endif
@@ -307,8 +415,8 @@ double clock_at(const ns_metronome& m, uint64_t played) {
   return 0;
 }
 void run(ns_metronome* m) {
-#if defined(__linux__)
-  Pulse pulse;
+#if defined(__linux__)  // desktop Linux and Android
+  AudioOut pulse;
   auto silent_origin = std::chrono::steady_clock::now();
   int16_t pcm[256];
   while (!m->quit.load()) {
@@ -336,16 +444,13 @@ void run(ns_metronome* m) {
           std::chrono::duration_cast<std::chrono::steady_clock::duration>(
               std::chrono::duration<double>(static_cast<double>(m->written) / sample_rate)));
     } else {
-      int error = 0;
-      if (pulse.write(pulse.stream, pcm, sizeof(pcm), &error) < 0) {
+      if (!pulse.write(pcm, 256)) {
         std::lock_guard lock(m->mutex);
         m->state.audio_error = 1;
         m->state.running = 0;
         break;
       }
-      const uint64_t latency_us = pulse.latency(pulse.stream, &error);
-      const uint64_t latency_frames = error == 0 && latency_us != UINT64_MAX ?
-          latency_us * sample_rate / 1000000 : 0;
+      const uint64_t latency_frames = pulse.latency_frames();
       played = m->written > latency_frames ? m->written - latency_frames : 0;
     }
     std::lock_guard lock(m->mutex);

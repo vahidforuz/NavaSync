@@ -40,7 +40,7 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 11 /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 12 /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
                              5: ledger lines and extended staff geometry (stage 13);
                              6: pitch and octave interpretation (stage 14);
@@ -49,13 +49,15 @@ extern "C" {
                              9: SVG rendering of the preview (step 16.5.2; additive);
                              10: musical editing of the digital score (step 16.6; additive);
                              11: metronome quarter-note clock, pause/resume,
-                                 and score follow plan */
+                                 and score follow plan;
+                             12: PDF export (step 21.5; additive) */
 
 typedef int32_t ns_status;
 
 /* Independent sample-clock metronome. One handle per application. Sound output
-   currently uses the Linux PulseAudio simple API; other platforms report an
-   audio error until a native output backend is supplied. All levels are 0..1.
+   uses the PulseAudio simple API on Linux and AAudio on Android (API 26+),
+   both loaded at run time; other platforms (and Android 7) report an audio
+   error until a native output backend is supplied. All levels are 0..1.
    BPM denotes one denominator note, or one dotted quarter in compound mode. */
 typedef struct ns_metronome ns_metronome;
 typedef struct ns_metronome_config {
@@ -640,6 +642,38 @@ NS_API ns_status ns_session_rendered_json(ns_session* session, int32_t kind, cha
    and preview_render_report.json into directory. */
 NS_API ns_status ns_session_export_rendered_preview(ns_session* session, int32_t page, const char* request_json,
                                                     const char* directory);
+
+/* --- Step 21.5: PDF export ------------------------------------------------------ */
+
+/* Renders the current edited score for export, as ns_session_render_preview
+   (same request, plus "composer", and "header"/"footer": "auto" | "none" |
+   "encoded" | "always"), but does NOT replace the session's kept render, and
+   returns the SVG pages: {"format": "navasync.export_render/1", ... the
+   fields of navasync.preview_render/1 ..., "svg": [page 1, page 2, ...]}.
+   Nothing in the session's musical data changes. Free with ns_string_free. */
+NS_API ns_status ns_session_render_export(ns_session* session, int32_t page, const char* request_json,
+                                          char** result_json);
+
+/* Writes svg_pages[0..page_count) (rendered score pages, optionally with an
+   annotation layer composed in) as a vector PDF to path (written to
+   "path.part" and renamed: a failure leaves no partial file). request_json:
+   {"paper": "a4" | "a3" | "letter", "orientation": "portrait" | "landscape"
+    (or "page_width_pt" and "page_height_pt"), "page_numbers": false,
+    "page_number_format": "{n} / {N}", "page_number_offset_pt": 20,
+    "page_number_size_pt": 9, "fonts": {"serif", "serif_bold",
+    "serif_italic", "serif_bold_italic", "sans", "music": TrueType paths}}.
+   Fonts are embedded (CID, Unicode). *report_json (may be NULL) receives
+   navasync.pdf_export/1: {pages, paths, texts, bytes, skipped: {element:
+   count}, warnings: [...]}; unsupported SVG is counted there, never
+   dropped silently. NS_ERR_UNSUPPORTED without PDFium; NS_ERR_IO when the
+   file cannot be written; NS_ERR_INVALID_ARGUMENT for invalid SVG or options. */
+NS_API ns_status ns_pdf_write(const char* request_json, const char* const* svg_pages, int32_t page_count,
+                              const char* path, char** report_json);
+/* Page count of a PDF file; -1 on error (ns_last_error). */
+NS_API int32_t ns_pdf_file_page_count(const char* path);
+/* Renders page (0-based) of a PDF file for preview: RGBA, the larger side
+   max_dimension pixels (16..8192), white background. Free with ns_image_free. */
+NS_API ns_status ns_pdf_render_file_page(const char* path, int32_t page, int32_t max_dimension, ns_image* out);
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,6 @@
 // User commands shared by the menu bar, the toolbar and keyboard shortcuts.
 
-import 'dart:io' show File;
+import 'dart:io' show File, FileSystemException;
 
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -252,11 +252,15 @@ class AppCommands {
         '${p.basenameWithoutExtension(s.documentPath!)}-p${s.currentPage + 1}-${view.name}.png';
     final path = await dialogs.savePng(name);
     if (path == null) return;
-    final err = await exportViewPng(
-      s,
-      view,
-      path.endsWith('.png') ? path : '$path.png',
-    );
+    final file = path.endsWith('.png') ? path : '$path.png';
+    var err = await exportViewPng(s, view, file);
+    if (err == null) {
+      try {
+        await dialogs.finishSave(file);
+      } on FileSystemException catch (e) {
+        err = e.message;
+      }
+    }
     _snack(err ?? 'View exported to ${p.basename(path)}', error: err != null);
   }
 

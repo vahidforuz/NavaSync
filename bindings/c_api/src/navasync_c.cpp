@@ -13,7 +13,9 @@
 
 #include "navasync/common/logging.hpp"
 #include "navasync/document/document.hpp"
+#include "navasync/io/json_reader.hpp"
 #include "navasync/io/json_writer.hpp"
+#include "navasync/notation/pdf_writer.hpp"
 #include "session.hpp"
 
 using navasync::ErrorCode;
@@ -134,6 +136,44 @@ ns_status stringResult(char** out, F&& body) {
     }
     return ok();
   });
+}
+
+}  // namespace
+
+namespace {
+
+navasync::Result<navasync::PdfWriteOptions> pdfOptionsOf(const char* request_json) {
+  using namespace navasync;
+  PdfWriteOptions o;
+  if (!request_json || !*request_json) return o;
+  auto parsed = parseJson(request_json);
+  if (!parsed) return makeError(ErrorCode::kInvalidArgument, "pdf: " + parsed.error().message);
+  const JsonValue& r = *parsed;
+  if (r.has("page_width_pt") || r.has("page_height_pt")) {
+    o.page_width_pt = r["page_width_pt"].asNumber(o.page_width_pt);
+    o.page_height_pt = r["page_height_pt"].asNumber(o.page_height_pt);
+  } else {
+    auto size = paperSizePoints(r["paper"].asString("a4"), r["orientation"].asString("portrait"));
+    if (!size) return size.error();
+    o.page_width_pt = size->first;
+    o.page_height_pt = size->second;
+  }
+  o.page_numbers = r["page_numbers"].asBool(false);
+  o.page_number_format = r["page_number_format"].asString(o.page_number_format);
+  o.page_number_offset_pt = r["page_number_offset_pt"].asNumber(o.page_number_offset_pt);
+  o.page_number_size_pt = r["page_number_size_pt"].asNumber(o.page_number_size_pt);
+  if (!(o.page_number_size_pt > 0 && o.page_number_size_pt <= 72) ||
+      !(o.page_number_offset_pt >= 0 && o.page_number_offset_pt < o.page_height_pt)) {
+    return makeError(ErrorCode::kInvalidArgument, "pdf: invalid page number size or offset");
+  }
+  const JsonValue& f = r["fonts"];
+  o.fonts.serif = f["serif"].asString();
+  o.fonts.serif_bold = f["serif_bold"].asString();
+  o.fonts.serif_italic = f["serif_italic"].asString();
+  o.fonts.serif_bold_italic = f["serif_bold_italic"].asString();
+  o.fonts.sans = f["sans"].asString();
+  o.fonts.music = f["music"].asString();
+  return o;
 }
 
 }  // namespace
@@ -504,6 +544,76 @@ ns_status ns_session_export_rendered_preview(ns_session* session, int32_t page, 
   return guarded([&] {
     auto st = session->impl.exportRenderedPreview(page, request, directory);
     return st ? ok() : mapError(st.error());
+  });
+}
+
+// --- Step 21.5: PDF export ----------------------------------------------------------
+
+ns_status ns_session_render_export(ns_session* session, int32_t page, const char* request_json, char** result_json) {
+  if (result_json) *result_json = nullptr;
+  if (!session || !result_json) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  const std::string request = request_json ? request_json : "";
+  return stringResult(result_json, [&] { return session->impl.renderExport(page, request); });
+}
+
+
+ns_status ns_pdf_write(const char* request_json, const char* const* svg_pages, int32_t page_count, const char* path,
+                       char** report_json) {
+  if (report_json) *report_json = nullptr;
+  if (!path || (!svg_pages && page_count > 0) || page_count < 0) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  return guarded([&] {
+    auto options = pdfOptionsOf(request_json);
+    if (!options) return mapError(options.error());
+    std::vector<std::string> pages;
+    pages.reserve(static_cast<std::size_t>(page_count));
+    for (int32_t i = 0; i < page_count; ++i) {
+      if (!svg_pages[i]) return fail(NS_ERR_INVALID_ARGUMENT, "null SVG page");
+      pages.emplace_back(svg_pages[i]);
+    }
+    auto report = navasync::writeSvgPagesToPdf(pages, *options, path);
+    if (!report) return mapError(report.error());
+    if (report_json) {
+      *report_json = dupString(report->toJson());
+      if (!*report_json) return fail(NS_ERR_PROCESSING, "out of memory");
+    }
+    return ok();
+  });
+}
+
+int32_t ns_pdf_file_page_count(const char* path) {
+  if (!path) {
+    fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+    return -1;
+  }
+  try {
+    auto r = navasync::pdfFilePageCount(path);
+    if (!r) {
+      mapError(r.error());
+      return -1;
+    }
+    ok();
+    return *r;
+  } catch (...) {
+    fail(NS_ERR_INTERNAL, "internal error");
+    return -1;
+  }
+}
+
+ns_status ns_pdf_render_file_page(const char* path, int32_t page, int32_t max_dimension, ns_image* out) {
+  if (!path || !out) return fail(NS_ERR_INVALID_ARGUMENT, "null argument");
+  *out = ns_image{0, 0, 0, nullptr};
+  return guarded([&] {
+    auto r = navasync::renderPdfFilePage(path, page, max_dimension);
+    if (!r) return mapError(r.error());
+    const std::size_t stride = static_cast<std::size_t>(r->width) * 4;
+    auto* pixels = static_cast<uint8_t*>(std::malloc(stride * static_cast<std::size_t>(r->height)));
+    if (!pixels) return fail(NS_ERR_PROCESSING, "out of memory");
+    std::memcpy(pixels, r->pixels.data(), r->pixels.size());
+    out->width = r->width;
+    out->height = r->height;
+    out->stride = static_cast<int32_t>(stride);
+    out->pixels = pixels;
+    return ok();
   });
 }
 

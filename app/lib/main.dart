@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'src/project/project_file.dart';
 import 'src/state/app_state.dart';
@@ -65,22 +67,57 @@ class NavaSyncApp extends StatelessWidget {
             builder: (context, box) {
               final form = FormFactor.of(box.biggest);
               final theme = Theme.of(context);
-              return ResponsiveScope(
-                formFactor: form,
-                child: form.touchFirst
-                    ? Theme(
-                        data: theme.copyWith(
-                          visualDensity: VisualDensity.standard,
-                          materialTapTargetSize: MaterialTapTargetSize.padded,
-                        ),
-                        child: child!,
-                      )
-                    : child!,
+              return MobileSystemInsets(
+                child: ResponsiveScope(
+                  formFactor: form,
+                  child: form.touchFirst
+                      ? Theme(
+                          data: theme.copyWith(
+                            visualDensity: VisualDensity.standard,
+                            materialTapTargetSize: MaterialTapTargetSize.padded,
+                          ),
+                          child: child!,
+                        )
+                      : child!,
+                ),
               );
             },
           ),
           home: const Workspace(),
         ),
+      ),
+    );
+  }
+}
+
+/// Keeps every route clear of the Android (and iOS) status bar and display
+/// cutouts. The system draws the app edge to edge, so content that does not
+/// consume the top inset itself would otherwise sit under the status bar.
+/// The strip behind the status bar takes the colour of the top bars, with
+/// status bar icons that contrast with it. Desktop platforms are unchanged.
+class MobileSystemInsets extends StatelessWidget {
+  const MobileSystemInsets({super.key, required this.child, this.platform});
+  final Widget child;
+
+  /// Overrides [defaultTargetPlatform] (tests).
+  final TargetPlatform? platform;
+
+  static bool appliesTo(TargetPlatform platform) =>
+      platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!appliesTo(platform ?? defaultTargetPlatform)) return child;
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+          .copyWith(statusBarColor: Colors.transparent),
+      child: ColoredBox(
+        color: theme.colorScheme.surfaceContainerLow,
+        // The bottom inset stays with the navigation bars and sheets, which
+        // already handle it.
+        child: SafeArea(bottom: false, child: child),
       ),
     );
   }

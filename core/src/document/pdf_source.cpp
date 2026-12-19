@@ -18,8 +18,6 @@
 
 namespace navasync::detail {
 
-namespace {
-
 /// PDFium is not thread-safe: every call into it is serialised by this lock.
 std::recursive_mutex& pdfiumMutex() {
   static std::recursive_mutex mutex;
@@ -41,6 +39,8 @@ void ensurePdfiumInitialised() {
     NAVASYNC_LOG(kDebug, "pdf", "PDFium initialised");
   });
 }
+
+namespace {
 
 Error pdfiumError(const std::string& context) {
   switch (FPDF_GetLastError()) {

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "navasync/common/result.hpp"
@@ -33,5 +34,12 @@ Result<SourcePtr> openPdfSource(std::vector<unsigned char> bytes, const ImportOp
                                 DocumentMetadata& metadata);
 
 bool pdfBackendAvailable() noexcept;
+
+#if NAVASYNC_HAVE_PDFIUM
+/// PDFium is not thread-safe: every call into it (import and the Step 21.5
+/// PDF writer) is serialised by this lock, after ensurePdfiumInitialised().
+std::recursive_mutex& pdfiumMutex();
+void ensurePdfiumInitialised();
+#endif
 
 }  // namespace navasync::detail

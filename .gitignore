@@ -73,6 +73,8 @@ Testing/
 /third_party/build/
 /third_party/install/
 /third_party/toolchain/
+/third_party/android/
+/build/android/
 
 # NavaSync: generated debug artefacts
 /out/

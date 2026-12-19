@@ -502,6 +502,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   x.leaf("work-title", options.title);
   x.close();
   x.open("identification");
+  if (!options.composer.empty()) x.leaf("creator", options.composer, {{"type", "composer"}});
   x.open("encoding");
   x.leaf("software", "NavaSync OMR (early preview; graphical order, provisional sequence)");
   x.empty("supports", {{"element", "accidental"}, {"type", "yes"}});
@@ -510,10 +511,24 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   x.leaf("miscellaneous-field", std::string(toString(options.policy)), {{"name", "navasync-export-policy"}});
   x.close();
   x.close();
+  // Step 21.5: with a composer, the page-1 header is written as credits
+  // (the renderer prints credits, not identification creators). Without
+  // one the output is unchanged (the renderer titles from work-title).
+  if (!options.composer.empty()) {
+    x.open("credit", {{"page", "1"}});
+    x.leaf("credit-type", "title");
+    x.leaf("credit-words", options.title, {{"justify", "center"}, {"valign", "top"}, {"font-weight", "bold"}});
+    x.close();
+    x.open("credit", {{"page", "1"}});
+    x.leaf("credit-type", "composer");
+    x.leaf("credit-words", options.composer, {{"justify", "right"}, {"valign", "top"}});
+    x.close();
+  }
   x.open("part-list");
   for (int k = 0; k < partCount; ++k) {
     x.open("score-part", {{"id", "P" + std::to_string(k + 1)}});
-    x.leaf("part-name", "Staff " + std::to_string(k + 1));
+    if (options.part_names) x.leaf("part-name", "Staff " + std::to_string(k + 1));
+    else x.leaf("part-name", "Staff " + std::to_string(k + 1), {{"print-object", "no"}});
     x.close();
   }
   x.close();

@@ -4,7 +4,6 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -824,7 +823,8 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       );
       if (layerSelection == null || !mounted) return;
     }
-    final dir = await getDirectoryPath(confirmButtonText: 'Export here');
+    final dialogs = AppScope.dialogsOf(context);
+    final dir = await dialogs.chooseDirectory();
     if (dir == null || !mounted) return;
     String? error = withSvg
         ? await s.exportDigitalScore(dir)
@@ -853,6 +853,14 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       } on FileSystemException catch (e) {
         error = e.message;
       } on FormatException catch (e) {
+        error = e.message;
+      }
+    }
+    if (error == null) {
+      try {
+        // Android: copies the export to the folder chosen in the system dialog.
+        await dialogs.finishSave(dir);
+      } on FileSystemException catch (e) {
         error = e.message;
       }
     }

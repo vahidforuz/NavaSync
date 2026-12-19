@@ -1959,6 +1959,8 @@ Result<std::pair<std::vector<int>, MusicXmlOptions>> Session::previewRequest(int
     if (policy == "strict") options.policy = MusicXmlPolicy::kStrict;
     else if (policy != "draft") return makeError(ErrorCode::kInvalidArgument, "preview: policy must be draft or strict");
     if (parsed->has("title")) options.title = (*parsed)["title"].asString();
+    if (parsed->has("composer")) options.composer = (*parsed)["composer"].asString();
+    options.part_names = (*parsed)["part_names"].asBool(true);
     options.omission_marks = (*parsed)["omission_marks"].asBool(true);
     if (!(*parsed)["color_provisional"].asBool(true)) options.provisional_color.clear();
     options.voice_colors = (*parsed)["color_voices"].asBool(false);  // step 17 editing aid
@@ -2106,13 +2108,15 @@ Result<RenderOptions> renderOptionsOf(const std::string& request) {
   }
   if (r.has("adjust_page_height")) o.adjust_page_height = r["adjust_page_height"].asBool();
   if (r.has("font")) o.font = r["font"].asString();
+  if (r.has("header")) o.header = r["header"].asString();
+  if (r.has("footer")) o.footer = r["footer"].asString();
   if (auto st = o.validate(); !st) return st.error();
   return o;
 }
 
 }  // namespace
 
-Result<std::string> Session::renderPreview(int page, const std::string& request) {
+Result<std::pair<PreviewRendering, MusicXmlExport>> Session::renderScore(int page, const std::string& request) {
   auto options = renderOptionsOf(request);
   if (!options) return options.error();
   std::string resources;
@@ -2166,12 +2170,45 @@ Result<std::string> Session::renderPreview(int page, const std::string& request)
       rendered = std::move(again);
     }
   }
-  rendering_ = std::move(rendered).value();
-  rendered_export_ = std::move(preview);
-  const PreviewRendering& r = *rendering_;
-  return std::string("{\"format\":\"navasync.preview_render/1\",\"status\":") + jsonText(r.status) +
-         ",\"revision\":" + jsonText(r.revision) + ",\"page_count\":" + std::to_string(r.output.pages.size()) +
-         ",\"manifest\":" + r.manifest_json + ",\"map\":" + r.map_json + ",\"report\":" + r.report_json + "}";
+  return std::pair{std::move(rendered).value(), std::move(preview)};
+}
+
+namespace {
+
+std::string renderJson(const PreviewRendering& r, bool withSvg) {
+  std::string out = std::string("{\"format\":\"") +
+                    (withSvg ? "navasync.export_render/1" : "navasync.preview_render/1") +
+                    "\",\"status\":" + jsonText(r.status) + ",\"revision\":" + jsonText(r.revision) +
+                    ",\"page_count\":" + std::to_string(r.output.pages.size()) + ",\"manifest\":" + r.manifest_json +
+                    ",\"map\":" + r.map_json + ",\"report\":" + r.report_json;
+  if (withSvg) {
+    out += ",\"svg\":[";
+    for (std::size_t i = 0; i < r.output.pages.size(); ++i) {
+      if (i) out += ",";
+      out += jsonText(r.output.pages[i].svg);
+    }
+    out += "]";
+  }
+  return out + "}";
+}
+
+}  // namespace
+
+Result<std::string> Session::renderPreview(int page, const std::string& request) {
+  auto rendered = renderScore(page, request);
+  if (!rendered) return rendered.error();
+  std::lock_guard renderLock(render_mutex_);
+  rendering_ = std::move(rendered->first);
+  rendered_export_ = std::move(rendered->second);
+  return renderJson(*rendering_, false);
+}
+
+Result<std::string> Session::renderExport(int page, const std::string& request) {
+  // Step 21.5: the same render, returned with its SVG pages and not kept:
+  // the editor's render (hit testing, staff slots) is left as it is.
+  auto rendered = renderScore(page, request);
+  if (!rendered) return rendered.error();
+  return renderJson(rendered->first, true);
 }
 
 int Session::renderedPageCount() const {

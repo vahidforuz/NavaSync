@@ -5,6 +5,7 @@ add_library(navasync_core
   src/document/format_detection.cpp
   src/document/image_source.cpp
   src/document/pdf_source.cpp
+  src/notation/pdf_writer.cpp
   src/document/raster_header.cpp
   src/document/raster_normalize.cpp
   src/preprocessing/pipeline.cpp
@@ -84,6 +85,11 @@ endif()
 if(NAVASYNC_WITH_VEROVIO)
   target_sources(navasync_core PRIVATE src/notation/verovio_renderer.cpp)
   target_link_libraries(navasync_core PRIVATE verovio)
-  target_compile_definitions(navasync_core PRIVATE NAVASYNC_WITH_VEROVIO=1
-                             NAVASYNC_VEROVIO_DATA_DIR="${VEROVIO_DATA_DIR}")
+  target_compile_definitions(navasync_core PRIVATE NAVASYNC_WITH_VEROVIO=1)
+  # On Android the fonts are packaged as APK assets and extracted at start-up;
+  # the app passes their location through NAVASYNC_VEROVIO_DATA, so no build
+  # host path is compiled in.
+  if(NOT ANDROID)
+    target_compile_definitions(navasync_core PRIVATE NAVASYNC_VEROVIO_DATA_DIR="${VEROVIO_DATA_DIR}")
+  endif()
 endif()

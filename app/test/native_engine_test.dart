@@ -30,6 +30,16 @@ void main() {
     expect(explicit.first, '/x/lib.so');
   });
 
+  test('on Android the library is opened by name only, without desktop paths', () {
+    final c = nativeLibraryCandidates(
+      environment: const {'NAVASYNC_LIBRARY': '/x/lib.so'},
+      executable: '/system/bin/app_process64',
+      workingDir: '/',
+      android: true,
+    );
+    expect(c, ['libnavasync_c.so']);
+  });
+
   test('library loads and reports versions', () {
     final e = NativeEngine.create();
     addTearDown(e.dispose);

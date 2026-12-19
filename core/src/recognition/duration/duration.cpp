@@ -71,10 +71,44 @@ std::optional<Rational> Rational::dividedBy(const Rational& o) const noexcept {
 
 std::string Rational::str() const { return den == 1 ? std::to_string(num) : std::to_string(num) + "/" + std::to_string(den); }
 
+#if !defined(__SIZEOF_INT128__)
+namespace {
+// Exact signed 64 x 64 -> 128 bit product for targets without __int128
+// (32-bit ARM / x86 Android ABIs): sign plus unsigned magnitude (hi, lo).
+struct Wide128 {
+  int sign;  // -1, 0, +1
+  std::uint64_t hi, lo;
+};
+std::uint64_t magnitude(std::int64_t v) noexcept {
+  return v < 0 ? ~static_cast<std::uint64_t>(v) + 1 : static_cast<std::uint64_t>(v);
+}
+Wide128 wideProduct(std::int64_t a, std::int64_t b) noexcept {
+  if (a == 0 || b == 0) return {0, 0, 0};
+  const std::uint64_t x = magnitude(a), y = magnitude(b);
+  const std::uint64_t x0 = x & 0xffffffffu, x1 = x >> 32, y0 = y & 0xffffffffu, y1 = y >> 32;
+  const std::uint64_t p00 = x0 * y0, p01 = x0 * y1, p10 = x1 * y0, p11 = x1 * y1;
+  const std::uint64_t mid = (p00 >> 32) + (p01 & 0xffffffffu) + (p10 & 0xffffffffu);
+  return {(a < 0) != (b < 0) ? -1 : 1, p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32),
+          (mid << 32) | (p00 & 0xffffffffu)};
+}
+std::strong_ordering compareWide(const Wide128& l, const Wide128& r) noexcept {
+  if (l.sign != r.sign) return l.sign < r.sign ? std::strong_ordering::less : std::strong_ordering::greater;
+  if (l.sign == 0) return std::strong_ordering::equal;
+  const auto magnitudes = l.hi != r.hi ? l.hi <=> r.hi : l.lo <=> r.lo;
+  return l.sign > 0 ? magnitudes : 0 <=> magnitudes;  // negative: larger magnitude is smaller
+}
+}  // namespace
+#endif
+
 std::strong_ordering Rational::operator<=>(const Rational& o) const noexcept {
-  __extension__ typedef __int128 Wide;  // exact cross-multiplication
+  // Exact cross-multiplication (both products fit in 128 bits).
+#if defined(__SIZEOF_INT128__)
+  __extension__ typedef __int128 Wide;
   const Wide l = static_cast<Wide>(num) * o.den, r = static_cast<Wide>(o.num) * den;
   return l < r ? std::strong_ordering::less : (l > r ? std::strong_ordering::greater : std::strong_ordering::equal);
+#else
+  return compareWide(wideProduct(num, o.den), wideProduct(o.num, den));
+#endif
 }
 
 // --- note types ----------------------------------------------------------------------------

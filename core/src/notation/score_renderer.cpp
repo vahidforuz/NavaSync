@@ -30,6 +30,11 @@ Status RenderOptions::validate() const {
   if (font.empty() || font.find_first_of("\"\\/") != std::string::npos) return bad("invalid font name");
   if (max_pages < 1) return bad("max_pages must be >= 1");
   if (breaks != "auto" && breaks != "smart") return bad("breaks must be auto or smart");
+  for (const std::string& h : {header, footer}) {
+    if (!h.empty() && h != "auto" && h != "none" && h != "encoded" && h != "always") {
+      return bad("header and footer must be auto, none, encoded or always");
+    }
+  }
   return okStatus();
 }
 

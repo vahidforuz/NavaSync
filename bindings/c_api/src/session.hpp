@@ -158,6 +158,9 @@ class Session {
   // Step 16.5.2: renders the preview (same page/request plus render options)
   // to SVG and keeps the result until the next render, open or close.
   Result<std::string> renderPreview(int page, const std::string& request);
+  /// Step 21.5: renders for export (paper size, clean colours) without
+  /// replacing the kept render; the result carries the SVG pages.
+  Result<std::string> renderExport(int page, const std::string& request);
   int renderedPageCount() const;  // -1 when nothing was rendered
   Result<std::string> renderedSvg(int page_number) const;
   Result<std::string> renderedJson(int kind) const;  // 0 manifest, 1 map, 2 report
@@ -193,6 +196,8 @@ class Session {
   mutable std::mutex mutex_;
   // Step 16.5.2 (render_mutex_ is never taken while waiting for mutex_ after it).
   mutable std::mutex render_mutex_;
+  /// Renders the preview of `page` (-1: all) as `request` asks; nothing is kept.
+  Result<std::pair<PreviewRendering, MusicXmlExport>> renderScore(int page, const std::string& request);
   std::unique_ptr<ScoreRenderer> renderer_;
   std::optional<PreviewRendering> rendering_;
   std::optional<MusicXmlExport> rendered_export_;

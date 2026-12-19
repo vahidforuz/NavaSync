@@ -17,18 +17,28 @@ class NativeLibraryException implements Exception {
 }
 
 String get nativeLibraryFileName {
+  if (Platform.isAndroid) return 'libnavasync_c.so';
   if (Platform.isWindows) return 'navasync_c.dll';
   if (Platform.isMacOS) return 'libnavasync_c.dylib';
   return 'libnavasync_c.so';
 }
 
-/// Candidate locations, most specific first:
+/// Candidate locations, most specific first.
+///
+/// On Android the library (and its dependencies libverovio.so, libpdfium.so and
+/// libc++_shared.so) is packaged in the APK's `lib/<abi>/` directory and is
+/// opened by its bare name, which the system linker resolves in the
+/// application's native library directory. Desktop paths are never searched.
+///
+/// On the desktop:
 ///  1. `NAVASYNC_LIBRARY` (explicit file path);
 ///  2. `lib/` next to the application executable (installed bundle);
 ///  3. the CMake build trees of this repository (`build/<preset>/bindings/c_api`),
 ///     found by walking up from the working directory (development, tests);
 ///  4. the bare file name (system loader paths, `LD_LIBRARY_PATH`).
-List<String> nativeLibraryCandidates({Map<String, String>? environment, String? executable, String? workingDir}) {
+List<String> nativeLibraryCandidates(
+    {Map<String, String>? environment, String? executable, String? workingDir, bool? android}) {
+  if (android ?? Platform.isAndroid) return const ['libnavasync_c.so'];
   final env = environment ?? Platform.environment;
   final out = <String>[];
   final explicit = env['NAVASYNC_LIBRARY'];

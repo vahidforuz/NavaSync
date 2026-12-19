@@ -141,6 +141,10 @@ Dependencies installed elsewhere (system packages, vcpkg, Conan) are used if
 found through `CMAKE_PREFIX_PATH`, `OpenCV_DIR`, `PDFium_DIR` and `GTest_DIR`.
 PDF support can be disabled with `-DNAVASYNC_WITH_PDFIUM=OFF`.
 
+Android: `cd app && flutter build apk --release` cross-compiles the engine and
+its dependencies with the NDK (`tools/build_android_native.sh`, run by Gradle)
+and packages them in the APK; see [docs/android_build.md](docs/android_build.md).
+
 ## Repository layout
 
 ```text

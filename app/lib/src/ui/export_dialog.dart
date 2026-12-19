@@ -84,11 +84,18 @@ class _ExportDialogState extends State<ExportDialog> {
           onPressed: _busy || !s.hasDocument || s.running
               ? null
               : () async {
-                  final dir = await AppScope.dialogsOf(context).chooseDirectory();
+                  final dialogs = AppScope.dialogsOf(context);
+                  final dir = await dialogs.chooseDirectory();
                   if (dir == null) return;
                   setState(() => _busy = true);
                   final pages = _allPages ? [for (var i = 0; i < s.pageCount; i++) i] : [s.currentPage];
                   final r = await s.exportResults(dir, pages, intermediates: _intermediates, overlays: _overlays);
+                  try {
+                    // Android: copies the export to the folder chosen in the system dialog.
+                    await dialogs.finishSave(dir);
+                  } on FileSystemException catch (e) {
+                    r.add('Export could not be copied to the chosen folder: ${e.message}');
+                  }
                   if (mounted) {
                     setState(() {
                       _busy = false;

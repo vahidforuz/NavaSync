@@ -88,6 +88,10 @@ std::vector<bool> layoutSystemStarts(const std::vector<std::string>& keys, const
 struct MusicXmlOptions {
   MusicXmlPolicy policy = MusicXmlPolicy::kDraft;
   std::string title = "NavaSync preview";
+  /// Step 21.5: composer credit (<creator type="composer">); empty = none.
+  std::string composer;
+  /// Step 21.5: print the "Staff N" part names (off for clean exports).
+  bool part_names = true;
   /// Largest divisions per quarter note accepted (events needing more are omitted).
   std::int64_t max_divisions = 1'000'000;
   /// Colour of provisional notes in draft mode ("" = none).

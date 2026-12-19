@@ -43,6 +43,8 @@ std::string optionsJson(const RenderOptions& o) {
     << ",\"breaks\":\"" << o.breaks << "\",\"svgBoundingBoxes\":true,\"svgViewBox\":true,\"xmlIdSeed\":1";
   // Smart breaks with threshold 0: every encoded system break is used.
   if (o.breaks == "smart") j << ",\"breaksSmartSb\":0.0";
+  if (!o.header.empty()) j << ",\"header\":\"" << o.header << "\"";
+  if (!o.footer.empty()) j << ",\"footer\":\"" << o.footer << "\"";
   if (o.spacing_staff) j << ",\"spacingStaff\":" << *o.spacing_staff;
   if (o.spacing_system) j << ",\"spacingSystem\":" << *o.spacing_system;
   j << "}";
