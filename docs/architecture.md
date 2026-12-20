@@ -480,3 +480,9 @@ The C++ engine remains authoritative for all musical events and MusicXML. Annota
 The Flutter canvas overlays imported image pages and Verovio SVG pages without modifying the underlying documents. Page anchors use normalized page coordinates. Measure anchors use existing `p<source page>:<measure ID>` keys and the rendered `StaffSlot` geometry. Note anchors use existing stable source symbol IDs and `RenderedScore.entries` boxes. Original, processed recognition and digital coordinate spaces remain separate. Unresolved anchors stay in the project. Annotation undo/redo is a separate in-memory journal from native correction and score layout history. No FFI call occurs per pointer event.
 
 Digital SVG annotations are added to separate exported SVG files after the native export. The native MusicXML and clean SVG remain untouched. Imported image and PDF pages can be exported as PNG with annotations through the existing view PNG export. See `docs/STEP_16_8_SCORE_ANNOTATIONS.md` for status and limitations.
+
+## Microphone pitch detection (step 23)
+
+Audio is a separate module: the static library `navasync_audio` (`core/include/navasync/audio/`, `core/src/audio/`). It has no OpenCV dependency and shares no state with OMR, rendering or the metronome.
+
+The pipeline runs a capture backend (AAudio on Android, PulseAudio on Linux and WSLg, both loaded at runtime) on a worker thread, then a bounded queue, then an analysis thread. There, `PitchDetector` applies conditioning, gating, YIN or MPM through the `PitchAlgorithm` interface, octave correction, smoothing and stability classification. A `NoteTracker` then builds note events. The `ns_pitch_*` C ABI (ABI 13) exposes bounded frame and event queues, which Dart polls at 30 Hz for the Pitch Detection Lab (`app/lib/src/pitch/`, `app/lib/src/ui/pitch_lab/`). Raw audio is never persisted. The pipeline ends at note events, which a later score-following step can consume. See `docs/STEP_23_PITCH_DETECTION.md`.

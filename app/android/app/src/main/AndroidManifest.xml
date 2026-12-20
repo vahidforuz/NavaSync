@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Pitch Detection Lab (step 23): microphone audio is analysed on the
+         device only, while the user listens; it is never stored or sent. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
         android:label="NavaSync"
         android:name="${applicationName}"

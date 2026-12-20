@@ -21,6 +21,7 @@ import 'design/components.dart';
 import 'design/tokens.dart';
 import 'digital_score.dart' show generateDigitalScore;
 import 'parameters_dialog.dart';
+import 'pitch_lab/pitch_lab_screen.dart' show pushPitchLab;
 import 'responsive/form_factor.dart';
 import 'responsive/panel_sheets.dart';
 import 'score_editor_ui.dart' show showScoreLayoutPanel;
@@ -240,6 +241,7 @@ List<AppMenuCategory> appMenuCategories(
   VoidCallback? onOverlays,
 }) {
   final s = AppScope.of(context);
+  final navigator = Navigator.of(context);
   final doc = s.hasDocument;
   final idle = !s.running;
   final docIdle = doc && idle;
@@ -664,6 +666,12 @@ List<AppMenuCategory> appMenuCategories(
           shift: true,
         ),
         closesMenu: false,
+      ),
+      AppMenuAction(
+        'Pitch Detection Lab',
+        () => pushPitchLab(navigator),
+        icon: Icons.graphic_eq_rounded,
+        key: const ValueKey('menu-pitch-lab'),
       ),
       const AppMenuDivider(),
       AppMenuAction('Clear log', s.clearLog, icon: Icons.delete_sweep_outlined),

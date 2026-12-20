@@ -11,6 +11,16 @@ The script installs into `third_party/` (git-ignored) without root access.
 | Verovio | 6.4.1 (shared library, MusicXML input only; fonts in `share/verovio`) | notation rendering of the MusicXML preview (step 16.5.2) | LGPL-3.0-or-later |
 | CMake / Ninja | 3.31.6 / 1.11.1.4 (pip, only if no CMake ≥ 3.24) | build | BSD-3-Clause / Apache-2.0 |
 
+Step 23 (microphone pitch detection) adds **no new dependency**. YIN, MPM and
+the FFT are implemented in `core/src/audio/`. Audio capture loads system
+libraries at runtime with `dlopen`: AAudio (`libaaudio.so`, Android NDK
+system library) and PulseAudio (`libpulse-simple.so.0` / `libpulse.so.0`,
+LGPL-2.1+, system library, not distributed). The Android microphone
+permission uses only the platform SDK. Spotify Basic Pitch (Apache-2.0) was
+evaluated with a separate developer-only Python environment
+(`tools/basic_pitch_eval.py`) and is **not** a dependency; see
+`docs/step23/basic_pitch_investigation.md`.
+
 ## Why PDFium
 
 * Same renderer as Chrome and Android's `PdfRenderer`: high fidelity on

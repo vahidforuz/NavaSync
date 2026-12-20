@@ -44,7 +44,7 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 12 /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 13 /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
                              5: ledger lines and extended staff geometry (stage 13);
                              6: pitch and octave interpretation (stage 14);
@@ -54,7 +54,8 @@ extern "C" {
                              10: musical editing of the digital score (step 16.6; additive);
                              11: metronome quarter-note clock, pause/resume,
                                  and score follow plan;
-                             12: PDF export (step 21.5; additive) */
+                             12: PDF export (step 21.5; additive);
+                             13: microphone pitch detection (step 23; additive) */
 
 typedef int32_t ns_status;
 
@@ -680,6 +681,184 @@ NS_API int32_t ns_pdf_file_page_count(const char* path);
 /* Renders page (0-based) of a PDF file for preview: RGBA, the larger side
    max_dimension pixels (16..8192), white background. Free with ns_image_free. */
 NS_API ns_status ns_pdf_render_file_page(const char* path, int32_t page, int32_t max_dimension, ns_image* out);
+
+/* --- microphone pitch detection (step 23) ------------------------------------
+ *
+ * A pitch detector analyses mono PCM, either captured from the microphone on
+ * the engine's own threads (ns_pitch_start / ns_pitch_stop) or submitted by
+ * the caller (ns_pitch_submit: files, tests). It produces frame estimates
+ * and, separately, aggregated note events (experimental onset/offset). The
+ * caller polls them; queues are bounded (oldest dropped and counted).
+ *
+ * Threads: microphone blocks are read on a capture thread and analysed on an
+ * analysis thread; a bounded block queue joins them (overflow drops the
+ * oldest block and counts an overrun). All ns_pitch_* calls on one handle
+ * may come from any thread; ns_pitch_destroy() must not race with them.
+ * Handles are validated like sessions (null / unknown / destroyed handles
+ * are rejected with NS_ERR_INVALID_ARGUMENT or a neutral value).
+ *
+ * Privacy: audio is processed in memory only; no audio is stored or sent.
+ * Capture backends (loaded at run time): PulseAudio on Linux, AAudio on
+ * Android 8+ (the app must hold RECORD_AUDIO). Elsewhere ns_pitch_start()
+ * returns NS_ERR_UNSUPPORTED.
+ */
+typedef struct ns_pitch_detector ns_pitch_detector; /* opaque */
+
+enum { NS_PITCH_YIN = 0, NS_PITCH_MPM = 1 };
+/* Frame status. */
+enum {
+  NS_PITCH_SILENCE = 0,
+  NS_PITCH_NOISE = 1,
+  NS_PITCH_LOW_CONFIDENCE = 2,
+  NS_PITCH_UNSTABLE = 3,
+  NS_PITCH_STABLE = 4
+};
+/* Capture status. */
+enum {
+  NS_CAPTURE_IDLE = 0,
+  NS_CAPTURE_RUNNING = 1,
+  NS_CAPTURE_INTERRUPTED = 2, /* the stream failed or the device went away */
+  NS_CAPTURE_ERROR = 3,       /* the stream could not be opened */
+  NS_CAPTURE_UNSUPPORTED = 4
+};
+
+typedef struct ns_pitch_config {
+  int32_t algorithm;          /* NS_PITCH_YIN / NS_PITCH_MPM */
+  int32_t sample_rate;        /* requested capture rate, or rate of submitted samples */
+  int32_t window_size;        /* samples; 0 = automatic from min_frequency_hz */
+  int32_t hop_size;           /* samples; 0 = automatic (window / 4) */
+  int32_t capture_block;      /* frames per microphone read (64..8192) */
+  int32_t smoothing_frames;   /* median smoothing, 1..9 */
+  int32_t stability_frames;   /* 1..16 */
+  int32_t prefer_flats;       /* note names with flats */
+  int32_t unprocessed_input;  /* ask for input without AGC / noise suppression */
+  int32_t reserved;
+  double min_frequency_hz;
+  double max_frequency_hz;
+  double reference_a4;
+  double silence_threshold_db; /* RMS dBFS */
+  double noise_margin_db;
+  double confidence_threshold; /* 0..1 */
+  double stability_cents;
+  double min_note_ms;
+  double release_ms;
+  double reattack_db;
+} ns_pitch_config;
+
+typedef struct ns_pitch_frame {
+  int64_t index;
+  double timestamp_ms;      /* centre of the analysis window, ms since the stream start */
+  double frequency_hz;      /* smoothed; 0 when unvoiced */
+  double raw_frequency_hz;  /* algorithm output; 0 when not analysed */
+  double cents;
+  double confidence;
+  double level_db;
+  double peak;
+  double noise_floor_db;
+  double processing_ms;
+  double latency_ms;        /* estimated capture-to-result latency; -1 unknown */
+  int32_t status;           /* NS_PITCH_SILENCE .. NS_PITCH_STABLE */
+  int32_t voiced;
+  int32_t midi;             /* -1 when unvoiced */
+  int32_t octave;
+  int32_t clipped;
+  int32_t octave_corrected;
+  int32_t algorithm;
+  int32_t reserved;
+  char note_name[8];        /* "A4", "C#5"; "" when unvoiced */
+} ns_pitch_frame;
+
+typedef struct ns_pitch_note_event {
+  int64_t id;
+  double onset_ms;
+  double offset_ms;
+  double duration_ms;
+  double average_frequency_hz;
+  double average_confidence;
+  double average_cents;
+  double stability_cents;   /* standard deviation of the frames' cents */
+  double peak_level_db;
+  int32_t midi;
+  int32_t octave;
+  int32_t frame_count;
+  int32_t reattack;
+  int32_t open;             /* still sounding (ns_pitch_current_note) */
+  int32_t reserved;
+  char note_name[8];
+} ns_pitch_note_event;
+
+typedef struct ns_pitch_state {
+  int32_t listening;
+  int32_t capture_status;   /* NS_CAPTURE_* */
+  int32_t algorithm;
+  int32_t window_size;
+  int32_t hop_size;
+  int32_t sample_rate;      /* effective analysis rate */
+  int64_t frames;
+  int64_t voiced_frames;
+  int64_t stable_frames;
+  int64_t note_events;
+  int64_t octave_corrections;
+  int64_t overruns;         /* microphone blocks dropped: analysis too slow */
+  int64_t dropped_results;  /* frames / events dropped: not polled in time */
+  int64_t invalid_samples;
+  int64_t clipped_frames;
+  double elapsed_ms;
+  double average_processing_ms;
+  double max_processing_ms;
+  double capture_latency_ms; /* input buffering reported by the platform; -1 unknown */
+  double level_db;
+  double noise_floor_db;
+  double cpu_load;          /* analysis time / audio time */
+} ns_pitch_state;
+
+NS_API void ns_pitch_default_config(ns_pitch_config* out);
+NS_API ns_pitch_detector* ns_pitch_create(void);
+/* Stops capture, joins the threads and frees the handle; a second call is a no-op. */
+NS_API void ns_pitch_destroy(ns_pitch_detector* detector);
+/* Validates and applies a configuration (resets the analysis; capture
+   settings take effect at the next start). NS_ERR_INVALID_ARGUMENT with the
+   reason in ns_last_error() when invalid. */
+NS_API ns_status ns_pitch_configure(ns_pitch_detector* detector, const ns_pitch_config* config);
+NS_API ns_status ns_pitch_get_config(ns_pitch_detector* detector, ns_pitch_config* out);
+/* Input device for the next start: an id from ns_pitch_input_devices_json()
+   (Linux) or an Android AudioDeviceInfo id; NULL or "" = system default. */
+NS_API ns_status ns_pitch_set_input_device(ns_pitch_detector* detector, const char* device_id);
+/* 1 when this build has a microphone backend for the platform. */
+NS_API int32_t ns_pitch_capture_supported(void);
+/* JSON (caller frees): {"backend": "pulseaudio", "devices": [{"id","name","default"}]}. */
+NS_API char* ns_pitch_input_devices_json(void);
+/* JSON array (caller frees) of {"id","key","name","description","realtime","polyphonic"}. */
+NS_API char* ns_pitch_algorithms_json(void);
+/* Opens the microphone and starts the capture and analysis threads.
+   NS_ERR_UNSUPPORTED without a backend, NS_ERR_IO when the device cannot be
+   opened (no permission, no device), NS_ERR_STATE when already listening. */
+NS_API ns_status ns_pitch_start(ns_pitch_detector* detector);
+/* Stops listening and releases the microphone (blocks until the threads end). */
+NS_API void ns_pitch_stop(ns_pitch_detector* detector);
+/* Clears analysis history, queued results and statistics. */
+NS_API ns_status ns_pitch_reset(ns_pitch_detector* detector);
+/* Analyses samples synchronously (not while listening: NS_ERR_STATE).
+   timestamp_ns: steady-clock capture time of the first sample, or -1. */
+NS_API ns_status ns_pitch_submit(ns_pitch_detector* detector, const float* samples, int32_t count, int64_t timestamp_ns);
+/* Ends a sounding note (end of submitted audio). */
+NS_API ns_status ns_pitch_finish(ns_pitch_detector* detector);
+/* Moves up to `capacity` queued results into `out`, oldest first; returns
+   the number written, -1 for an invalid handle or arguments. */
+NS_API int32_t ns_pitch_read_frames(ns_pitch_detector* detector, ns_pitch_frame* out, int32_t capacity);
+NS_API int32_t ns_pitch_read_events(ns_pitch_detector* detector, ns_pitch_note_event* out, int32_t capacity);
+/* 1 and the sounding note in *out, 0 when none, -1 on error. */
+NS_API int32_t ns_pitch_current_note(ns_pitch_detector* detector, ns_pitch_note_event* out);
+/* The newest `count` analysed samples (oldest first, zero padded); returns count or -1. */
+NS_API int32_t ns_pitch_read_waveform(ns_pitch_detector* detector, float* out, int32_t count);
+NS_API ns_status ns_pitch_get_state(ns_pitch_detector* detector, ns_pitch_state* out);
+/* Diagnostics as JSON (caller frees): configuration, statistics, capture
+   backend and input path, last capture error. */
+NS_API char* ns_pitch_diagnostics_json(ns_pitch_detector* detector);
+/* Musical description of a frequency (fills frequency_hz, midi, octave,
+   cents, note_name; voiced = 0 when the frequency is not positive). */
+NS_API ns_status ns_pitch_describe_frequency(double frequency_hz, double reference_a4, int32_t prefer_flats,
+                                             ns_pitch_frame* out);
 
 #ifdef __cplusplus
 }

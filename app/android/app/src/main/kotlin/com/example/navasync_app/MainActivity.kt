@@ -13,11 +13,20 @@ import java.util.zip.ZipInputStream
 
 class MainActivity : FlutterActivity() {
     private val storage by lazy { AndroidStorage(this) }
+    private val microphone by lazy { MicrophoneAccess(this) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AndroidStorage.CHANNEL)
             .setMethodCallHandler(storage)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MicrophoneAccess.CHANNEL)
+            .setMethodCallHandler(microphone)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (!microphone.onRequestPermissionsResult(requestCode)) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
     }
 
     @Deprecated("Activity result API of FlutterActivity")

@@ -20,6 +20,7 @@ import 'app_scope.dart';
 import 'design/components.dart';
 import 'design/tokens.dart';
 import 'digital_score.dart' show GenerateScoreButton;
+import 'pitch_lab/pitch_lab_screen.dart' show openPitchLab;
 
 /// How much of the toolbar fits.
 enum ToolbarTier {
@@ -501,6 +502,13 @@ class _MainActions extends StatelessWidget {
             accent: ModeAccent.practice,
             onPressed: m.stop,
           ),
+        ToolbarIconButton(
+          key: const ValueKey('tb-pitch-lab'),
+          icon: Icons.graphic_eq_rounded,
+          tooltip: 'Pitch Detection Lab',
+          accent: ModeAccent.practice,
+          onPressed: () => openPitchLab(context),
+        ),
         const _Separator(),
         PanelToggleButton(
           key: const ValueKey('tb-left-panel'),

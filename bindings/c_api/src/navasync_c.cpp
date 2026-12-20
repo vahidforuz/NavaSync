@@ -23,6 +23,7 @@
 #include "navasync/io/json_writer.hpp"
 #include "navasync/notation/pdf_writer.hpp"
 #include "session.hpp"
+#include "last_error.hpp"
 
 using navasync::ErrorCode;
 using navasync::capi::Session;
@@ -767,3 +768,12 @@ char* ns_session_assist(ns_session* session, int32_t page, const char* request_j
 }
 
 }  // extern "C"
+
+namespace navasync::capi {
+void setLastError(const std::string& message) noexcept {
+  try {
+    g_last_error = message;
+  } catch (...) {
+  }
+}
+}  // namespace navasync::capi

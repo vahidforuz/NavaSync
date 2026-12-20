@@ -1,0 +1,33 @@
+{
+  "measured": "2026-12-20, i7-8565U, WSL2, CPU only, tools/basic_pitch_eval.py",
+  "basic_pitch_version": "0.4.0",
+  "tensorflow": "2.15.0",
+  "model": "nmp.tflite",
+  "model_bytes": 204448,
+  "import_s": 5.055,
+  "model_load_s": 0.002,
+  "window_samples": 43844,
+  "window_ms_audio": 1988.4,
+  "invoke_ms_median_1thread": 106.15,
+  "invoke_ms_p90_1thread": 112.54,
+  "rss_kb_start": 34372,
+  "rss_kb_after_import": 633776,
+  "rss_kb_after_model": 636724,
+  "rss_kb_peak": 889148,
+  "files": 91,
+  "audio_s": 219.7,
+  "predict_s_total": 10.26,
+  "real_time_factor": 0.0467,
+  "reference_notes": 373,
+  "detected_notes": 612,
+  "matched": 373,
+  "recall": 1.0,
+  "precision": 0.6095,
+  "median_onset_error_ms": -3.9,
+  "median_abs_onset_error_ms": 8.0,
+  "per_dataset": {
+    "harmonic": {"reference": 61, "detected": 133, "matched": 61},
+    "melodies": {"reference": 288, "detected": 425, "matched": 288},
+    "repeated": {"reference": 24, "detected": 54, "matched": 24}
+  }
+}

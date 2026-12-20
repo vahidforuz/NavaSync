@@ -18,6 +18,7 @@ import '../app_scope.dart';
 import '../design/components.dart';
 import '../design/tokens.dart';
 import '../parameters_dialog.dart';
+import '../pitch_lab/pitch_lab_screen.dart' show openPitchLab;
 import '../practice/practice_bar.dart';
 import '../responsive/form_factor.dart';
 import '../workspace.dart' show showAboutNavaSync, showShortcutsDialog;
@@ -322,7 +323,53 @@ class _HomeTab extends StatelessWidget {
             ],
           ),
         ),
+        const SizedBox(height: NavaSpace.md),
+        const PitchLabCard(),
       ],
+    );
+  }
+}
+
+/// Opens the Pitch Detection Lab (no score needed).
+class PitchLabCard extends StatelessWidget {
+  const PitchLabCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return NavaCard(
+      key: const ValueKey('home-pitch-lab-card'),
+      onTap: () => openPitchLab(context),
+      semanticsLabel: 'Open the Pitch Detection Lab',
+      child: Row(
+        children: [
+          const IconBadge(
+            icon: Icons.graphic_eq_rounded,
+            accent: ModeAccent.edit,
+            size: 52,
+          ),
+          const SizedBox(width: NavaSpace.lg),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Pitch Detection Lab', style: theme.textTheme.titleMedium),
+                Text(
+                  'Play or sing a note: see its name, frequency and tuning '
+                  'live from the microphone.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            Icons.chevron_right_rounded,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -979,7 +1026,19 @@ class _PracticeTab extends StatelessWidget {
             NavaSpace.xl,
             0,
           ),
-          child: Text('Practice', style: theme.textTheme.headlineMedium),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('Practice', style: theme.textTheme.headlineMedium),
+              ),
+              TextButton.icon(
+                key: const ValueKey('practice-pitch-lab'),
+                onPressed: () => openPitchLab(context),
+                icon: const Icon(Icons.graphic_eq_rounded),
+                label: const Text('Pitch Lab'),
+              ),
+            ],
+          ),
         ),
         Expanded(child: PracticeConsole(metronome: state.metronome)),
       ],

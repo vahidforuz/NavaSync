@@ -93,3 +93,21 @@ if(NAVASYNC_WITH_VEROVIO)
     target_compile_definitions(navasync_core PRIVATE NAVASYNC_VEROVIO_DATA_DIR="${VEROVIO_DATA_DIR}")
   endif()
 endif()
+
+# Step 23: microphone pitch detection. A separate library without OpenCV or
+# any other dependency, so that audio processing stays independent of OMR,
+# rendering and the user interface. Capture backends are loaded at run time.
+find_package(Threads REQUIRED)
+add_library(navasync_audio STATIC
+  src/audio/music_math.cpp
+  src/audio/fft.cpp
+  src/audio/pitch_algorithms.cpp
+  src/audio/pitch_detector.cpp
+  src/audio/audio_capture.cpp
+)
+add_library(NavaSync::audio ALIAS navasync_audio)
+target_include_directories(navasync_audio
+  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(navasync_audio PUBLIC cxx_std_20)
+target_link_libraries(navasync_audio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} PRIVATE navasync_warnings)
