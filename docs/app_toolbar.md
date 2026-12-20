@@ -85,7 +85,7 @@ The shortcuts themselves are still bound in `buildShortcuts`
 | View › Zoom in / out, Fit page / width | Toolbar zoom % menu and Fit buttons; ⋮ › View; same shortcuts |
 | View › Left, Right, Bottom panel | Toolbar panel toggles; ⋮ › View (Bottom is now "Diagnostics panel") |
 | View › Theme | ⋮ › Settings › Theme |
-| Recognition › Run all stages, page / all (F5 / Shift+F5) | Toolbar **Recognize** (page); ⋮ › Recognition |
+| Recognition › Run all stages, page / all (F5 / Shift+F5) | Recognition toolbar above the score: **Run Current Page** / **Run All Pages** (see responsive_ui.md); toolbar **Recognize** (page); ⋮ › Recognition |
 | Recognition › Run up to stage, Run selected stage, Re-run selected stage | ⋮ › Recognition |
 | Recognition › Reset results (page / all), Parameters… | ⋮ › Recognition |
 | Recognition › Stop (Esc) | Toolbar **Stop** while running; ⋮ › Recognition |

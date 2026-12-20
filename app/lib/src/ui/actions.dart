@@ -223,17 +223,102 @@ class AppCommands {
     await s.closeDocument();
   }
 
-  Future<void> runAll() async {
-    if (!s.hasDocument || s.running) return;
-    await s.runAllPages();
-  }
+  /// Every stage on every page (Shift+F5, menus): the toolbar's Run All
+  /// Pages, with the same checks, warning and feedback.
+  Future<void> runAll() => recognize(RecognitionScope.allPages);
 
-  Future<void> runPage() async {
-    if (!s.hasDocument || s.running) return;
-    await s.runCurrentPage(Stage.last, RunMode.upTo);
-  }
+  /// Every stage on the current page (F5, menus): Run Current Page.
+  Future<void> runPage() => recognize(RecognitionScope.currentPage);
 
   void stop() => s.cancelRun();
+
+  /// The recognition toolbar's commands: the same runs as [runPage] and
+  /// [runAll] (every stage up to the last one), with a warning before pages
+  /// holding manual corrections are processed again, and feedback when the
+  /// run ends. [onDetails] opens the messages (Details action of an error).
+  Future<void> recognize(
+    RecognitionScope scope, {
+    VoidCallback? onDetails,
+  }) async {
+    // Captured now: the toolbar that started the run may be gone when the
+    // run ends (e.g. full-screen reading hides it).
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final colors = Theme.of(context).colorScheme;
+    void tell(String text, {bool error = false}) {
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(text),
+          backgroundColor: error ? colors.error : null,
+          duration: Duration(seconds: error ? 8 : 3),
+          action: error && onDetails != null
+              ? SnackBarAction(
+                  label: 'Details',
+                  textColor: colors.onError,
+                  onPressed: onDetails,
+                )
+              : null,
+        ),
+      );
+    }
+
+    final state = s;
+    final model = state.recognitionToolbar;
+    final blocked = model.blockedReason;
+    if (blocked != null) return tell(blocked);
+    if (scope == RecognitionScope.allPages && model.singlePage) {
+      return tell('This document has a single page: use Run Current Page.');
+    }
+    final pages = model.pagesToRun(scope);
+    if (pages.isEmpty) return tell(model.nothingToDo(scope));
+    final corrected = [
+      for (final p in pages)
+        if (state.pageHasCorrections(p)) p,
+    ];
+    if (corrected.isNotEmpty) {
+      if (!context.mounted) return;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          key: const ValueKey('rerecognize-dialog'),
+          icon: const Icon(Icons.warning_amber_rounded),
+          title: const Text('Recognize corrected pages again?'),
+          content: Text(reRecognitionWarning(corrected)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('rerecognize-confirm'),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Recognize'),
+            ),
+          ],
+        ),
+      );
+      if (go != true) return;
+      // The state may have changed while the dialog was open.
+      if (state.recognitionToolbar.blockedReason != null) {
+        return tell(state.recognitionToolbar.blockedReason!);
+      }
+    }
+    final page = state.currentPage;
+    final count = state.pageCount;
+    if (scope == RecognitionScope.currentPage) {
+      await state.runCurrentPage(Stage.last, RunMode.upTo);
+    } else {
+      await state.runAllPages();
+    }
+    final f = recognitionFeedback(
+      scope: scope,
+      page: page,
+      pageCount: count,
+      outcome: state.lastRunOutcome,
+      failures: state.lastRunFailures,
+    );
+    tell(f.text, error: f.error);
+  }
 
   Future<void> exportResults() async {
     if (!s.hasDocument) return;

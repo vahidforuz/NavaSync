@@ -29,6 +29,7 @@ import '../home/home_screen.dart' show HomeScreen;
 import '../left_sidebar.dart';
 import '../mode_selector.dart';
 import '../practice/practice_bar.dart';
+import '../recognition_toolbar.dart';
 import '../right_sidebar.dart';
 import 'form_factor.dart';
 import 'panel_sheets.dart';
@@ -562,7 +563,16 @@ class _ScoreArea extends StatelessWidget {
           };
     return Column(
       children: [
-        if (s.running) _RunStrip(state: s),
+        // Run Current Page / Run All Pages above the score; while a run is
+        // in progress it shows its progress and Stop (also in full screen).
+        if (!focus || s.running)
+          RecognitionToolbar(
+            showStop: true,
+            onDetails: () => openRecognitionWorkspace(
+              context,
+              tab: RecognitionTab.messages,
+            ),
+          ),
         if (s.correcting && s.hasDocument && !focus) ...[
           const CorrectionToolbar(),
           const Divider(height: 1),
@@ -1189,65 +1199,6 @@ class _InlinePanel extends StatelessWidget {
 // =============================================================================
 // Small pieces
 // =============================================================================
-
-/// A recognition is running: a thin progress line and what is happening,
-/// tappable for the Recognition workspace.
-class _RunStrip extends StatelessWidget {
-  const _RunStrip({required this.state});
-  final AppState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = state;
-    final theme = Theme.of(context);
-    final text =
-        '${s.activeRun?.description ?? 'Recognition'}'
-        '${s.runStage != null ? ' · ${s.runStage!.label}' : ''}'
-        '${s.runPage != null ? ' (page ${s.runPage! + 1})' : ''}';
-    return Material(
-      color: ModeAccent.read.container(context),
-      child: InkWell(
-        onTap: () =>
-            openRecognitionWorkspace(context, tab: RecognitionTab.messages),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            LinearProgressIndicator(
-              minHeight: 3,
-              value: s.runStagesPlanned > 0
-                  ? s.runStagesDone / s.runStagesPlanned
-                  : null,
-            ),
-            SizedBox(
-              height: 44,
-              child: Row(
-                children: [
-                  const SizedBox(width: 12),
-                  Icon(
-                    Icons.auto_awesome_rounded,
-                    size: 18,
-                    color: ModeAccent.read.foreground(context),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      text,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelLarge,
-                    ),
-                  ),
-                  TextButton(onPressed: s.cancelRun, child: const Text('Stop')),
-                  const SizedBox(width: 4),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 /// Full-screen reading: page turns and the way out.
 class _FocusControls extends StatelessWidget {

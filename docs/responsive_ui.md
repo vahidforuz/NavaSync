@@ -93,6 +93,20 @@ touch: the bottom bar):
   selector is hidden and buttons get 48 dp targets. The existing "finger
   pans, stylus or mouse draws" option separates stylus and finger.
 
+## Recognition toolbar (Run Current Page / Run All Pages)
+
+A slim toolbar directly above the score (`app/lib/src/ui/recognition_toolbar.dart`) holds the two main recognition commands from the moment a PDF or an image is open. Nothing runs automatically on import: opening loads the page (the Import stage) only.
+
+* **Run Current Page** (scan icon, filled indigo) and **Run All Pages** (multiple-pages icon, tonal sky blue). Both colours come from `ModeAccent`, with the deep tones in the light theme and the light tones in the dark one.
+* **Where it sits.** Desktop: at the top of the score column, under the application toolbar. It stays when the left, right or bottom panels are collapsed. Tablet and phone: at the top of the score area, under the top bar, in every mode. It is hidden in full-screen reading, except while a run is in progress.
+* **Layout.** Desktop: dense buttons (36 px) with icons and full labels, and the page status on the right ("Page 2 recognized · 3 of 10 pages done"). Tablet: 48 px touch targets, with the status shown when there is room. Phone: two 48 px buttons on one row without the status. When the measured labels do not fit (very narrow screens or large text), the buttons are stacked full width instead of being clipped. The rule is `RecognitionToolbarLayout.of`.
+* **Commands.** The buttons call `AppCommands.recognize`. F5 / Shift+F5, the menu entries and the Recognition workspace cards go through the same flow. It runs the existing `AppState.runCurrentPage(Stage.last, RunMode.upTo)` / `runAllPages()`, with no separate recognition logic.
+* **States.** Both buttons are disabled when there is no document, while one is opening, while a run is in progress, or while the digital score is being generated or a correction applied. Run All Pages is disabled for single-page documents (images). Pressing a button for a page that is already fully recognized only says so.
+* **Progress and feedback.** A progress line under the bar shows "Recognizing page 3 of 10 · Noteheads". On narrow screens the progress text and **Stop** replace the disabled buttons during the run; tap the text for the Recognition messages. When the run ends, a message says whether it succeeded, was stopped or failed. A failure message has a **Details** action, which opens the diagnostics panel on desktop and the Recognition messages on touch.
+* **Manual corrections.** Before re-running pages that have manual corrections or note edits (a correction set), a dialog lists them and asks for confirmation. The engine keeps corrections and reconciles them with the new result. A correction it cannot place reliably is listed for review.
+
+Tests: `app/test/recognition_toolbar_test.dart`. These are pure rules plus the real engine on an image and on a multi-page PDF; no widgets are pumped.
+
 ## Known limitations
 
 - Full-screen reading hides the application chrome. It does not switch the

@@ -27,12 +27,14 @@ import 'annotations.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
 import 'correction.dart';
+import 'recognition_toolbar_model.dart';
 import 'log.dart';
 import 'preview_controller.dart';
 import 'recent_documents.dart';
 import 'score_editor.dart';
 
 export '../models/music_edit.dart';
+export 'recognition_toolbar_model.dart';
 export '../models/page_navigation.dart';
 export '../models/staff_lines.dart';
 export 'preview_controller.dart';
@@ -43,6 +45,7 @@ part 'signature_ops.dart';
 part 'signature_view.dart';
 part 'preview_ops.dart';
 part 'music_edit_ops.dart';
+part 'recognition_ops.dart';
 
 const String kAppVersion = '0.1.0';
 
@@ -312,6 +315,11 @@ class AppState extends ChangeNotifier {
   Timer? _poll;
   String? lastRunSummary;
 
+  /// How the last finished run ended, and how many of its pages failed
+  /// (feedback of the recognition toolbar).
+  RunOutcome? lastRunOutcome;
+  int lastRunFailures = 0;
+
   bool get running => activeRun != null;
 
   // --- parameters -------------------------------------------------------------
@@ -452,6 +460,8 @@ class AppState extends ChangeNotifier {
     pageCount = 0;
     currentPage = 0;
     lastRunSummary = null;
+    lastRunOutcome = null;
+    lastRunFailures = 0;
   }
 
   Future<void> closeDocument() async {
@@ -784,6 +794,8 @@ class AppState extends ChangeNotifier {
     }
     runStagesDone = 0;
     lastRunSummary = null;
+    lastRunOutcome = null;
+    lastRunFailures = 0;
     addLog(LogLevel.info, 'app', '${plan.description}: started');
     var completedBefore = 0;
     void poll() {
@@ -853,6 +865,12 @@ class AppState extends ChangeNotifier {
           : failures > 0
           ? 'finished with $failures failed page${failures == 1 ? '' : 's'}'
           : 'completed';
+      lastRunOutcome = cancelRequested
+          ? RunOutcome.cancelled
+          : failures > 0 || !ok
+          ? RunOutcome.failed
+          : RunOutcome.completed;
+      lastRunFailures = failures;
       lastRunSummary =
           '${plan.description}: $outcome in ${(elapsed.inMilliseconds / 1000).toStringAsFixed(2)} s';
       addLog(

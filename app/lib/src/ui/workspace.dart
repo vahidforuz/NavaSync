@@ -19,6 +19,7 @@ import 'correction_toolbar.dart';
 import 'home/recent_tracker.dart';
 import 'left_sidebar.dart';
 import 'panel_header.dart';
+import 'recognition_toolbar.dart';
 import 'responsive/form_factor.dart';
 import 'responsive/responsive_scope.dart';
 import 'responsive/touch_workspace.dart';
@@ -373,6 +374,13 @@ class _Body extends StatelessWidget {
             Expanded(
               child: Column(
                 children: [
+                  // Run Current Page / Run All Pages, directly above the
+                  // score whatever the side panels do.
+                  RecognitionToolbar(
+                    onDetails: () {
+                      if (!s.bottomVisible) s.togglePanel(bottom: true);
+                    },
+                  ),
                   Expanded(child: score),
                   if (bottom) ...[
                     PanelSplitter(
