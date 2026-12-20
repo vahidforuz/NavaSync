@@ -196,6 +196,7 @@ class _BasicControls extends StatelessWidget {
             onChanged: m.setOperatingMode,
           ),
           if (m.followScore) _CursorStyleSelect(metronome: m),
+          if (m.followScore) _ValidationSelect(metronome: m),
           _BeatIndicators(metronome: m),
           _CompactIcon(
             tooltip: 'Decrease BPM',
@@ -394,10 +395,11 @@ class _SimpleStatus extends StatelessWidget {
     ];
     if (active.isEmpty && m.error == null) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
+    final hasDetails = m.followScore && m.followIssues.isNotEmpty;
     final text = Text(
       m.error ?? active.join(' · '),
       key: const ValueKey('metronome-status'),
-      maxLines: 1,
+      maxLines: m.error != null ? 2 : 1,
       overflow: TextOverflow.ellipsis,
       style: Theme.of(context).textTheme.labelSmall?.copyWith(
         color: m.error == null ? scheme.onSurfaceVariant : scheme.error,
@@ -406,14 +408,216 @@ class _SimpleStatus extends StatelessWidget {
     );
     // Every reason and warning of the follow-along timeline on hover / long press.
     final details = m.followScore ? _followDetailsText(m) : null;
+    final line = details == null ? text : Tooltip(message: details, child: text);
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 3),
       child: Align(
         alignment: Alignment.centerLeft,
-        child: details == null ? text : Tooltip(message: details, child: text),
+        child: !hasDetails
+            ? line
+            : Row(
+                children: [
+                  Expanded(child: line),
+                  TextButton.icon(
+                    key: const ValueKey('follow-issue-details'),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: const Size(0, 28),
+                    ),
+                    onPressed: () => showFollowIssueDetails(context, m),
+                    icon: const Icon(Icons.expand_more, size: 16),
+                    label: Text('Details (${m.followIssues.length})'),
+                  ),
+                ],
+              ),
       ),
     );
   }
+}
+
+/// Opens every Follow Score validation error and warning with its details:
+/// a bottom sheet on phones, a dialog on wider screens.
+Future<void> showFollowIssueDetails(
+  BuildContext context,
+  MetronomeController m,
+) {
+  final narrow = MediaQuery.sizeOf(context).width < 720;
+  final title = m.followErrorCount > 0
+      ? 'Why Follow Score cannot start'
+      : 'Follow Score warnings';
+  Widget body(BuildContext context) => FollowIssueList(metronome: m);
+  if (narrow) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * .75,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Flexible(child: body(context)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(width: 520, child: body(context)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The validation errors and warnings of Follow Score, each expandable to
+/// its page, staff, measure, expected and recognised duration and exact
+/// reason. Errors come first.
+class FollowIssueList extends StatelessWidget {
+  const FollowIssueList({
+    super.key,
+    required this.metronome,
+    this.shrinkWrap = false,
+  });
+  final MetronomeController metronome;
+
+  /// Lay out inside another scrollable (Advanced settings).
+  final bool shrinkWrap;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = metronome;
+    final scheme = Theme.of(context).colorScheme;
+    final issues = m.followIssues;
+    final mode = m.followValidation;
+    final header = [
+      if (m.error != null)
+        Text(
+          m.error!,
+          style: TextStyle(color: scheme.error, fontWeight: FontWeight.w600),
+        ),
+      if (m.followNotice != null)
+        Text(m.followNotice!, style: TextStyle(color: scheme.tertiary)),
+      Text(
+        mode == FollowValidation.strict
+            ? 'Strict validation: every incomplete or inconsistent measure blocks Follow Score. '
+                  'Flexible validation follows such measures best effort.'
+            : 'Flexible validation: affected measures are followed best effort, with estimated '
+                  'timing, measure by measure, or skipped. The score itself is not changed.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      const SizedBox(height: 4),
+    ];
+    final tiles = [
+      for (var i = 0; i < issues.length; i++)
+        _FollowIssueTile(issue: issues[i], error: i < m.followErrorCount),
+    ];
+    if (shrinkWrap) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [...header, ...tiles],
+      );
+    }
+    return ListView(
+      shrinkWrap: true,
+      children: [...header, ...tiles],
+    );
+  }
+}
+
+class _FollowIssueTile extends StatelessWidget {
+  const _FollowIssueTile({required this.issue, required this.error});
+  final FollowIssue issue;
+  final bool error;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final small = Theme.of(context).textTheme.bodySmall;
+    Widget row(String label, String value) => Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 150,
+            child: Text(
+              label,
+              style: small?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(child: SelectableText(value, style: small)),
+        ],
+      ),
+    );
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      dense: true,
+      leading: Icon(
+        error ? Icons.error_outline : Icons.warning_amber_outlined,
+        color: error ? scheme.error : scheme.tertiary,
+        size: 20,
+      ),
+      title: Text(
+        issue.location.isEmpty ? issue.exactReason : issue.location,
+        style: TextStyle(
+          color: error ? scheme.error : null,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      subtitle: Text(issue.message, maxLines: 2, overflow: TextOverflow.ellipsis),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      childrenPadding: const EdgeInsets.fromLTRB(36, 0, 0, 8),
+      children: [
+        if (issue.page != null) row('Page', '${issue.page}'),
+        if (issue.staff != null) row('Staff', '${issue.staff}'),
+        if (issue.measure != null) row('Measure', '${issue.measure}'),
+        if (issue.expected != null) row('Expected duration', issue.expected!),
+        if (issue.recognised != null)
+          row('Recognised duration', issue.recognised!),
+        row('Reason', issue.exactReason),
+      ],
+    );
+  }
+}
+
+/// Follow Score validation selector (Flexible / Strict).
+class _ValidationSelect extends StatelessWidget {
+  const _ValidationSelect({required this.metronome});
+  final MetronomeController metronome;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message:
+        'Flexible: draft scores are followed; uncertain measures are followed best effort, '
+        'estimated (labelled), measure by measure or skipped. '
+        'Strict: valid musical timing is required in every measure.',
+    child: _Select<FollowValidation>(
+      label: 'Validation',
+      value: metronome.followValidation,
+      width: 130,
+      options: [for (final v in FollowValidation.values) (v, v.label)],
+      onChanged: metronome.running ? null : metronome.setFollowValidation,
+    ),
+  );
 }
 
 /// Every advanced metronome setting (tempo and rhythm, sound and accents,
@@ -445,6 +649,15 @@ class MetronomeCursorStyleSelect extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       _CursorStyleSelect(metronome: metronome);
+}
+
+/// Follow Score validation selector (Flexible / Strict; Follow Score only).
+class MetronomeValidationSelect extends StatelessWidget {
+  const MetronomeValidationSelect({super.key, required this.metronome});
+  final MetronomeController metronome;
+
+  @override
+  Widget build(BuildContext context) => _ValidationSelect(metronome: metronome);
 }
 
 /// The time signatures offered in the quick selector.
@@ -644,6 +857,20 @@ class _AdvancedControls extends StatelessWidget {
                   ),
                 ),
               ),
+            if (m.followIssues.isNotEmpty)
+              SizedBox(
+                width: double.infinity,
+                child: ExpansionTile(
+                  key: const ValueKey('follow-issue-expansion'),
+                  tilePadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    '${m.followErrorCount > 0 ? 'Why Follow Score cannot start' : 'Validation warnings'}'
+                    ' (${m.followIssues.length})',
+                  ),
+                  children: [FollowIssueList(metronome: m, shrinkWrap: true)],
+                ),
+              ),
             _CompactIcon(
               tooltip: 'Previous measure',
               icon: Icons.skip_previous,
@@ -796,21 +1023,7 @@ class _AdvancedControls extends StatelessWidget {
               selected: m.followSound,
               onSelected: (v) => m.change((m) => m.followSound = v),
             ),
-            Tooltip(
-              message:
-                  'Off: measures with incomplete or uncertain rhythm are followed best effort from '
-                  'their time signature (labelled). On: such measures stop Follow Score from starting.',
-              child: FilterChip(
-                label: const Text('Strict timing'),
-                selected: m.strictTiming,
-                onSelected: m.running
-                    ? null
-                    : (v) {
-                        m.change((m) => m.strictTiming = v);
-                        if (m.followScore) m.prepareFollow();
-                      },
-              ),
-            ),
+            _ValidationSelect(metronome: m),
             FilterChip(
               label: const Text('Repeat measures'),
               selected: m.repeatMeasures,

@@ -34,6 +34,10 @@ class BeatFraction implements Comparable<BeatFraction> {
     numerator * other.denominator - other.numerator * denominator,
     denominator * other.denominator,
   );
+  BeatFraction operator *(BeatFraction other) => BeatFraction(
+    numerator * other.numerator,
+    denominator * other.denominator,
+  );
   @override
   int compareTo(BeatFraction other) =>
       (numerator * other.denominator).compareTo(other.numerator * denominator);
@@ -68,7 +72,12 @@ class FollowEvent {
     this.pitch,
     this.chordId,
     this.sourcePage = 0,
+    this.durationEstimated = false,
   });
+  /// The recognised duration is unavailable: [duration] is ignored and the
+  /// timeline estimates it (Flexible validation) from the next onset in the
+  /// same voice, or the end of the measure. Labelled; the score is unchanged.
+  final bool durationEstimated;
   /// Scanned page of the event (symbol ids are unique per scanned page only).
   final int sourcePage;
   /// Unique key of the event in a multi-page score: "sourcePage|id".
@@ -80,6 +89,92 @@ class FollowEvent {
   final bool isRest;
   final String? pitch, chordId;
   BeatFraction get end => onset + duration;
+}
+
+/// How Follow Score treats recognition problems.
+enum FollowValidation {
+  /// Default: draft scores are followed. Recognised timing is used where
+  /// available, estimated where possible (labelled), and measures or pages
+  /// that cannot be timed are followed measure by measure or skipped, with a
+  /// warning. The musical data is never modified.
+  flexible('Flexible'),
+
+  /// Valid musical timing is required: every incomplete or inconsistent
+  /// measure, and every page missing from the digital score, is an error.
+  strict('Strict');
+
+  const FollowValidation(this.label);
+  final String label;
+}
+
+/// Quarter-note length as text: "4 quarter notes", "3/2 quarter notes".
+String quarterNotes(BeatFraction length) =>
+    '$length quarter note${length == BeatFraction(1, 1) ? '' : 's'}';
+
+/// One validation problem of Follow Score, with every detail that is known
+/// (shown in the expandable details; [message] is the one-line form).
+class FollowIssue {
+  const FollowIssue(
+    this.message, {
+    this.reason,
+    this.page,
+    this.staff,
+    this.measure,
+    this.expected,
+    this.recognised,
+  });
+
+  /// One line, e.g. "Measure 4: incomplete rhythm ...; timed from 4/4".
+  final String message;
+
+  /// The exact reason without the location prefix (defaults to [message]).
+  final String? reason;
+
+  /// Scanned page and staff (1-based), and score measure number.
+  final int? page, staff, measure;
+
+  /// Expected and recognised durations of the measure, as text.
+  final String? expected, recognised;
+
+  String get exactReason => reason ?? message;
+
+  /// "Page 2 · Staff 1 · Measure 4" (only the known parts).
+  String get location => [
+    if (page != null) 'Page $page',
+    if (staff != null) 'Staff $staff',
+    if (measure != null) 'Measure $measure',
+  ].join(' · ');
+
+  /// Every known detail, one per line (plain text, e.g. for copying).
+  String get detailText => [
+    exactReason,
+    if (page != null) 'Page: $page',
+    if (staff != null) 'Staff: $staff',
+    if (measure != null) 'Measure: $measure',
+    if (expected != null) 'Expected duration: $expected',
+    if (recognised != null) 'Recognised duration: $recognised',
+  ].join('\n');
+
+  @override
+  String toString() => message;
+}
+
+/// Rhythm report of one staff of a measure (from the Step 16/17 durations).
+class FollowStaffRhythm {
+  const FollowStaffRhythm({
+    required this.sourcePage,
+    required this.staff,
+    required this.status,
+    this.capacity,
+    this.total,
+    this.timeSignature,
+  });
+
+  /// 0-based scanned page and staff index.
+  final int sourcePage, staff;
+  final String status;
+  final BeatFraction? capacity, total;
+  final String? timeSignature;
 }
 
 class FollowMeasureInput {
@@ -99,8 +194,15 @@ class FollowMeasureInput {
     required this.events,
     required this.sourceIds,
     this.warnings = const [],
+    this.issues = const [],
+    this.staffRhythms = const [],
     this.staffSpace = 0,
   });
+  /// Structured problems found while collecting the measure (in addition to
+  /// the plain [warnings]).
+  final List<FollowIssue> issues;
+  /// Rhythm of each staff of the measure (details of rhythm warnings).
+  final List<FollowStaffRhythm> staffRhythms;
   /// Distance between two staff lines in page units (0: unknown); the
   /// vertical bar reaches this far above and below the system.
   final double staffSpace;
@@ -116,6 +218,21 @@ class FollowMeasureInput {
   final List<String> sourceIds;
 }
 
+/// Where the timing of a followed measure comes from.
+enum FollowTiming {
+  /// Recognised durations and the time signature agree.
+  recognised,
+
+  /// Rhythm incomplete or uncertain: timed from the time signature.
+  bestEffort,
+
+  /// Some timing was estimated (a duration, or the meter / length).
+  estimated,
+
+  /// No usable notes: the cursor moves through the measure as a whole.
+  measureLevel,
+}
+
 class FollowMeasure {
   const FollowMeasure(
     this.input,
@@ -124,7 +241,9 @@ class FollowMeasure {
     this.numerator = 0,
     this.denominator = 0,
     this.approximate = false,
+    this.timing = FollowTiming.recognised,
   });
+  final FollowTiming timing;
   final FollowMeasureInput input;
   final BeatFraction start, length;
   /// Meter used for timing (the measure's own, or inherited when unknown).
@@ -151,9 +270,12 @@ class FollowCursor {
     required this.onsetIds,
     required this.restIds,
     this.approximate = false,
+    this.timing = FollowTiming.recognised,
     this.quarters = 0,
     this.staffSpace = 0,
   });
+  /// Timing source of the current measure.
+  final FollowTiming timing;
   /// Staff line distance of the current system (page units; 0: unknown).
   final double staffSpace;
   /// Event keys ("sourcePage|id", see [FollowEvent.key]).
@@ -184,19 +306,49 @@ enum CursorStyle {
 }
 
 class ScoreTimeline {
-  ScoreTimeline._(this.measures, this.errors, this.warnings);
+  ScoreTimeline._(
+    this.measures,
+    this.errorIssues,
+    this.warningIssues, {
+    this.validation = FollowValidation.flexible,
+    this.skippedMeasures = const [],
+  });
   final List<FollowMeasure> measures;
+  final FollowValidation validation;
 
-  /// Problems that make following impossible (no measures, a measure that
-  /// cannot be located or timed at all, an outdated digital score).
-  final List<String> errors;
+  /// Measures left out (Flexible: they could not be located or timed).
+  final List<int> skippedMeasures;
 
-  /// Problems limited to some measures: those measures are followed best
-  /// effort from their time signature (labelled approximate).
-  final List<String> warnings;
+  /// Problems that make following impossible, with their details.
+  final List<FollowIssue> errorIssues;
+
+  /// Problems limited to some measures or pages, which are followed best
+  /// effort, estimated, measure by measure or skipped (labelled).
+  final List<FollowIssue> warningIssues;
+
+  /// One-line forms of [errorIssues].
+  List<String> get errors => [for (final i in errorIssues) i.message];
+
+  /// One-line forms of [warningIssues].
+  List<String> get warnings => [for (final i in warningIssues) i.message];
 
   /// Every problem, errors first (for display).
   List<String> get issues => [...errors, ...warnings];
+
+  /// Every problem with its details, errors first.
+  List<FollowIssue> get allIssues => [...errorIssues, ...warningIssues];
+
+  /// Measures whose timing was partly estimated.
+  List<int> get estimatedMeasures => [
+    for (final m in measures)
+      if (m.timing == FollowTiming.estimated) m.number,
+  ];
+
+  /// Measures followed as a whole (no usable notes).
+  List<int> get measureLevelMeasures => [
+    for (final m in measures)
+      if (m.timing == FollowTiming.measureLevel) m.number,
+  ];
 
   /// The score can be followed (possibly best effort).
   bool get valid => measures.isNotEmpty && errors.isEmpty;
@@ -211,69 +363,175 @@ class ScoreTimeline {
   BeatFraction get end =>
       measures.isEmpty ? BeatFraction.zero : measures.last.end;
 
-  /// The timeline of [input] in score order. Measure time always comes from
-  /// the time signature (or the exact length of a pickup); events are placed
-  /// at their recognised onsets and never stretched over the measure.
+  /// The timeline of [input] in score order. Measure time comes from the
+  /// time signature (or the exact length of a pickup); events are placed at
+  /// their recognised onsets and never stretched over the measure.
   ///
-  /// [strict]: rhythm warnings block following instead of being followed
-  /// best effort.
+  /// Flexible validation (default): problems of single measures or pages are
+  /// warnings. Their measures are followed best effort, with estimated timing
+  /// (a missing meter or duration, labelled), measure by measure (no usable
+  /// notes), or skipped when they cannot be located or timed at all.
+  ///
+  /// [strict]: every such problem is an error and blocks following.
+  ///
+  /// [extraErrors] / [extraWarnings]: problems found by the caller, as
+  /// [FollowIssue]s or plain strings.
   static ScoreTimeline build(
     List<FollowMeasureInput> input, {
     bool strict = false,
-    List<String> extraErrors = const [],
-    List<String> extraWarnings = const [],
+    List<Object> extraErrors = const [],
+    List<Object> extraWarnings = const [],
   }) {
-    final errors = <String>[...extraErrors];
-    final warnings = <String>[...extraWarnings];
+    FollowIssue issueOf(Object o) => o is FollowIssue ? o : FollowIssue('$o');
+    final validation = strict ? FollowValidation.strict : FollowValidation.flexible;
+    final errors = <FollowIssue>[for (final e in extraErrors) issueOf(e)];
+    final warnings = <FollowIssue>[for (final w in extraWarnings) issueOf(w)];
+    final skipIssues = <FollowIssue>[];
+    final skipped = <int>[];
+    void skip(FollowIssue issue, int number) {
+      if (strict) {
+        errors.add(issue);
+      } else {
+        warnings.add(issue);
+        skipIssues.add(issue);
+        skipped.add(number);
+      }
+    }
+
+    bool validMeter(int n, int d) => n >= 1 && const [1, 2, 4, 8, 16, 32].contains(d);
     var position = BeatFraction.zero;
     final measures = <FollowMeasure>[];
     FollowMeasure? previous;
-    for (final source in input) {
+    for (var index = 0; index < input.length; index++) {
+      final source = input[index];
       final label = 'Measure ${source.number}';
-      final local = <String>[...source.warnings];
+      final local = <FollowIssue>[
+        for (final w in source.warnings) FollowIssue(w, measure: source.number),
+        ...source.issues,
+      ];
+      var estimated = false;
       var numerator = source.numerator, denominator = source.denominator;
-      if (numerator < 1 || !const [1, 2, 4, 8, 16, 32].contains(denominator)) {
-        if (previous == null) {
-          errors.add('$label: unknown time signature; Follow Score cannot time the score');
+      if (!validMeter(numerator, denominator)) {
+        final recognised = source.actual > BeatFraction.zero ? quarterNotes(source.actual) : null;
+        if (previous != null) {
+          numerator = previous.numerator;
+          denominator = previous.denominator;
+          local.add(FollowIssue(
+            '$label: unknown time signature; using $numerator/$denominator from measure ${previous.number}',
+            reason: 'Unknown time signature; the meter of measure ${previous.number} is used',
+            measure: source.number,
+            expected: '$numerator/$denominator (inherited)',
+            recognised: recognised,
+          ));
+        } else if (strict) {
+          errors.add(FollowIssue(
+            '$label: unknown time signature; Follow Score cannot time the score',
+            reason: 'The time signature at the start of the score is unknown, so the score cannot be timed',
+            measure: source.number,
+            recognised: recognised,
+          ));
           continue;
+        } else {
+          final later = input
+              .skip(index + 1)
+              .where((m) => validMeter(m.numerator, m.denominator))
+              .firstOrNull;
+          final fromLength = source.actual > BeatFraction.zero ? _meterOf(source.actual) : null;
+          if (later != null) {
+            numerator = later.numerator;
+            denominator = later.denominator;
+            estimated = true;
+            local.add(FollowIssue(
+              '$label: unknown time signature; timing estimated from $numerator/$denominator of measure ${later.number}',
+              reason: 'Unknown time signature; estimated from the next known meter',
+              measure: source.number,
+              expected: '$numerator/$denominator (estimated)',
+              recognised: recognised,
+            ));
+          } else if (fromLength != null) {
+            (numerator, denominator) = fromLength;
+            estimated = true;
+            local.add(FollowIssue(
+              '$label: unknown time signature; timing estimated from the recognised duration ($numerator/$denominator)',
+              reason: 'Unknown time signature; estimated from the recognised notes',
+              measure: source.number,
+              expected: '$numerator/$denominator (estimated)',
+              recognised: recognised,
+            ));
+          } else {
+            skip(
+              FollowIssue(
+                '$label: unknown time signature; Follow Score cannot time the score here; skipped',
+                reason: 'Neither the time signature nor the recognised duration is known, so the measure cannot be timed',
+                measure: source.number,
+              ),
+              source.number,
+            );
+            continue;
+          }
         }
-        numerator = previous.numerator;
-        denominator = previous.denominator;
-        local.add(
-          '$label: unknown time signature; using $numerator/$denominator from measure ${previous.number}',
-        );
       }
       final capacity = BeatFraction(numerator * 4, denominator);
+      final expected = '${quarterNotes(capacity)} ($numerator/$denominator)';
       if (source.capacity.compareTo(capacity) != 0 &&
           source.numerator == numerator &&
           source.denominator == denominator) {
-        local.add('$label: measure capacity disagrees with $numerator/$denominator');
+        local.add(FollowIssue(
+          '$label: measure capacity disagrees with $numerator/$denominator',
+          reason: 'The recognised measure capacity disagrees with the time signature',
+          measure: source.number,
+          expected: expected,
+          recognised: quarterNotes(source.capacity),
+        ));
       }
       final pickup =
           source.pickup &&
           source.actual > BeatFraction.zero &&
           source.actual < capacity;
       if (source.pickup && !pickup) {
-        local.add('$label: pickup length unavailable; timed as a full measure');
+        local.add(FollowIssue(
+          '$label: pickup length unavailable; timed as a full measure',
+          measure: source.number,
+          expected: expected,
+          recognised: quarterNotes(source.actual),
+        ));
       }
       final length = pickup ? source.actual : capacity;
       final status = source.rhythmStatus;
-      final rhythmOk =
-          status == 'complete' ||
-          status == 'empty' ||
-          status == 'provisional' ||
-          (pickup && status == 'incomplete');
+      bool statusOk(String s) =>
+          s == 'complete' || s == 'empty' || s == 'provisional' || (pickup && s == 'incomplete');
+      final rhythmOk = statusOk(status);
       final inherited =
           numerator != source.numerator || denominator != source.denominator;
       if (!rhythmOk && !(inherited && status == 'unknown_meter')) {
-        final what = switch (status) {
-          'incomplete' => 'incomplete rhythm (notes shorter than the measure)',
-          'overfilled' => 'overfilled rhythm (notes longer than the measure)',
-          'unresolved_events' => 'some durations are unresolved',
-          'unknown_meter' => 'time signature unknown',
-          _ => '$status rhythm',
-        };
-        local.add('$label: $what; timed from $numerator/$denominator');
+        final bad = [
+          for (final r in source.staffRhythms)
+            if (!statusOk(r.status)) r,
+        ];
+        if (bad.isEmpty) {
+          local.add(FollowIssue(
+            '$label: ${_rhythmText(status)}; timed from $numerator/$denominator',
+            reason: _rhythmReason(status),
+            measure: source.number,
+            expected: expected,
+            recognised: quarterNotes(source.actual),
+          ));
+        } else {
+          for (final r in bad) {
+            final where = ' (page ${r.sourcePage + 1}, staff ${r.staff + 1})';
+            local.add(FollowIssue(
+              '$label$where: ${_rhythmText(r.status)}; timed from $numerator/$denominator',
+              reason: _rhythmReason(r.status),
+              page: r.sourcePage + 1,
+              staff: r.staff + 1,
+              measure: source.number,
+              expected: r.capacity == null
+                  ? expected
+                  : '${quarterNotes(r.capacity!)}${r.timeSignature == null ? '' : ' (${r.timeSignature})'}',
+              recognised: r.total == null ? 'unknown' : quarterNotes(r.total!),
+            ));
+          }
+        }
       }
       if (source.renderedPage < 1 ||
           !source.left.isFinite ||
@@ -282,42 +540,127 @@ class ScoreTimeline {
           !source.top.isFinite ||
           !source.bottom.isFinite ||
           source.bottom <= source.top) {
-        errors.add('$label: not found in the digital score (no rendered position)');
+        skip(
+          FollowIssue(
+            '$label: not found in the digital score (no rendered position)${strict ? '' : '; skipped'}',
+            reason: 'The measure has no position in the digital score',
+            measure: source.number,
+          ),
+          source.number,
+        );
         continue;
       }
       final events = <FollowEvent>[];
+      final pending = <FollowEvent>[]; // durations to estimate
       final chords = <String, FollowEvent>{};
       final voices = <String, List<FollowEvent>>{};
+      String voiceKey(FollowEvent e) => '${e.part}|${e.staff}|${e.voice}';
       for (final event in source.events) {
         if (event.voice < 1 ||
             event.onset < BeatFraction.zero ||
-            event.duration <= BeatFraction.zero ||
+            (!event.durationEstimated && event.duration <= BeatFraction.zero) ||
             event.renderedPage < 1 ||
             !event.x.isFinite) {
-          local.add('$label: ${event.id} has no usable onset, duration or position; not followed');
+          local.add(FollowIssue(
+            '$label: ${event.id} has no usable onset, duration or position; not followed',
+            measure: source.number,
+            staff: event.staff + 1,
+            page: event.sourcePage + 1,
+          ));
           continue;
         }
         if (event.onset >= length) {
-          local.add('$label: ${event.id} starts after the end of the measure; not followed');
+          local.add(FollowIssue(
+            '$label: ${event.id} starts after the end of the measure; not followed',
+            measure: source.number,
+            staff: event.staff + 1,
+            page: event.sourcePage + 1,
+            expected: expected,
+          ));
+          continue;
+        }
+        if (event.durationEstimated) {
+          if (strict) {
+            local.add(FollowIssue(
+              '$label: ${event.id} has an unresolved duration; not followed',
+              reason: 'The duration of ${event.id} is unresolved',
+              measure: source.number,
+              staff: event.staff + 1,
+              page: event.sourcePage + 1,
+            ));
+          } else {
+            pending.add(event);
+          }
           continue;
         }
         if (event.end > length) {
-          local.add('$label: ${event.id} lasts beyond the end of the measure');
+          local.add(FollowIssue(
+            '$label: ${event.id} lasts beyond the end of the measure',
+            measure: source.number,
+            staff: event.staff + 1,
+            page: event.sourcePage + 1,
+            expected: expected,
+            recognised: 'ends at ${quarterNotes(event.end)}',
+          ));
         }
         if (event.chordId case final id? when id.isNotEmpty) {
           final anchor = chords[id];
           if (anchor != null &&
               (anchor.onset.compareTo(event.onset) != 0 ||
                   anchor.duration.compareTo(event.duration) != 0)) {
-            local.add('$label: chord $id has conflicting rhythm');
+            local.add(FollowIssue(
+              '$label: chord $id has conflicting rhythm',
+              measure: source.number,
+              staff: event.staff + 1,
+              page: event.sourcePage + 1,
+            ));
           } else {
             chords[id] = event;
           }
         }
-        voices
-            .putIfAbsent('${event.part}|${event.staff}|${event.voice}', () => [])
-            .add(event);
+        voices.putIfAbsent(voiceKey(event), () => []).add(event);
         events.add(event);
+      }
+      // Flexible: an unresolved duration with a known onset lasts until the
+      // next onset of its voice (or the end of the measure). Estimated, and
+      // labelled; the recognised data is not changed.
+      for (final event in pending) {
+        var end = length;
+        for (final other in [...?voices[voiceKey(event)], ...pending]) {
+          if (voiceKey(other) == voiceKey(event) && other.onset > event.onset && other.onset < end) {
+            end = other.onset;
+          }
+        }
+        final duration = end - event.onset;
+        if (duration <= BeatFraction.zero) continue;
+        estimated = true;
+        local.add(FollowIssue(
+          '$label: ${event.id} has an unresolved duration; estimated as ${quarterNotes(duration)}',
+          reason: 'Unresolved duration; estimated from the next onset in its voice',
+          measure: source.number,
+          staff: event.staff + 1,
+          page: event.sourcePage + 1,
+          recognised: 'unresolved',
+        ));
+        final timed = FollowEvent(
+          id: event.id,
+          part: event.part,
+          staff: event.staff,
+          voice: event.voice,
+          onset: event.onset,
+          duration: duration,
+          renderedPage: event.renderedPage,
+          x: event.x,
+          top: event.top,
+          bottom: event.bottom,
+          isRest: event.isRest,
+          pitch: event.pitch,
+          chordId: event.chordId,
+          sourcePage: event.sourcePage,
+          durationEstimated: true,
+        );
+        voices.putIfAbsent(voiceKey(timed), () => []).add(timed);
+        events.add(timed);
       }
       for (final voice in voices.entries) {
         final ordered = [...voice.value]
@@ -326,18 +669,32 @@ class ScoreTimeline {
           final prior = ordered[i - 1], current = ordered[i];
           if (current.onset < prior.end &&
               (prior.chordId == null || prior.chordId != current.chordId)) {
-            local.add('$label: overlapping notes in one voice');
+            local.add(FollowIssue(
+              '$label: overlapping notes in one voice',
+              measure: source.number,
+              staff: current.staff + 1,
+              page: current.sourcePage + 1,
+            ));
             break;
           }
         }
       }
       if (events.isEmpty && status == 'complete') {
-        local.add('$label: no playable notes or rests were found');
+        local.add(FollowIssue(
+          '$label: no playable notes or rests were found',
+          measure: source.number,
+          expected: expected,
+        ));
       }
       // A pickup is timed by its recognised length; its detection is a
       // heuristic, so it is labelled best effort too.
-      final approximate =
-          local.isNotEmpty || status == 'provisional' || pickup;
+      final timing = events.isEmpty && status != 'empty'
+          ? FollowTiming.measureLevel
+          : estimated
+          ? FollowTiming.estimated
+          : (local.isNotEmpty || status == 'provisional' || pickup)
+          ? FollowTiming.bestEffort
+          : FollowTiming.recognised;
       if (strict && local.isNotEmpty) {
         errors.addAll(local);
       } else {
@@ -359,24 +716,64 @@ class ScoreTimeline {
           bottom: source.bottom,
           events: events,
           sourceIds: source.sourceIds,
-          warnings: local,
+          warnings: [for (final i in local) i.message],
+          issues: local,
+          staffRhythms: source.staffRhythms,
           staffSpace: source.staffSpace,
         ),
         position,
         length,
         numerator: numerator,
         denominator: denominator,
-        approximate: approximate,
+        approximate: timing != FollowTiming.recognised,
+        timing: timing,
       );
       measures.add(measure);
       previous = measure;
       position += length;
     }
-    if (input.isEmpty && errors.isEmpty) {
-      errors.add('No measures with rhythm were found in the digital score');
+    if (measures.isEmpty && errors.isEmpty) {
+      if (skipIssues.isEmpty) {
+        errors.add(const FollowIssue('No measures with rhythm were found in the digital score'));
+      } else {
+        // Nothing could be followed: the reasons for skipping are the errors.
+        warnings.removeWhere(skipIssues.contains);
+        errors.addAll(skipIssues);
+      }
     }
-    return ScoreTimeline._(measures, errors, warnings);
+    return ScoreTimeline._(
+      measures,
+      errors,
+      warnings,
+      validation: validation,
+      skippedMeasures: measures.isEmpty ? const [] : skipped,
+    );
   }
+
+  /// A meter of exactly [length] quarter notes (n/4, n/8, n/16 or n/32).
+  static (int, int)? _meterOf(BeatFraction length) {
+    for (final d in const [4, 8, 16, 32]) {
+      final n = length * BeatFraction(d, 4);
+      if (n.denominator == 1 && n.numerator >= 1) return (n.numerator, d);
+    }
+    return null;
+  }
+
+  static String _rhythmText(String status) => switch (status) {
+    'incomplete' => 'incomplete rhythm (notes shorter than the measure)',
+    'overfilled' => 'overfilled rhythm (notes longer than the measure)',
+    'unresolved_events' => 'some durations are unresolved',
+    'unknown_meter' => 'time signature unknown',
+    _ => '$status rhythm',
+  };
+
+  static String _rhythmReason(String status) => switch (status) {
+    'incomplete' => 'The recognised notes and rests are shorter than the time signature requires',
+    'overfilled' => 'The recognised notes and rests are longer than the time signature allows',
+    'unresolved_events' => 'Some durations in the measure are unresolved',
+    'unknown_meter' => 'The time signature of the measure is unknown',
+    _ => 'The rhythm of the measure is $status',
+  };
 
   /// Quarter notes per metronome pulse of a [numerator]/[denominator] measure,
   /// as the native clock counts them (ns_metronome follow_pulse): the written
@@ -476,6 +873,7 @@ class ScoreTimeline {
           if (e.isRest) e.key,
       ],
       approximate: measure.approximate,
+      timing: measure.timing,
       quarters: quarters,
       staffSpace: source.staffSpace,
     );

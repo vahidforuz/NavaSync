@@ -189,6 +189,53 @@ void main() {
     expect(m.error, startsWith('Follow Score cannot start: Measure 4'));
   }, timeout: const Timeout(Duration(minutes: 3)));
 
+  // Android report: "Follow Score cannot start: Page 2: the recognised notes
+  // are unavailable". A draft digital score of all pages contains only the
+  // pages recognised up to Durations; the page that is missing must not stop
+  // the pages that are present from being followed (Flexible), and Strict
+  // validation must name the page and the exact reason.
+  test('draft score with an unrecognised page: Flexible follows, Strict explains', () async {
+    final fx = await Fixtures.create();
+    final s = AppState();
+    for (var i = 0; i < 200 && s.engine == null; i++) {
+      await wait(10);
+    }
+    if (!s.engine!.pdfSupported) return;
+    expect(await s.openDocument(fx.multiPagePdf, autoImport: false), isTrue, reason: s.lastError);
+    expect(s.pageCount, 2);
+    // Only page 1 is recognised up to Durations.
+    expect(await s.runStages(RunPlan([0], Stage.duration, RunMode.upTo, 'page 1')), isTrue,
+        reason: s.lastError);
+    expect(await s.generatePreview(), isTrue, reason: s.preview.error);
+    expect(s.preview.result!.scope, -1);
+    await wait(50);
+    final m = s.metronome;
+    m.change((m) {
+      m.visualOnly = true;
+      m.countIn = 0;
+    });
+    m.setOperatingMode(true);
+    expect(m.followValidation, FollowValidation.flexible); // the default
+    m.start();
+    expect(m.error, isNull);
+    expect(m.running, isTrue);
+    expect(m.followNotice, contains('Page 2 not fully followed'));
+    final page2 = m.followIssues.where((i) => i.page == 2 && i.measure == null).single;
+    expect(page2.exactReason, contains('run recognition up to Durations'));
+    expect(m.followErrorCount, 0);
+    m.stop();
+
+    m.setFollowValidation(FollowValidation.strict);
+    m.start();
+    expect(m.running, isFalse);
+    expect(m.error, startsWith('Follow Score cannot start: Page 2 is not in the digital score'));
+    expect(m.followErrorCount, greaterThan(0));
+    expect(m.followIssues.first.page, 2);
+    m.setFollowValidation(FollowValidation.flexible);
+    expect(m.error, isNull);
+    s.dispose();
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
   test('Start Metronome Here uses the selected note onset; count-in waits there', () async {
     final s = await recognised();
     final m = s.metronome;

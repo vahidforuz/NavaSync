@@ -122,6 +122,33 @@ Tests:
 
 The drawing on screen has **not been verified manually**.
 
+## Follow Score validation: Flexible and Strict (draft scores)
+
+**Root cause of "Follow Score cannot start: Page 2: the recognised notes are unavailable".**
+- The all-pages digital score contains only the scanned pages whose Durations stage is complete (`Session::previewRequest`). This is what makes it a draft score.
+- The adapter (`score_follow_adapter.dart`) nevertheless asked the engine for the event listing of *every* scanned page.
+- For a page left out of the draft (not recognised up to Durations, or a recognition run still busy), the native call failed. The adapter turned that into a blocking error, in every mode, and dropped the engine's reason.
+- Two other conditions also always blocked: a measure without a rendered position, and an unknown time signature in the first measure.
+- Nothing here is specific to Android. It shows wherever a page of a multi-page score has not been recognised up to Durations, which is more likely on a phone, where recognition is slower and is often run page by page.
+
+**Validation modes** (Follow Score only; Independent mode is unchanged). A **Validation** selector sits next to Cursor Style (Simple mode and touch layouts) and in the Advanced Score Follow-Along section. It is stored as `strictTiming`, so existing preferences carry over.
+
+- **Flexible** (default):
+  - Only the pages that are in the digital score are followed. A page that is missing is a warning ("Page 2 is not in the digital score …; skipped").
+  - If an exported page's notes cannot be read, the engine's reason is shown and that page's measures are followed measure by measure.
+  - Recognised durations are always used. An event with a known onset but an unresolved duration gets an estimated duration that lasts until the next onset in its voice (or the end of the measure).
+  - An unknown time signature at the start is estimated from the next known meter or from the measure's recognised duration. Measures without usable notes are followed as a whole (measure level). A measure that cannot be located or timed is skipped with a warning.
+  - Every such measure is labelled in the status ("— best effort", "— estimated timing", "— measure level") and in the notice. The recognised musical data is never modified.
+- **Strict**: each of these conditions is an error, and Follow Score does not start.
+
+**Error details.** Every problem is a `FollowIssue` with page, staff, measure, expected duration, recognised duration and the exact reason.
+- The status line wraps errors to two lines and offers **Details (n)**: a bottom sheet on phones, a dialog on wider screens.
+- Each entry expands to show its details. The Advanced section has the same list inline.
+
+Tests:
+- `test/score_timeline_test.dart`, group "Flexible and Strict validation": estimated meters and durations, skipped measures, measure-level following, issue details and page-level warnings.
+- `test/score_follow_integration_test.dart`, "draft score with an unrecognised page": the reported case with the real engine, in both modes.
+
 ## Verification completed
 
 - Strict C++ compile and `navasync_c` shared-library build passed.

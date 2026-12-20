@@ -571,6 +571,7 @@ Future<void> showMetronomeSettingsSheet(
                 ),
                 VolumeControl(metronome: m),
                 if (m.followScore) MetronomeCursorStyleSelect(metronome: m),
+                if (m.followScore) MetronomeValidationSelect(metronome: m),
               ],
             ),
           ),

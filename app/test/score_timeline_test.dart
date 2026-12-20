@@ -286,6 +286,165 @@ void main() {
     });
   });
 
+  group('Flexible and Strict validation', () {
+    FollowMeasureInput noMeter(int number, {String actual = '0', double left = 0, List<FollowEvent> events = const []}) =>
+        FollowMeasureInput(
+          number: number,
+          numerator: 0,
+          denominator: 0,
+          capacity: BeatFraction.zero,
+          actual: BeatFraction.parse(actual)!,
+          pickup: false,
+          rhythmStatus: 'unknown_meter',
+          renderedPage: 1,
+          left: left,
+          right: left + 100,
+          top: 10,
+          bottom: 50,
+          events: events,
+          sourceIds: ['0|0|m$number'],
+        );
+
+    test('unknown meter at the start: estimated from the next known meter (Flexible), error (Strict)', () {
+      final input = [
+        noMeter(1, events: [ev('a', '0', '3', 10)]),
+        bar(2, '3/4', [ev('b', '0', '3', 10)], left: 100, right: 200),
+      ];
+      final t = ScoreTimeline.build(input);
+      expect(t.valid, isTrue);
+      expect(t.measures.first.length.value, 3);
+      expect(t.measures.first.timing, FollowTiming.estimated);
+      expect(t.estimatedMeasures, [1]);
+      expect(t.warnings.single, contains('timing estimated from 3/4 of measure 2'));
+      final strict = ScoreTimeline.build(input, strict: true);
+      expect(strict.valid, isFalse);
+      expect(strict.errorIssues.first.measure, 1);
+      expect(strict.errors.first, contains('unknown time signature'));
+    });
+
+    test('unknown meter everywhere: estimated from the recognised duration', () {
+      final t = ScoreTimeline.build([
+        noMeter(1, actual: '3', events: [ev('a', '0', '1', 10), ev('b', '1', '2', 30)]),
+        noMeter(2, left: 100, events: [ev('c', '0', '3', 110)]),
+      ]);
+      expect(t.valid, isTrue);
+      expect((t.measures[0].numerator, t.measures[0].denominator), (3, 4));
+      expect(t.measures[1].length.value, 3); // inherited, labelled
+      expect(t.end.value, 6);
+      final eighths = ScoreTimeline.build([noMeter(1, actual: '5/2', events: [ev('a', '0', '5/2', 10)])]);
+      expect((eighths.measures[0].numerator, eighths.measures[0].denominator), (5, 8));
+    });
+
+    test('a measure that cannot be located or timed is skipped (Flexible), an error (Strict)', () {
+      final input = [
+        bar(1, '4/4', [ev('a', '0', '4', 10)]),
+        bar(2, '4/4', [ev('b', '0', '4', 10)], page: 0),
+        bar(3, '4/4', [ev('c', '0', '4', 10)], left: 200, right: 300),
+      ];
+      final t = ScoreTimeline.build(input);
+      expect(t.valid, isTrue);
+      expect([for (final m in t.measures) m.number], [1, 3]);
+      expect(t.skippedMeasures, [2]);
+      expect(t.measures[1].start.value, 4);
+      expect(t.warnings.single, contains('skipped'));
+      final strict = ScoreTimeline.build(input, strict: true);
+      expect(strict.valid, isFalse);
+      expect(strict.errors.single, contains('Measure 2: not found in the digital score'));
+    });
+
+    test('an unresolved duration with a known onset is estimated up to the next onset of its voice', () {
+      FollowEvent unresolved(String id, String onset, double x) => FollowEvent(
+            id: id,
+            part: 'P1',
+            staff: 0,
+            voice: 1,
+            onset: BeatFraction.parse(onset)!,
+            duration: BeatFraction.zero,
+            durationEstimated: true,
+            renderedPage: 1,
+            x: x,
+            top: 20,
+            bottom: 40,
+            isRest: false,
+          );
+      final input = [
+        bar(1, '4/4', [ev('a', '0', '1', 10), unresolved('b', '1', 30), ev('c', '3', '1', 70)],
+            status: 'unresolved_events'),
+        bar(2, '4/4', [ev('d', '0', '2', 10), unresolved('e', '2', 50)], left: 100, right: 200),
+      ];
+      final t = ScoreTimeline.build(input);
+      expect(t.valid, isTrue);
+      final b = t.measures[0].events.firstWhere((e) => e.id == 'b');
+      expect(b.duration.value, 2); // until c at beat 3
+      expect(b.durationEstimated, isTrue);
+      final e = t.measures[1].events.firstWhere((e) => e.id == 'e');
+      expect(e.duration.value, 2); // until the end of the measure
+      expect(t.measures[0].timing, FollowTiming.estimated);
+      expect(t.warnings.any((w) => w.contains('b has an unresolved duration; estimated as 2 quarter notes')), isTrue);
+      expect(t.cursorAt(2, CursorMotion.noteByNote)!.activeIds, ['0|b']);
+      // Strict: not estimated, an error.
+      final strict = ScoreTimeline.build(input, strict: true);
+      expect(strict.valid, isFalse);
+      expect(strict.errors.any((w) => w.contains('b has an unresolved duration')), isTrue);
+    });
+
+    test('a measure without usable notes is followed at measure level', () {
+      final t = ScoreTimeline.build([
+        bar(1, '4/4', [ev('a', '0', '4', 10)]),
+        bar(2, '4/4', const [], status: 'incomplete', left: 100, right: 200),
+      ]);
+      expect(t.valid, isTrue);
+      expect(t.measureLevelMeasures, [2]);
+      final c = t.cursorAt(6, CursorMotion.smooth)!;
+      expect(c.timing, FollowTiming.measureLevel);
+      expect(c.x, closeTo(150, 1e-9)); // halfway through the measure
+    });
+
+    test('issues carry page, staff, measure, expected and recognised durations', () {
+      final t = ScoreTimeline.build([
+        FollowMeasureInput(
+          number: 4,
+          numerator: 4,
+          denominator: 4,
+          capacity: BeatFraction(4, 1),
+          actual: BeatFraction(3, 1),
+          pickup: false,
+          rhythmStatus: 'incomplete',
+          renderedPage: 1,
+          left: 0,
+          right: 100,
+          top: 10,
+          bottom: 50,
+          events: [ev('a', '0', '3', 10)],
+          sourceIds: const ['1|1|m4'],
+          staffRhythms: [
+            FollowStaffRhythm(sourcePage: 1, staff: 0, status: 'complete', capacity: BeatFraction(4, 1), total: BeatFraction(4, 1), timeSignature: '4/4'),
+            FollowStaffRhythm(sourcePage: 1, staff: 1, status: 'incomplete', capacity: BeatFraction(4, 1), total: BeatFraction(3, 1), timeSignature: '4/4'),
+          ],
+        ),
+      ], strict: true);
+      expect(t.valid, isFalse);
+      final issue = t.errorIssues.single;
+      expect((issue.page, issue.staff, issue.measure), (2, 2, 4));
+      expect(issue.expected, '4 quarter notes (4/4)');
+      expect(issue.recognised, '3 quarter notes');
+      expect(issue.exactReason, contains('shorter than the time signature'));
+      expect(issue.message, startsWith('Measure 4 (page 2, staff 2): incomplete rhythm'));
+      expect(issue.location, 'Page 2 · Staff 2 · Measure 4');
+      expect(issue.detailText, contains('Expected duration: 4 quarter notes (4/4)'));
+    });
+
+    test('page-level warnings do not block (Flexible); the caller decides Strict', () {
+      const page = FollowIssue('Page 2 is not in the digital score; skipped', page: 2);
+      final t = ScoreTimeline.build([bar(1, '4/4', [ev('a', '0', '4', 10)])], extraWarnings: const [page]);
+      expect(t.valid, isTrue);
+      expect(t.warningIssues.single.page, 2);
+      final blocked = ScoreTimeline.build([bar(1, '4/4', [ev('a', '0', '4', 10)])], extraErrors: const [page]);
+      expect(blocked.valid, isFalse);
+      expect(blocked.errors.single, startsWith('Page 2'));
+    });
+  });
+
   test('Note Circle: each staff changes at its own onsets (quarters over halves)', () {
     // Upper staff four quarters, lower staff two halves, one 4/4 measure.
     final t = ScoreTimeline.build([

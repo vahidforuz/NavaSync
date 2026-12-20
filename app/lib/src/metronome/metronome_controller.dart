@@ -25,15 +25,38 @@ class MetronomeController extends ChangeNotifier {
   bool panelOpen = false, minimized = false, scoreContext = false;
   bool followScore = false, paused = false;
 
-  /// Strict timing: measures with rhythm warnings block Follow Score instead
-  /// of being followed best effort from their time signature.
+  /// Strict validation: incomplete or inconsistent measures, and pages
+  /// missing from the digital score, block Follow Score. Off (Flexible, the
+  /// default): they are followed best effort, estimated, measure by measure
+  /// or skipped, with a warning. Stored as `strictTiming`.
   bool strictTiming = false;
 
-  /// Non-blocking information about the last timeline (best-effort measures).
+  /// Follow Score validation mode (Flexible by default).
+  FollowValidation get followValidation =>
+      strictTiming ? FollowValidation.strict : FollowValidation.flexible;
+
+  /// Switches the validation mode and rebuilds the timeline when Follow
+  /// Score is selected and stopped. Standard (Independent) mode is unaffected.
+  void setFollowValidation(FollowValidation mode) {
+    if (running) return;
+    change((m) => m.strictTiming = mode == FollowValidation.strict);
+    if (followScore) prepareFollow();
+  }
+
+  /// Non-blocking information about the last timeline (best-effort,
+  /// estimated, measure-level or skipped sections).
   String? followNotice;
 
   /// Every warning and error of the last timeline (tooltip / details).
   List<String> followDetails = const [];
+
+  /// Every warning and error of the last timeline with its details (page,
+  /// staff, measure, expected and recognised duration, exact reason), errors
+  /// first; shown in the expandable details.
+  List<FollowIssue> followIssues = const [];
+
+  /// Number of leading entries of [followIssues] that are errors.
+  int followErrorCount = 0;
   bool autoScroll = true, followSound = true;
 
   /// Follow Score drawing (only the overlay changes; never the clock).
@@ -169,6 +192,8 @@ class MetronomeController extends ChangeNotifier {
       }
     }
     followDetails = timeline?.issues ?? const [];
+    followIssues = timeline?.allIssues ?? const [];
+    followErrorCount = timeline?.errorIssues.length ?? 0;
     if (timeline == null || !timeline.valid) {
       error = timeline == null
           ? 'Follow Score: no digital score is available.'
@@ -181,14 +206,39 @@ class MetronomeController extends ChangeNotifier {
     followTimeline = timeline;
     _activeScoreToken = scoreToken?.call();
     error = null;
-    final approx = timeline.approximateMeasures;
-    followNotice = approx.isEmpty
-        ? null
-        : 'Best effort in measure${approx.length == 1 ? '' : 's'} '
-              '${approx.take(6).join(', ')}${approx.length > 6 ? ', ...' : ''}: '
-              'timed from the time signature';
+    followNotice = followNoticeOf(timeline);
     return timeline;
   }
+  /// Summary of the sections that are not followed from recognised timing.
+  static String? followNoticeOf(ScoreTimeline timeline) {
+    String list(String what, List<int> numbers, String how) =>
+        '$what measure${numbers.length == 1 ? '' : 's'} '
+        '${numbers.take(6).join(', ')}${numbers.length > 6 ? ', ...' : ''}$how';
+    List<int> having(FollowTiming timing) => [
+      for (final m in timeline.measures)
+        if (m.timing == timing) m.number,
+    ];
+    final bestEffort = having(FollowTiming.bestEffort);
+    final estimated = having(FollowTiming.estimated);
+    final measureLevel = having(FollowTiming.measureLevel);
+    final skippedPages = [
+      for (final w in timeline.warningIssues)
+        if (w.page != null && w.measure == null && w.staff == null) w.page!,
+    ];
+    final parts = [
+      if (bestEffort.isNotEmpty)
+        list('Best effort in', bestEffort, ': timed from the time signature'),
+      if (estimated.isNotEmpty) list('Estimated timing in', estimated, ''),
+      if (measureLevel.isNotEmpty)
+        list('Measure-level following in', measureLevel, ''),
+      if (timeline.skippedMeasures.isNotEmpty)
+        list('Skipped', timeline.skippedMeasures, ''),
+      if (skippedPages.isNotEmpty)
+        'Page${skippedPages.length == 1 ? '' : 's'} ${skippedPages.toSet().join(', ')} not fully followed',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
   int get followMeasureIndex =>
       followTimeline?.measureIndexAt(heardQuarters) ?? -1;
   String get followStatus {
@@ -203,7 +253,12 @@ class MetronomeController extends ChangeNotifier {
     final c = followCursor;
     if (c == null) return 'Follow Score ready';
     return 'Measure ${c.measure} — Beat ${c.beat} of $beatCount'
-        '${c.approximate ? ' — best effort' : ''}${running ? '' : ' (ready)'}';
+        '${switch (c.timing) {
+          FollowTiming.recognised => '',
+          FollowTiming.bestEffort => ' — best effort',
+          FollowTiming.estimated => ' — estimated timing',
+          FollowTiming.measureLevel => ' — measure level',
+        }}${running ? '' : ' (ready)'}';
   }
 
   String get followEventLabel {
@@ -704,6 +759,9 @@ class MetronomeController extends ChangeNotifier {
       final position = heardQuarters;
       final next = buildTimeline();
       if (next == null || !next.valid || position >= next.end.value) {
+        followIssues = next?.allIssues ?? const [];
+        followErrorCount = next?.errorIssues.length ?? 0;
+        followDetails = next?.issues ?? const [];
         reportFollowError(
           next == null || next.errors.isEmpty
               ? 'No valid musical position remains after the score changed.'
