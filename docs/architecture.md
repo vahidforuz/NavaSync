@@ -486,3 +486,11 @@ Digital SVG annotations are added to separate exported SVG files after the nativ
 Audio is a separate module: the static library `navasync_audio` (`core/include/navasync/audio/`, `core/src/audio/`). It has no OpenCV dependency and shares no state with OMR, rendering or the metronome.
 
 The pipeline runs a capture backend (AAudio on Android, PulseAudio on Linux and WSLg, both loaded at runtime) on a worker thread, then a bounded queue, then an analysis thread. There, `PitchDetector` applies conditioning, gating, YIN or MPM through the `PitchAlgorithm` interface, octave correction, smoothing and stability classification. A `NoteTracker` then builds note events. The `ns_pitch_*` C ABI (ABI 13) exposes bounded frame and event queues, which Dart polls at 30 Hz for the Pitch Detection Lab (`app/lib/src/pitch/`, `app/lib/src/ui/pitch_lab/`). Raw audio is never persisted. The pipeline ends at note events, which a later score-following step can consume. See `docs/STEP_23_PITCH_DETECTION.md`.
+
+## Real-time performance evaluation (step 24)
+
+The evaluator is the static library `navasync_practice` (`core/include/navasync/practice/`, `core/src/practice/`). It depends on `navasync_audio` types only: no OpenCV, no OMR and no rendering. `PerformanceEvaluator` aligns detected notes from the step 23 `NoteTracker` with expected notes. Expected notes are built in Dart from the Follow Score timeline (`app/lib/src/practice/practice_timeline.dart`). The evaluator issues provisional, then final, verdicts with revisions, and computes the summary.
+
+The `ns_practice_*` C ABI (ABI 14) attaches a session to the existing `ns_pitch_detector` through a tap, called in the detector's publish path, and to an `ns_metronome`, whose workers record heard-time clock samples. There is no second capture or detection path. A process-wide guard allows only one microphone session. The lock order is detector, then practice, then the metronome registry, then the metronome.
+
+In Dart, `PerformanceController` (owned by `AppState`) runs the lifecycle and polls at 25 ms. It locks music edits during a session. A separate overlay painter draws the feedback, so the notation, OMR results, annotations and MusicXML are never changed. See `docs/STEP_24_PERFORMANCE_EVALUATION.md`.

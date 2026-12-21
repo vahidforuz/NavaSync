@@ -242,6 +242,10 @@ ScoreTimeline buildFollowTimeline(AppState state, {bool strict = false}) {
               pitch: e.name.isEmpty ? null : e.name,
               chordId: e.chordId,
               sourcePage: sourcePage,
+              midi: e.midi,
+              pitchStatus: e.pitchStatus,
+              verified: e.verified || e.provenance != EventProvenance.automatic,
+              chord: e.isChord,
             ),
           );
     }

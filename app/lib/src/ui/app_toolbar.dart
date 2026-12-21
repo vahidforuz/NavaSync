@@ -503,6 +503,16 @@ class _MainActions extends StatelessWidget {
             onPressed: m.stop,
           ),
         ToolbarIconButton(
+          key: const ValueKey('tb-performance'),
+          icon: Icons.insights_rounded,
+          tooltip: s.performance.active
+              ? 'Performance Evaluation (listening)'
+              : 'Performance Evaluation: play along with the score and get feedback',
+          selected: s.performance.panelOpen,
+          accent: ModeAccent.practice,
+          onPressed: doc ? s.performance.openPanel : null,
+        ),
+        ToolbarIconButton(
           key: const ValueKey('tb-pitch-lab'),
           icon: Icons.graphic_eq_rounded,
           tooltip: 'Pitch Detection Lab',

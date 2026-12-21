@@ -73,7 +73,19 @@ class FollowEvent {
     this.chordId,
     this.sourcePage = 0,
     this.durationEstimated = false,
+    this.midi,
+    this.pitchStatus = '',
+    this.verified = false,
+    this.chord = false,
   });
+  /// Step 24: written MIDI pitch from the engine (null when unknown), the
+  /// engine's pitch status (resolved / ambiguous / unresolved), whether the
+  /// user verified or corrected the event, and whether it belongs to a chord.
+  /// Used by Performance Evaluation; Follow Score ignores them.
+  final int? midi;
+  final String pitchStatus;
+  final bool verified;
+  final bool chord;
   /// The recognised duration is unavailable: [duration] is ignored and the
   /// timeline estimates it (Flexible validation) from the next onset in the
   /// same voice, or the end of the measure. Labelled; the score is unchanged.
@@ -658,6 +670,10 @@ class ScoreTimeline {
           chordId: event.chordId,
           sourcePage: event.sourcePage,
           durationEstimated: true,
+          midi: event.midi,
+          pitchStatus: event.pitchStatus,
+          verified: event.verified,
+          chord: event.chord,
         );
         voices.putIfAbsent(voiceKey(timed), () => []).add(timed);
         events.add(timed);

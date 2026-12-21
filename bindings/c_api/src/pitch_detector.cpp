@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "last_error.hpp"
+#include "practice_link.hpp"
 #include "navasync/audio/audio_capture.hpp"
 #include "navasync/audio/music_math.hpp"
 #include "navasync/audio/pitch_detector.hpp"
@@ -71,6 +72,7 @@ struct ns_pitch_detector {
   std::atomic<double> capture_latency_ms{-1.0};
   std::string capture_error;  // guarded by `mutex`
   std::string input_path;     // guarded by `mutex`
+  navasync::capi::PitchTap* tap = nullptr;  // step 24 practice session; guarded by `mutex`
 };
 
 namespace {
@@ -87,6 +89,17 @@ bool live(const ns_pitch_detector* d) noexcept {
   if (!d) return false;
   std::lock_guard lock(registryMutex());
   return registry().count(d) != 0;
+}
+
+// One microphone session per process (step 24): a second detector cannot
+// start listening while another one is.
+std::mutex& microphoneMutex() {
+  static auto* m = new std::mutex();
+  return *m;
+}
+const ns_pitch_detector*& microphoneOwner() {
+  static const ns_pitch_detector* owner = nullptr;
+  return owner;
 }
 
 ns_status fail(ns_status code, const std::string& message) {
@@ -231,8 +244,10 @@ void rebuild(ns_pitch_detector* d, int rate) {
   d->dropped_results = 0;
 }
 
-/// Appends results to the bounded queues (caller holds d->mutex).
+/// Hands results to an attached practice session, then appends them to the
+/// bounded queues (caller holds d->mutex).
 void publish(ns_pitch_detector* d, std::vector<na::PitchFrame>& frames, std::vector<na::NoteEvent>& events) {
+  if (d->tap && d->detector) d->tap->onPitchResults(*d->detector, frames, events);
   for (auto& f : frames) {
     d->last_level_db = f.level_db;
     d->last_noise_floor_db = f.noise_floor_db;
@@ -348,6 +363,10 @@ void stopCapture(ns_pitch_detector* d) {
     d->spare.clear();
   }
   d->listening.store(false);
+  {
+    std::lock_guard mic(microphoneMutex());
+    if (microphoneOwner() == d) microphoneOwner() = nullptr;
+  }
   const int status = d->capture_status.load();
   if (status == NS_CAPTURE_RUNNING) d->capture_status.store(NS_CAPTURE_IDLE);
 }
@@ -384,6 +403,15 @@ NS_API void ns_pitch_destroy(ns_pitch_detector* d) {
     stopCapture(d);
   } catch (...) {
   }
+  {
+    std::lock_guard lock(d->mutex);
+    if (d->tap) d->tap->onPitchDetectorGone();
+    d->tap = nullptr;
+  }
+  {
+    std::lock_guard mic(microphoneMutex());
+    if (microphoneOwner() == d) microphoneOwner() = nullptr;
+  }
   delete d;
 }
 
@@ -393,6 +421,7 @@ NS_API ns_status ns_pitch_configure(ns_pitch_detector* d, const ns_pitch_config*
     if (!config) return fail(NS_ERR_INVALID_ARGUMENT, "null configuration");
     if (auto why = validate(*config); !why.empty()) return fail(NS_ERR_INVALID_ARGUMENT, why);
     std::lock_guard lock(d->mutex);
+    if (d->tap) return fail(NS_ERR_STATE, "the detector cannot be reconfigured during a performance evaluation");
     // While listening the analysis keeps the device's actual rate.
     const int rate = d->listening.load() ? d->effective_rate : config->sample_rate;
     const ns_pitch_config previous = d->config;
@@ -469,6 +498,17 @@ NS_API ns_status ns_pitch_start(ns_pitch_detector* d) {
     if (d->listening.load() && d->capture_status.load() == NS_CAPTURE_RUNNING) {
       return fail(NS_ERR_STATE, "already listening");
     }
+    {
+      // Exclusive microphone: the owner must be this detector, or none, or one
+      // that is no longer listening (interrupted, stopped). The owner pointer is
+      // valid while it is set: stop and destroy clear it before releasing it.
+      std::lock_guard mic(microphoneMutex());
+      const ns_pitch_detector* owner = microphoneOwner();
+      if (owner && owner != d && owner->listening.load() && owner->capture_status.load() == NS_CAPTURE_RUNNING) {
+        return fail(NS_ERR_STATE, "the microphone is already in use by another NavaSync session");
+      }
+      microphoneOwner() = d;
+    }
     // Threads of an interrupted run have finished or are finishing; collect them.
     d->listening.store(false);
     d->quit.store(true);
@@ -542,6 +582,7 @@ NS_API ns_status ns_pitch_reset(ns_pitch_detector* d) {
   return guarded([&] {
     if (!live(d)) return fail(NS_ERR_INVALID_ARGUMENT, "null or invalid pitch detector");
     std::lock_guard lock(d->mutex);
+    if (d->tap) return fail(NS_ERR_STATE, "the detector cannot be reset during a performance evaluation");
     if (d->detector) d->detector->reset();
     d->frames.clear();
     d->events.clear();
@@ -751,3 +792,27 @@ NS_API ns_status ns_pitch_describe_frequency(double frequency_hz, double referen
 }
 
 }  // extern "C"
+
+namespace navasync::capi {
+
+bool pitchAttachTap(ns_pitch_detector* d, PitchTap* tap, std::string& error) {
+  if (!live(d)) {
+    error = "null or invalid pitch detector";
+    return false;
+  }
+  std::lock_guard lock(d->mutex);
+  if (d->tap && d->tap != tap) {
+    error = "the pitch detector is already used by another performance evaluation";
+    return false;
+  }
+  d->tap = tap;
+  return true;
+}
+
+void pitchDetachTap(ns_pitch_detector* d, PitchTap* tap) {
+  if (!live(d)) return;
+  std::lock_guard lock(d->mutex);
+  if (d->tap == tap) d->tap = nullptr;
+}
+
+}  // namespace navasync::capi

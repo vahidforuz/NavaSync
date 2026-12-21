@@ -23,6 +23,7 @@ import 'recognition_toolbar.dart';
 import 'responsive/form_factor.dart';
 import 'responsive/responsive_scope.dart';
 import 'responsive/touch_workspace.dart';
+import 'practice/performance_panel.dart';
 import 'right_sidebar.dart';
 import 'viewer.dart';
 
@@ -52,8 +53,17 @@ class _WorkspaceState extends State<Workspace> {
     super.initState();
     _lifecycle = AppLifecycleListener(
       onExitRequested: _onExitRequested,
-      onPause: () => AppScope.read(context).metronome.stop(),
-      onHide: () => AppScope.read(context).metronome.stop(),
+      onPause: () {
+        final s = AppScope.read(context);
+        // Step 24: the microphone is released when the app is not visible.
+        s.performance.interrupt('Stopped: the app went to the background.');
+        s.metronome.stop();
+      },
+      onHide: () {
+        final s = AppScope.read(context);
+        s.performance.interrupt('Stopped: the app window was hidden.');
+        s.metronome.stop();
+      },
     );
   }
 
@@ -107,6 +117,14 @@ class _WorkspaceState extends State<Workspace> {
                   builder: (context, _) => const MetronomePanel(),
                 ),
               );
+              final performance = ListenableBuilder(
+                // The metronome too: BPM, measure and count-in are its own.
+                listenable: Listenable.merge([s.performance, s.metronome]),
+                builder: (context, _) => PerformancePanel(
+                  state: s,
+                  compact: form != FormFactor.desktop,
+                ),
+              );
               return ResponsiveScope(
                 formFactor: form,
                 child: form == FormFactor.desktop
@@ -114,13 +132,18 @@ class _WorkspaceState extends State<Workspace> {
                         state: s,
                         commands: cmd,
                         score: score,
-                        metronome: metronome,
+                        metronome: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [metronome, performance],
+                        ),
                       )
                     : TouchWorkspace(
                         formFactor: form,
                         commands: cmd,
                         score: score,
                         metronome: metronome,
+                        performance: performance,
                       ),
               );
             },
@@ -156,7 +179,7 @@ class _DesktopShell extends StatelessWidget {
           // every menu command is in its three-dot menu.
           if (!focus)
             ListenableBuilder(
-              listenable: s.metronome,
+              listenable: Listenable.merge([s.metronome, s.performance]),
               builder: (context, _) => AppToolbar(commands: commands),
             ),
           metronome,

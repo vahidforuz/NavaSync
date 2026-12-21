@@ -23,6 +23,11 @@ import '../models/staff_lines.dart';
 import '../geometry/geometry_guard.dart';
 import '../metronome/metronome_controller.dart';
 import '../metronome/score_follow_adapter.dart';
+import '../pitch/microphone_access.dart';
+import '../practice/native_practice.dart';
+import '../practice/performance_controller.dart';
+import '../practice/practice_models.dart';
+import '../practice/practice_timeline.dart';
 import 'annotations.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
@@ -157,6 +162,60 @@ class AppState extends ChangeNotifier {
   final ScoreEditController scoreEditor = ScoreEditController();
   final AnnotationController annotations = AnnotationController();
   final MetronomeController metronome = MetronomeController();
+
+  /// Step 24: Performance Evaluation. Created on first use; the native
+  /// session and the microphone are opened only when a session starts.
+  PerformanceController get performance => _performance ??= PerformanceController(
+    backend: NativePracticeBackend.new,
+    clock: MetronomePracticeClock(metronome),
+    timelineFor: _practiceTimeline,
+    requestMicrophone: _requestMicrophone,
+    scoreStillCurrent: () => metronome.scoreStillCurrent?.call() ?? true,
+    onLockChanged: (locked) {
+      evaluationLocked = locked;
+      if (locked && mode == InteractionMode.correction) setMode(InteractionMode.inspection);
+      addLog(LogLevel.info, 'practice', locked ? 'Performance evaluation started: editing is paused' : 'Performance evaluation ended');
+      notifyListeners();
+    },
+  );
+  PerformanceController? _performance;
+
+  /// True while a Performance Evaluation session is active: score editing
+  /// and recognition corrections are refused (the expected notes must not
+  /// change under the evaluation).
+  bool evaluationLocked = false;
+
+  PracticeTimeline _practiceTimeline(PracticeSettings s, {required int bpm, required bool compoundPulse}) {
+    // The same timeline the metronome follows (its validation mode), so the
+    // expected positions are exactly those of the follow plan.
+    final follow = metronome.buildTimeline() ?? buildFollowTimeline(this, strict: metronome.strictTiming);
+    final scope = switch (s.scope) {
+      PracticeScopeKind.entireScore => PracticeScope(staff: s.staff, voice: s.voice),
+      PracticeScopeKind.currentPage => PracticeScope(renderedPage: preview.page, staff: s.staff, voice: s.voice),
+      PracticeScopeKind.measures => PracticeScope(
+        fromMeasure: s.fromMeasure,
+        toMeasure: s.toMeasure,
+        staff: s.staff,
+        voice: s.voice,
+      ),
+    };
+    return buildPracticeTimeline(
+      follow,
+      bpm: bpm,
+      scope: scope,
+      transposition: s.transposition,
+      strict: s.strict,
+      compoundPulse: compoundPulse,
+    );
+  }
+
+  static Future<bool> _requestMicrophone() async {
+    const mic = MicrophoneAccess();
+    if (!mic.asksPermission) return true;
+    var p = await mic.status();
+    if (p == MicrophonePermission.notDetermined || p == MicrophonePermission.denied) p = await mic.request();
+    return p == MicrophonePermission.granted;
+  }
 
   /// Recently opened scores and projects (home screen; stored locally).
   final RecentDocuments recents = RecentDocuments.platform();
@@ -1097,6 +1156,11 @@ class AppState extends ChangeNotifier {
   /// leaving only resets the active tool.
   void setMode(InteractionMode m) {
     if (mode == m) return;
+    if (m == InteractionMode.correction && evaluationLocked) {
+      addLog(LogLevel.warning, 'app', 'Corrections are unavailable during a performance evaluation');
+      notifyListeners();
+      return;
+    }
     mode = m;
     correctionTool = CorrectionTool.select;
     correctionMessage = null;
@@ -1934,6 +1998,7 @@ class AppState extends ChangeNotifier {
     scoreEditor.dispose();
     annotations.removeListener(_annotationChanged);
     annotations.dispose();
+    _performance?.dispose();
     metronome.dispose();
     recents.dispose();
     transform.dispose();

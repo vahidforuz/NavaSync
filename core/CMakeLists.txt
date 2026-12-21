@@ -111,3 +111,14 @@ target_include_directories(navasync_audio
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_features(navasync_audio PUBLIC cxx_std_20)
 target_link_libraries(navasync_audio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} PRIVATE navasync_warnings)
+
+# Step 24: score-aware performance evaluation (alignment, evaluation,
+# scoring). Pure logic on top of the audio module's detections; no capture,
+# no OMR.
+add_library(navasync_practice STATIC
+  src/practice/performance_evaluator.cpp
+)
+add_library(NavaSync::practice ALIAS navasync_practice)
+target_include_directories(navasync_practice PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_link_libraries(navasync_practice PUBLIC navasync_audio PRIVATE navasync_warnings)
+target_compile_features(navasync_practice PUBLIC cxx_std_20)

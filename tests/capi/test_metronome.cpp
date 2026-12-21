@@ -144,3 +144,42 @@ TEST(MetronomeFollow, StartOffsetTempoChangePauseResumeAndEnd) {
   EXPECT_EQ(end.running, 0);
   EXPECT_NEAR(end.heard_quarters, 12.0, 0.05);
 }
+
+// Step 24 bug fix: a muted metronome needs no audio device and keeps exact
+// time (paced by the steady clock). Paced by a device playing silence, its
+// clock ran up to 20 % slow at the start (WSLg) and Follow Score and the
+// performance evaluation followed that. Never opens a device here.
+TEST(MetronomeApi, MutedKeepsExactTimeWithoutADevice) {
+  ns_metronome* m = ns_metronome_create();
+  ASSERT_NE(m, nullptr);
+  ns_metronome_config c{};
+  c.bpm = 240;
+  c.numerator = 4;
+  c.denominator = 4;
+  c.mute = 1;
+  c.visual_only = 0;
+  c.volume = c.first_level = c.beat_level = c.sub_level = 1.0;
+  c.progress_start = 60;
+  c.progress_target = 120;
+  c.progress_step = 5;
+  c.progress_measures = 4;
+  ASSERT_EQ(ns_metronome_configure(m, &c), NS_OK);
+  ASSERT_EQ(ns_metronome_start(m), NS_OK);
+  const auto t0 = std::chrono::steady_clock::now();
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+  ns_metronome_state s{};
+  ASSERT_EQ(ns_metronome_get_state(m, &s), NS_OK);
+  const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  EXPECT_EQ(s.running, 1);
+  EXPECT_EQ(s.audio_error, 0);
+  EXPECT_NEAR(s.heard_quarters, elapsed * 4.0, 0.25) << "4 quarters per second at 240 BPM";
+  // Unmuting/muting never moves the clock backwards.
+  c.visual_only = 1;
+  ASSERT_EQ(ns_metronome_configure(m, &c), NS_OK);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  ns_metronome_state s2{};
+  ASSERT_EQ(ns_metronome_get_state(m, &s2), NS_OK);
+  EXPECT_GE(s2.heard_quarters, s.heard_quarters);
+  ns_metronome_stop(m);
+  ns_metronome_destroy(m);
+}

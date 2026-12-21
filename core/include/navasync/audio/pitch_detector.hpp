@@ -59,6 +59,9 @@ class NoteTracker {
   std::optional<Accumulator> reattack_;  // a level re-attack awaiting confirmation
   void foldReattack();
   int gap_frames_ = 0;
+  int silent_gap_frames_ = 0;  ///< silence / noise frames in the current gap
+  bool rearticulated_ = false; ///< the next candidate follows a silent gap in a note
+  int rearticulated_midi_ = -1;
   double gap_start_ms_ = 0.0;
   double last_ms_ = 0.0;
   std::deque<double> recent_levels_;
@@ -107,6 +110,13 @@ class PitchDetector {
   const DetectorStats& stats() const noexcept { return stats_; }
   /// Milliseconds of audio received since the last reset.
   double elapsedMs() const noexcept;
+  /// Monotonic time (ns, the clock of `process`' timestamps) of a stream
+  /// time in ms (frame and note times), from the newest anchor; −1 when no
+  /// timestamp was ever supplied.
+  int64_t monotonicNs(double stream_ms) const noexcept;
+  /// Inverse of monotonicNs(): the stream time (ms) of a steady-clock instant;
+  /// NaN when no anchor exists (samples submitted without timestamps).
+  double streamMsAt(int64_t monotonic_ns) const noexcept;
   /// Copies the newest `count` processed samples (oldest first, zero padded).
   void recentSamples(float* out, size_t count) const;
 

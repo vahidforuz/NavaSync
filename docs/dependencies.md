@@ -94,3 +94,7 @@ PDFium is not packaged by most distributions; use the prebuilt archive.
   serialises all Verovio calls behind one process-wide mutex
   (`core/src/notation/verovio_renderer.cpp`).
 
+
+## Step 24 (performance evaluation)
+
+No new dependency. The evaluator is plain C++20 on top of the step 23 audio module. The Dart side reuses `ffi`, `file_selector` and `shared_preferences`, which were already used.

@@ -88,6 +88,7 @@ class TouchWorkspace extends StatelessWidget {
     required this.commands,
     required this.score,
     required this.metronome,
+    this.performance = const SizedBox.shrink(),
   });
 
   final FormFactor formFactor;
@@ -97,6 +98,10 @@ class TouchWorkspace extends StatelessWidget {
   /// The desktop metronome panel. Touch layouts use the Practice bar
   /// instead (the same controller), so it is not placed here.
   final Widget metronome;
+
+  /// Step 24: the Performance Evaluation panel (shown above the score's
+  /// bottom edge while open; the score stays first).
+  final Widget performance;
 
   @override
   Widget build(BuildContext context) {
@@ -111,6 +116,7 @@ class TouchWorkspace extends StatelessWidget {
             formFactor: formFactor,
             commands: commands,
             score: score,
+            performance: performance,
           );
   }
 }
@@ -121,10 +127,12 @@ class ScoreWorkspace extends StatefulWidget {
     required this.formFactor,
     required this.commands,
     required this.score,
+    this.performance = const SizedBox.shrink(),
   });
   final FormFactor formFactor;
   final AppCommands commands;
   final Widget score;
+  final Widget performance;
 
   @override
   State<ScoreWorkspace> createState() => _ScoreWorkspaceState();
@@ -268,6 +276,7 @@ class _ScoreWorkspaceState extends State<ScoreWorkspace> {
       layout: layout,
       mode: mode,
       score: widget.score,
+      performance: widget.performance,
       commands: _cmd,
       onMode: (m) => _setMode(s, m),
       onPages: () => _openPages(layout),
@@ -489,11 +498,13 @@ class _ScoreArea extends StatelessWidget {
     required this.commands,
     required this.onMode,
     required this.onPages,
+    this.performance = const SizedBox.shrink(),
   });
   final AppState state;
   final TouchLayout layout;
   final WorkspaceMode mode;
   final Widget score;
+  final Widget performance;
   final AppCommands commands;
   final ValueChanged<WorkspaceMode> onMode;
   final VoidCallback onPages;
@@ -533,6 +544,7 @@ class _ScoreArea extends StatelessWidget {
             WorkspaceMode.practice => PracticeBar(
               metronome: s.metronome,
               compact: phone,
+              onEvaluate: s.hasDocument ? s.performance.openPanel : null,
             ),
             // Tablets: the floating annotation toolbar (the floating edit
             // toolbar lives in the digital score pane, next to the
@@ -615,6 +627,13 @@ class _ScoreArea extends StatelessWidget {
                             )
                           : const SizedBox.shrink(),
                     ),
+                    // Performance Evaluation: controls always in reach,
+                    // details in a bottom sheet on phones.
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 980),
+                      child: performance,
+                    ),
+                    if (s.performance.panelOpen) const SizedBox(height: 8),
                     if (contextual != null) const SizedBox(height: 8),
                     AnimatedSwitcher(
                       duration: NavaMotion.of(context, NavaMotion.normal),

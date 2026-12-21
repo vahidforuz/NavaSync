@@ -47,8 +47,10 @@ navasync_add_test_suite(navasync_unit_tests
   unit/test_score_layout.cpp
   unit/test_score_renderer.cpp
   unit/test_audio_pitch.cpp
+  unit/test_practice_evaluation.cpp
+  unit/test_practice_audio.cpp
 )
-target_link_libraries(navasync_unit_tests PRIVATE NavaSync::audio)
+target_link_libraries(navasync_unit_tests PRIVATE NavaSync::audio NavaSync::practice)
 
 navasync_add_test_suite(navasync_integration_tests
   integration/test_document_import.cpp
@@ -85,12 +87,20 @@ target_link_libraries(navasync-pitch-benchmark PRIVATE NavaSync::audio navasync_
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
   target_compile_options(navasync-pitch-benchmark PRIVATE -Wno-missing-field-initializers)
 endif()
+# Step 24.17: performance-evaluation benchmark (synthetic takes; not a test).
+add_executable(navasync-practice-benchmark tools/practice_benchmark.cpp)
+target_include_directories(navasync-practice-benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(navasync-practice-benchmark PRIVATE NavaSync::practice navasync_warnings)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(navasync-practice-benchmark PRIVATE -Wno-missing-field-initializers)
+endif()
 
 # C ABI tests: link the shared library and use only its public header, like
 # the Dart FFI bindings do.
 if(TARGET navasync_c)
   add_executable(navasync_capi_tests capi/test_c_api.cpp capi/test_staff_lines.cpp capi/test_polyphony.cpp capi/test_metronome.cpp
-                 capi/test_pdf_export.cpp capi/test_thumbnail.cpp capi/test_pitch.cpp)
+                 capi/test_pdf_export.cpp capi/test_thumbnail.cpp capi/test_pitch.cpp
+                 capi/test_practice.cpp)
   target_link_libraries(navasync_capi_tests PRIVATE navasync_c navasync_test_support GTest::gtest
                         GTest::gtest_main navasync_warnings)
   target_compile_definitions(navasync_capi_tests PRIVATE NAVASYNC_FONT_DIR="${PROJECT_SOURCE_DIR}/app/assets/fonts")

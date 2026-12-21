@@ -23,6 +23,7 @@ import 'actions.dart';
 import 'annotation_ui.dart';
 import 'app_scope.dart';
 import 'pdf_export_dialog.dart';
+import 'practice/performance_overlay.dart';
 import 'design/components.dart';
 import 'design/tokens.dart';
 import 'editing/adaptive_toolbars.dart';
@@ -1231,39 +1232,62 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
       };
       final editing = s.canEditMusic && s.annotations.mode.allowsMusicInput;
       final overlay = editing ? _editOverlay(s, scene) : const _EditOverlay();
+      // Step 24: while performance feedback is shown, the recognition
+      // colours of the notation are drawn in ink (display only), so red and
+      // orange on the score mean the performance (toggle in the panel).
       final canvas = SizedBox(
         width: scene.width,
         height: scene.height,
         child: RepaintBoundary(
-          child: CustomPaint(
-            size: Size(scene.width, scene.height),
-            painter: _ScorePainter(
-              scene,
-              highlights.toList(),
-              theme.colorScheme.primary,
-              overlay: overlay,
-              rect: _rectStart == null
-                  ? null
-                  : Rect.fromPoints(_rectStart!, _rectEnd!),
+          child: ValueListenableBuilder<bool>(
+            valueListenable: s.performance.recognitionColorsHidden,
+            builder: (context, neutral, _) => CustomPaint(
+              size: Size(scene.width, scene.height),
+              painter: _ScorePainter(
+                scene,
+                highlights.toList(),
+                theme.colorScheme.primary,
+                overlay: overlay,
+                neutral: neutral,
+                rect: _rectStart == null
+                    ? null
+                    : Rect.fromPoints(_rectStart!, _rectEnd!),
+              ),
             ),
           ),
         ),
       );
+      final pageBoxes = <String, score_model.RenderBox>{
+        for (final e in r.score.entries.where(
+          (e) => e.renderedPage == pv.page && e.box != null,
+        ))
+          '${e.sourcePageIndex}|${e.sourceSymbolId}': score_model.RenderBox(
+            e.box!.x - scene.viewBoxOrigin.dx,
+            e.box!.y - scene.viewBoxOrigin.dy,
+            e.box!.width,
+            e.box!.height,
+          ),
+      };
       final followOverlay = IgnorePointer(
         child: RepaintBoundary(
-          child: CustomPaint(
-            painter: _FollowCursorPainter(s.metronome, pv.page, {
-              for (final e in r.score.entries.where(
-                (e) => e.renderedPage == pv.page && e.box != null,
-              ))
-                '${e.sourcePageIndex}|${e.sourceSymbolId}':
-                    score_model.RenderBox(
-                      e.box!.x - scene.viewBoxOrigin.dx,
-                      e.box!.y - scene.viewBoxOrigin.dy,
-                      e.box!.width,
-                      e.box!.height,
-                    ),
-            }),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CustomPaint(
+                size: Size(scene.width, scene.height),
+                painter: _FollowCursorPainter(s.metronome, pv.page, pageBoxes),
+              ),
+              // Step 24: Performance Evaluation feedback (separate layer).
+              CustomPaint(
+                size: Size(scene.width, scene.height),
+                painter: PerformanceOverlayPainter(
+                  s.performance,
+                  pv.page,
+                  pageBoxes,
+                  theme.brightness,
+                ),
+              ),
+            ],
           ),
         ),
       );
@@ -1694,6 +1718,7 @@ class _ScorePainter extends CustomPainter {
     this.color, {
     this.overlay = const _EditOverlay(),
     this.rect,
+    this.neutral = false,
   });
   final SvgScene scene;
   final List<RenderMapEntry> highlights;
@@ -1701,9 +1726,12 @@ class _ScorePainter extends CustomPainter {
   final _EditOverlay overlay;
   final Rect? rect;
 
+  /// Recognition colours drawn in ink (performance feedback shown).
+  final bool neutral;
+
   @override
   void paint(Canvas canvas, Size size) {
-    paintSvgScene(canvas, scene);
+    paintSvgScene(canvas, scene, neutralColors: neutral);
     for (final (b, c) in overlay.marks) {
       canvas.drawRect(
         b.inflate(1.5),
@@ -1792,6 +1820,7 @@ class _ScorePainter extends CustomPainter {
   @override
   bool shouldRepaint(_ScorePainter old) =>
       old.scene != scene ||
+      old.neutral != neutral ||
       old.color != color ||
       old.highlights.length != highlights.length ||
       old.rect != rect ||

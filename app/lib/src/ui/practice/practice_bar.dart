@@ -19,9 +19,20 @@ class PracticeBar extends StatelessWidget {
     super.key,
     required this.metronome,
     required this.compact,
+    this.onEvaluate,
   });
   final MetronomeController metronome;
   final bool compact;
+
+  /// Opens Performance Evaluation (step 24); hidden when null.
+  final VoidCallback? onEvaluate;
+
+  Widget _evaluate() => IconButton(
+    key: const ValueKey('practice-evaluate'),
+    tooltip: 'Performance Evaluation',
+    onPressed: onEvaluate,
+    icon: const Icon(Icons.insights_rounded),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +65,7 @@ class PracticeBar extends StatelessWidget {
           const SizedBox(width: NavaSpace.xs),
           TimeSignatureChip(metronome: m),
           DisplayModeToggle(metronome: m),
+          if (onEvaluate != null) _evaluate(),
         ],
       ),
       Padding(
@@ -96,6 +108,7 @@ class PracticeBar extends StatelessWidget {
           VolumeControl(metronome: m, width: 120),
           OperationSelector(metronome: m, dense: true),
           DisplayModeToggle(metronome: m),
+          if (onEvaluate != null) _evaluate(),
         ],
       ),
       _FollowStatus(metronome: m),

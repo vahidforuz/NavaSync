@@ -11,6 +11,7 @@ extension MusicEditOps on AppState {
       _engine != null &&
       hasDocument &&
       !running &&
+      !evaluationLocked &&
       current?.state(Stage.duration) == StageState.completed;
 
   /// Notes and rests of the current page as the engine lists them (cached

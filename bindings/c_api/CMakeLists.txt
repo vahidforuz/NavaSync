@@ -10,12 +10,13 @@ add_library(navasync_c SHARED
   src/parameters.cpp
   src/metronome.cpp
   src/pitch_detector.cpp
+  src/practice.cpp
 )
 target_include_directories(navasync_c
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(navasync_c PRIVATE NAVASYNC_C_BUILD=1)
-target_link_libraries(navasync_c PRIVATE NavaSync::core NavaSync::audio opencv_imgproc navasync_warnings)
+target_link_libraries(navasync_c PRIVATE NavaSync::core NavaSync::audio NavaSync::practice opencv_imgproc navasync_warnings)
 if(UNIX AND NOT APPLE)
   target_link_libraries(navasync_c PRIVATE dl)
 endif()

@@ -351,6 +351,10 @@ class NativePitchDetector implements PitchEngine {
   bool _disposed = false;
 
   /// Struct sizes agree with the C header (128, 104, 152, 120 bytes).
+  /// The native handle, for attaching a Performance Evaluation session
+  /// (ns_practice_attach). The detector keeps ownership.
+  Pointer<PitchHandle> get handle => _handle;
+
   static bool get layoutOk =>
       sizeOf<NativePitchFrame>() == 128 &&
       sizeOf<NativePitchNoteEvent>() == 104 &&

@@ -19,6 +19,12 @@ namespace navasync::audio {
 struct PitchCandidate {
   double frequency_hz = 0.0;  ///< 0 when no period was found in range
   double confidence = 0.0;    ///< 0..1, the algorithm's periodicity measure
+  /// Periodicity measure (same scale as `confidence`) at twice the chosen
+  /// period (one octave lower) and at half of it (one octave higher); −1
+  /// when that period is outside the analysable range. Evidence for
+  /// octave-ambiguity checks (step 24.4); never used to change the estimate.
+  double lower_octave_confidence = -1.0;
+  double upper_octave_confidence = -1.0;
 };
 
 class PitchAlgorithm {

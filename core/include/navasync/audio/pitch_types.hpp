@@ -86,6 +86,10 @@ struct PitchFrame {
   double processing_ms = 0.0;    ///< time spent analysing this frame
   double latency_ms = -1.0;      ///< estimated capture-to-result latency; -1 unknown
   AlgorithmId algorithm = AlgorithmId::kYin;
+  /// Octave-ambiguity evidence of the raw estimate (PitchCandidate): the
+  /// periodicity one octave lower / higher, −1 unknown or not analysed.
+  double lower_octave_confidence = -1.0;
+  double upper_octave_confidence = -1.0;
 };
 
 /// A note aggregated from consecutive voiced frames (experimental onset

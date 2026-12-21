@@ -44,7 +44,7 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 13 /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 14 /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
                              5: ledger lines and extended staff geometry (stage 13);
                              6: pitch and octave interpretation (stage 14);
@@ -55,7 +55,8 @@ extern "C" {
                              11: metronome quarter-note clock, pause/resume,
                                  and score follow plan;
                              12: PDF export (step 21.5; additive);
-                             13: microphone pitch detection (step 23; additive) */
+                             13: microphone pitch detection (step 23; additive);
+                             14: real-time performance evaluation (step 24; additive) */
 
 typedef int32_t ns_status;
 
@@ -859,6 +860,149 @@ NS_API char* ns_pitch_diagnostics_json(ns_pitch_detector* detector);
    cents, note_name; voiced = 0 when the frequency is not positive). */
 NS_API ns_status ns_pitch_describe_frequency(double frequency_hz, double reference_a4, int32_t prefer_flats,
                                              ns_pitch_frame* out);
+
+/* ===================================================================== */
+/* Step 24 — real-time performance evaluation                            */
+/* ===================================================================== */
+/*
+ * A practice session evaluates a monophonic performance against the expected
+ * notes of the Digital Score. It does not capture audio itself: attached to
+ * a pitch detector (ns_practice_attach), it receives that detector's frames
+ * and notes from the step 23 analysis thread, and it reads the score clock
+ * (audible position, count-in, pause) from an attached metronome running the
+ * Follow Score plan. Without a metronome, clock samples are submitted with
+ * ns_practice_submit_clock (tests, files).
+ *
+ * Time base: milliseconds since ns_practice_start on the steady clock when
+ * the detector's samples carry timestamps (live capture); otherwise the
+ * detector's stream time (ns_pitch_submit with timestamp -1).
+ *
+ * Only one session can be attached to a detector, and only one detector can
+ * listen to the microphone at a time. The attached detector cannot be
+ * reconfigured or reset (NS_ERR_STATE). Nothing is recorded or stored:
+ * results stay in memory until the session is destroyed.
+ *
+ * Results carry a revision: ns_practice_read_results returns the notes that
+ * changed after a given revision. A result is provisional until `final`.
+ * Verdict codes are listed in ns_practice_verdict_keys_json().
+ */
+typedef struct ns_practice ns_practice; /* opaque */
+
+typedef struct ns_practice_expected_note {
+  char key[64];                  /* stable score symbol id ("page|symbol") */
+  char exclusion[64];            /* why it is not evaluated ("" if evaluable) */
+  int32_t measure;               /* number shown in the score */
+  int32_t measure_index;
+  int32_t rest;
+  int32_t midi;                  /* sounding pitch, -1 unknown */
+  int32_t evaluable;
+  int32_t tie_or_repeat_ambiguous;
+  int32_t duration_estimated;
+  double onset_quarters;         /* score position, quarter notes */
+  double duration_quarters;
+} ns_practice_expected_note;
+
+typedef struct ns_practice_measure {
+  int32_t number;
+  double start_quarters, length_quarters;
+  double ms_per_quarter;         /* at the session tempo */
+  double beat_quarters;          /* local metronome pulse */
+} ns_practice_measure;
+
+typedef struct ns_practice_config {
+  int32_t mode;                  /* 0 guided, 1 free (experimental) */
+  int32_t score_aware;           /* octave/harmonic resolution with acoustic evidence */
+  int32_t reject_metronome_clicks;
+  int32_t evaluate_duration;
+  double reference_a4;
+  double timing_tolerance_beats, timing_tolerance_min_ms, timing_tolerance_max_ms;
+  double significant_timing_factor;
+  double search_window_beats, search_window_max_ms;
+  double intonation_excellent_cents, intonation_good_cents, intonation_fair_cents;
+  double duration_tolerance, duration_tolerance_min_ms;
+  double min_confidence;
+  double latency_compensation_ms; /* subtracted from detected times */
+  double weight_pitch, weight_rhythm, weight_intonation, weight_duration;
+  double extra_penalty_scale, extra_penalty_max;
+  int32_t min_evaluated_notes, min_metric_notes;
+  double min_coverage;
+} ns_practice_config;
+
+typedef struct ns_practice_note_result {
+  int32_t index;                 /* into the expected notes */
+  int32_t final;
+  int32_t pitch, timing, intonation, duration; /* verdict codes */
+  int32_t raw_midi, detected_midi, context_corrected, intonation_frames;
+  int64_t detected_id;
+  double expected_hz, detected_hz, cents, cents_spread, confidence;
+  double timing_error_ms, expected_duration_ms, detected_duration_ms, duration_error;
+  double alignment_confidence;
+  uint64_t revision;
+  char reason[96];
+} ns_practice_note_result;
+
+typedef struct ns_practice_extra_note {
+  int64_t detected_id;
+  int32_t midi, measure, during_rest, final;
+  double onset_quarters, onset_ms, duration_ms, confidence;
+} ns_practice_extra_note;
+
+typedef struct ns_practice_state {
+  int32_t active;                /* started and not stopped */
+  int32_t attached;              /* to a live pitch detector */
+  int32_t clock_state;           /* 0 stopped, 1 count-in, 2 running, 3 paused */
+  int32_t current_index;         /* expected note at the playing position, -1 */
+  int32_t expected_notes, result_count, extra_count;
+  int32_t ignored_detections;    /* metronome clicks */
+  uint64_t revision;
+  double position_quarters;      /* score position at the latest update; NaN unknown */
+  double now_ms;                 /* session time of the latest update */
+  int64_t frames, notes, updates;
+  double update_ms_last, update_ms_p95, update_ms_max;    /* evaluator cost */
+  double feedback_latency_ms_p50, feedback_latency_ms_p95; /* detected onset → first verdict */
+} ns_practice_state;
+
+NS_API void ns_practice_default_config(ns_practice_config* out);
+NS_API ns_practice* ns_practice_create(void);
+/* Detaches and releases the session. */
+NS_API void ns_practice_destroy(ns_practice* practice);
+/* Expected notes (sorted by onset) and measures (sorted by start); only while
+   inactive. */
+NS_API ns_status ns_practice_set_score(ns_practice* practice, const ns_practice_expected_note* notes, int32_t note_count,
+                                       const ns_practice_measure* measures, int32_t measure_count);
+NS_API ns_status ns_practice_configure(ns_practice* practice, const ns_practice_config* config);
+NS_API ns_status ns_practice_get_config(ns_practice* practice, ns_practice_config* out);
+/* Detector (required) and metronome (optional, may be NULL). Only while
+   inactive. The handles must outlive the attachment or be destroyed through
+   their own API (which detaches them safely). */
+NS_API ns_status ns_practice_attach(ns_practice* practice, ns_pitch_detector* detector, ns_metronome* metronome);
+NS_API void ns_practice_detach(ns_practice* practice);
+/* Starts a new evaluation (previous results are discarded). */
+NS_API ns_status ns_practice_start(ns_practice* practice);
+/* Ends the evaluation: open results become final; results stay readable. */
+NS_API ns_status ns_practice_stop(ns_practice* practice);
+/* A clock sample without a metronome: session time (ms), score position
+   (quarters) and clock state (see ns_practice_state.clock_state). */
+NS_API ns_status ns_practice_submit_clock(ns_practice* practice, double time_ms, double quarters, int32_t clock_state);
+/* Re-evaluates at the latest time (also done on every detector batch). With
+   a metronome attached the evaluation follows the session clock: call it
+   regularly (the app polls every 25 ms) so the score position, the current
+   note and the verdicts advance even when the microphone delivers late or
+   nothing; audio missing beyond the delivery grace (250-1500 ms, from the
+   measured lag) is treated as signal loss (notes there become uncertain,
+   "microphone signal lost"), never as an indefinite wait. Without a
+   metronome (submitted clock), time follows the submitted data only. */
+NS_API ns_status ns_practice_update(ns_practice* practice);
+NS_API ns_status ns_practice_get_state(ns_practice* practice, ns_practice_state* out);
+/* Results whose revision is greater than `after_revision`, in score order;
+   returns the count written (at most capacity), -1 on error. */
+NS_API int32_t ns_practice_read_results(ns_practice* practice, uint64_t after_revision, ns_practice_note_result* out,
+                                        int32_t capacity);
+NS_API int32_t ns_practice_read_extras(ns_practice* practice, ns_practice_extra_note* out, int32_t capacity);
+/* Summary (scores, metrics, coverage, measures) as JSON; caller frees. */
+NS_API char* ns_practice_summary_json(ns_practice* practice);
+/* The verdict codes and their keys as JSON; caller frees. */
+NS_API char* ns_practice_verdict_keys_json(void);
 
 #ifdef __cplusplus
 }

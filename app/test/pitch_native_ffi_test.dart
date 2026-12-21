@@ -37,7 +37,7 @@ void main() {
 
   test('struct layout matches the C header', () {
     expect(NativePitchDetector.layoutOk, isTrue);
-    expect(kExpectedAbiVersion, 13);
+    expect(kExpectedAbiVersion, 14);
   });
 
   test('detects submitted notes and note events', () {

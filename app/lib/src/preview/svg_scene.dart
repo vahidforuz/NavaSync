@@ -476,6 +476,10 @@ class SvgScene {
 
   ui.Picture? _picture;
 
+  /// The same drawing with every coloured mark in ink (step 24: recognition
+  /// colours hidden while performance feedback is shown). Display only.
+  ui.Picture? _neutralPicture;
+
   int get shapeCount => items.where((i) => i.path != null).length;
   int get textCount => items.where((i) => i.text != null).length;
 }
@@ -759,16 +763,31 @@ void paintSvgScene(
   Canvas canvas,
   SvgScene scene, {
   Color background = const Color(0xFFFFFFFF),
+  bool neutralColors = false,
 }) {
   canvas.drawRect(
     Rect.fromLTWH(0, 0, scene.width, scene.height),
     Paint()..color = background,
   );
+  if (neutralColors) {
+    scene._neutralPicture ??= _record(scene, neutral: true);
+    canvas.drawPicture(scene._neutralPicture!);
+    return;
+  }
   scene._picture ??= _record(scene);
   canvas.drawPicture(scene._picture!);
 }
 
-ui.Picture _record(SvgScene scene) {
+/// Ink for a coloured (chromatic) mark; grays, black and white unchanged.
+Color neutralInk(Color c) {
+  final r = (c.r * 255).round(), g = (c.g * 255).round(), b = (c.b * 255).round();
+  final spread = [r, g, b].reduce((x, y) => x > y ? x : y) - [r, g, b].reduce((x, y) => x < y ? x : y);
+  if (spread < 32) return c;
+  return Color.from(alpha: c.a, red: 0, green: 0, blue: 0);
+}
+
+ui.Picture _record(SvgScene scene, {bool neutral = false}) {
+  Color? ink(Color? c) => c == null || !neutral ? c : neutralInk(c);
   final recorder = ui.PictureRecorder();
   final c = Canvas(recorder);
   final fillPaint = Paint()..style = PaintingStyle.fill;
@@ -777,12 +796,12 @@ ui.Picture _record(SvgScene scene) {
     ..strokeJoin = StrokeJoin.miter;
   for (final it in scene.items) {
     if (it.path != null) {
-      if (it.fill != null) c.drawPath(it.path!, fillPaint..color = it.fill!);
+      if (it.fill != null) c.drawPath(it.path!, fillPaint..color = ink(it.fill)!);
       if (it.stroke != null && it.strokeWidth > 0) {
         c.drawPath(
           it.path!,
           strokePaint
-            ..color = it.stroke!
+            ..color = ink(it.stroke)!
             ..strokeWidth = it.strokeWidth,
         );
       }
@@ -792,7 +811,7 @@ ui.Picture _record(SvgScene scene) {
           text: it.text,
           style: TextStyle(
             fontSize: it.fontSize,
-            color: it.fill,
+            color: ink(it.fill),
             fontFamily: 'serif',
             height: 1,
           ),

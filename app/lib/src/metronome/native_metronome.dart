@@ -186,6 +186,10 @@ class NativeMetronome {
   )
   _state;
   late final Pointer<MetronomeHandle> _handle;
+
+  /// The native handle, for a Performance Evaluation session that reads the
+  /// metronome's clock (ns_practice_attach). The metronome keeps ownership.
+  Pointer<MetronomeHandle> get handle => _handle;
   bool _disposed = false;
 
   void configure(void Function(NativeMetronomeConfig) fill) {

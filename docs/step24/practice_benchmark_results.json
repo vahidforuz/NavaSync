@@ -1,0 +1,52 @@
+{
+  "format": "navasync.practice_benchmark/1",
+  "synthetic": true,
+  "exact": {
+    "yin 48k, sine": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "yin 48k, saw": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "yin 48k, clarinet": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "yin 48k, weak-fundamental": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "mpm 48k, sine": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "mpm 48k, saw": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "mpm 48k, clarinet": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "mpm 48k, weak-fundamental": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "yin 44.1k, sine": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "yin 44.1k, saw": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 99.4792, "duration_measured": 192, "overall_min": 99.375},
+    "yin 44.1k, clarinet": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "yin 44.1k, weak-fundamental": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 99.4792, "duration_measured": 192, "overall_min": 99.375},
+    "yin 48k, saw, 30 dB SNR": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 97.9167, "duration_measured": 192, "overall_min": 98.125},
+    "yin 48k, saw, 20 dB SNR": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 94.7917, "duration_measured": 192, "overall_min": 96.25},
+    "yin 48k, saw, vibrato 30 cents": {"takes": 12, "notes": 192, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 100, "duration_measured": 192, "overall_min": 100},
+    "all clean conditions": {"takes": 144, "notes": 2304, "pitch_correct_pct": 100, "on_time_pct": 100, "duration_correct_pct": 99.9132, "duration_measured": 2304, "overall_min": 99.375}
+  },
+  "errors": {
+    "early": {"recognised": 17, "injected": 17},
+    "late": {"recognised": 18, "injected": 19},
+    "missed": {"recognised": 15, "injected": 15},
+    "octave": {"recognised": 25, "injected": 25},
+    "sharp (poor)": {"recognised": 22, "injected": 25},
+    "too short": {"recognised": 22, "injected": 22},
+    "wrong note": {"recognised": 21, "injected": 21},
+    "extra": {"reported": 6, "injected": 6},
+    "untouched": {"correct_on_time": 624, "notes": 624}
+  },
+  "score_aware": {
+    "saw / independent": {"false_acceptance": 0, "wrong_played": 72, "false_rejection": 0, "right_played": 120, "octave_errors": 0, "aligned": 192, "notes": 192},
+    "saw / score-aware": {"false_acceptance": 0, "wrong_played": 72, "false_rejection": 0, "right_played": 120, "octave_errors": 0, "aligned": 192, "notes": 192},
+    "clarinet / independent": {"false_acceptance": 0, "wrong_played": 72, "false_rejection": 0, "right_played": 120, "octave_errors": 0, "aligned": 192, "notes": 192},
+    "clarinet / score-aware": {"false_acceptance": 0, "wrong_played": 72, "false_rejection": 0, "right_played": 120, "octave_errors": 0, "aligned": 192, "notes": 192},
+    "weak-fundamental / independent": {"false_acceptance": 0, "wrong_played": 72, "false_rejection": 0, "right_played": 120, "octave_errors": 0, "aligned": 192, "notes": 192},
+    "weak-fundamental / score-aware": {"false_acceptance": 0, "wrong_played": 72, "false_rejection": 0, "right_played": 120, "octave_errors": 0, "aligned": 192, "notes": 192},
+    "ambiguous (weak odd partials) / independent": {"false_acceptance": 0, "wrong_played": 72, "false_rejection": 120, "right_played": 120, "octave_errors": 120, "aligned": 190, "notes": 192},
+    "ambiguous (weak odd partials) / score-aware": {"false_acceptance": 0, "wrong_played": 72, "false_rejection": 29, "right_played": 120, "octave_errors": 29, "aligned": 190, "notes": 192}
+  },
+  "latency_ms": {
+    "detector cost per 10 ms block": {"p50": 0.267611, "p95": 0.419807, "p99": 0.484608, "n": 233004},
+    "evaluator cost per update": {"p50": 0.004209, "p95": 0.010341, "p99": 0.019057, "n": 233004},
+    "detected onset to first verdict (stream)": {"p50": 67.3542, "p95": 73.3542, "p99": 73.3542, "n": 2688},
+    "true onset to first verdict (stream)": {"p50": 77.5, "p95": 87.5, "p99": 90, "n": 2688}
+  },
+  "long_session": {"minutes": 30, "notes": 3600, "correct": 3600, "on_time": 3600, "overall": 100, "update_p95_ms": 0.051495, "update_max_ms": 1.47642, "rss_start_mb": 22.2461, "rss_1min_mb": 22.2461, "rss_end_mb": 22.2461, "wall_s": 60.8568},
+  "takes_per_condition": 12,
+  "wall_seconds": 170.756
+}

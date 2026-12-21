@@ -11,6 +11,17 @@ import 'native_metronome.dart';
 import 'score_timeline.dart';
 import 'tap_tempo.dart';
 
+/// Step 24: a session that owns the transport (Performance Evaluation).
+/// While it owns it, the metronome's own play/pause/stop controls are
+/// routed to it, and seeking, restarting or switching mode is refused, so
+/// the score clock, the cursor and the evaluation can never diverge.
+abstract interface class TransportOwner {
+  String get ownerLabel;
+  void ownerPause();
+  void ownerResume();
+  void ownerStop();
+}
+
 class MetronomeController extends ChangeNotifier {
   MetronomeController() {
     _restoreFuture = _restore();
@@ -39,6 +50,7 @@ class MetronomeController extends ChangeNotifier {
   /// Score is selected and stopped. Standard (Independent) mode is unaffected.
   void setFollowValidation(FollowValidation mode) {
     if (running) return;
+    if (_routed('change the follow validation')) return;
     change((m) => m.strictTiming = mode == FollowValidation.strict);
     if (followScore) prepareFollow();
   }
@@ -83,6 +95,65 @@ class MetronomeController extends ChangeNotifier {
 
   /// Position where the cursor waits (count-in, stopped): the start position.
   double _cursorRest = 0;
+
+  /// The session owning the transport, or null (see [TransportOwner]).
+  TransportOwner? get owner => _owner;
+  TransportOwner? _owner;
+  bool _ownerCall = false;
+
+  /// Why the last transport request was refused (shown by the panels).
+  String? transportNotice;
+
+  /// Gives [owner] the transport. Tempo trainer, practice duration and
+  /// measure repetition are suspended in the engine configuration while it
+  /// is owned; the user's settings themselves are not changed.
+  void claim(TransportOwner owner) {
+    _owner = owner;
+    transportNotice = null;
+    _log('transport owned by ${owner.ownerLabel}');
+    notifyListeners();
+  }
+
+  void release(TransportOwner owner) {
+    if (!identical(_owner, owner)) return;
+    _owner = null;
+    transportNotice = null;
+    _log('transport released by ${owner.ownerLabel}');
+    notifyListeners();
+  }
+
+  /// Runs [body] on behalf of the owner (its own transport calls).
+  T asOwner<T>(T Function() body) {
+    final was = _ownerCall;
+    _ownerCall = true;
+    try {
+      return body();
+    } finally {
+      _ownerCall = was;
+    }
+  }
+
+  /// True when the request was handled by (or refused because of) the owner.
+  bool _routed(String action) {
+    final o = _owner;
+    if (o == null || _ownerCall) return false;
+    switch (action) {
+      case 'pause':
+        o.ownerPause();
+      case 'resume':
+        o.ownerResume();
+      case 'stop':
+        o.ownerStop();
+      default:
+        transportNotice = '${o.ownerLabel} controls playback. Stop it to $action.';
+        _log('refused "$action": ${o.ownerLabel} owns the transport');
+        notifyListeners();
+    }
+    return true;
+  }
+
+  bool get _sessionOwned => _owner != null;
+  bool get _repeat => repeatMeasures && !_sessionOwned;
 
   /// Controlled diagnostics: debug builds, or NAVASYNC_FOLLOW_DEBUG=1.
   static final bool diagnostics = () {
@@ -241,7 +312,16 @@ class MetronomeController extends ChangeNotifier {
 
   int get followMeasureIndex =>
       followTimeline?.measureIndexAt(heardQuarters) ?? -1;
+  /// The Follow Score status; while a session owns the transport it names
+  /// the owner (and why a control was refused), so all surfaces agree.
   String get followStatus {
+    final base = _followStatusBase;
+    final o = _owner;
+    if (o == null || base.isEmpty) return base;
+    return '${o.ownerLabel} · $base${transportNotice == null ? '' : ' — $transportNotice'}';
+  }
+
+  String get _followStatusBase {
     if (!followScore) return '';
     if (completed) return 'Score complete';
     if (error != null) return error!;
@@ -379,6 +459,7 @@ class MetronomeController extends ChangeNotifier {
   }
 
   void setOperatingMode(bool follow) {
+    if (followScore != follow && _routed('change the operating mode')) return;
     if (followScore == follow) {
       // Restored or re-selected Follow Score: prepare the cursor if needed.
       if (follow && !running && timelineBuilder != null &&
@@ -445,6 +526,7 @@ class MetronomeController extends ChangeNotifier {
   }
 
   void startAtEvent(String id, int renderedPage) {
+    if (_routed('start from a selected note')) return;
     setOperatingMode(true);
     final timeline = prepareFollow();
     if (timeline == null) return;
@@ -545,7 +627,7 @@ class MetronomeController extends ChangeNotifier {
   void _configure() {
     final native = _native;
     if (native == null) return;
-    final repeatMeter = followScore && repeatMeasures && followTimeline != null
+    final repeatMeter = followScore && _repeat && followTimeline != null
         ? followTimeline!.measures
               .where((x) => x.number == repeatFrom)
               .firstOrNull
@@ -574,8 +656,10 @@ class MetronomeController extends ChangeNotifier {
       c.beatLevel = beatLevel;
       c.subLevel = subLevel;
       c.countIn = countIn;
-      c.practiceDuration = practiceDuration;
-      c.progressEnabled = progressEnabled ? 1 : 0;
+      // Owned by a session: one steady tempo and no time limit (the session
+      // decides where it ends); restored when the session ends.
+      c.practiceDuration = _sessionOwned ? 0 : practiceDuration;
+      c.progressEnabled = progressEnabled && !_sessionOwned ? 1 : 0;
       c.progressStart = progressStart;
       c.progressTarget = progressTarget;
       c.progressStep = progressStep;
@@ -587,8 +671,19 @@ class MetronomeController extends ChangeNotifier {
     });
   }
 
+  /// The native metronome (created on first use), for Performance
+  /// Evaluation, which reads its clock. Null when it cannot be created.
+  NativeMetronome? ensureNative() {
+    try {
+      return _native ??= NativeMetronome();
+    } catch (_) {
+      return null;
+    }
+  }
+
   void start() {
     if (running) return;
+    if (_routed('start the metronome')) return;
     try {
       _native ??= NativeMetronome();
       if (followScore) {
@@ -603,13 +698,13 @@ class MetronomeController extends ChangeNotifier {
         if (startQuarters >= timeline.end.value) startQuarters = 0;
         _startScoreToken = _activeScoreToken;
         final measures = timeline.measures;
-        final from = repeatMeasures
+        final from = _repeat
             ? measures.indexWhere((x) => x.number == repeatFrom)
             : -1;
-        final to = repeatMeasures
+        final to = _repeat
             ? measures.lastIndexWhere((x) => x.number == repeatTo)
             : -1;
-        if (repeatMeasures && (from < 0 || to < from)) {
+        if (_repeat && (from < 0 || to < from)) {
           error = 'Invalid repeat measure range';
           notifyListeners();
           return;
@@ -630,7 +725,7 @@ class MetronomeController extends ChangeNotifier {
           repeatStart: from,
           repeatEnd: to < 0 ? -1 : to + 1,
         );
-        _cursorRest = repeatMeasures
+        _cursorRest = _repeat
             ? measures[from].start.value
             : startQuarters;
         _native!.setFollowStart(_cursorRest);
@@ -725,6 +820,7 @@ class MetronomeController extends ChangeNotifier {
   }
 
   void stop() {
+    if (_routed('stop')) return;
     _poll?.cancel();
     _poll = null;
     _native?.stop();
@@ -742,6 +838,7 @@ class MetronomeController extends ChangeNotifier {
 
   void pause() {
     if (!running || paused) return;
+    if (_routed('pause')) return;
     _native?.pause();
     paused = true;
     notifyListeners();
@@ -749,6 +846,7 @@ class MetronomeController extends ChangeNotifier {
 
   void resume() {
     if (!running || !paused) return;
+    if (_routed('resume')) return;
     if (followScore &&
         (scoreStillCurrent?.call() == false ||
             !identical(scoreToken?.call(), _activeScoreToken))) {
@@ -780,11 +878,13 @@ class MetronomeController extends ChangeNotifier {
   }
 
   void restart() {
+    if (_routed('restart')) return;
     stop();
     start();
   }
 
   void moveMeasure(int delta) {
+    if (_routed('move to another measure')) return;
     final timeline = followTimeline ?? buildTimeline();
     if (timeline == null || !timeline.valid) return;
     final index = timeline
@@ -804,6 +904,7 @@ class MetronomeController extends ChangeNotifier {
   }
 
   void setStartPosition(double quarter, {bool play = false}) {
+    if (_routed('change the start position')) return;
     if (running) stop();
     startQuarters = quarter;
     _startScoreToken = scoreToken?.call();

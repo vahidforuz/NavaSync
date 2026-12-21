@@ -9,7 +9,10 @@
 #include <mutex>
 #include <numeric>
 #include <thread>
+#include <unordered_set>
 #include <vector>
+
+#include "metronome_clock.hpp"
 #if defined(__linux__)
 #include <dlfcn.h>
 #endif
@@ -195,6 +198,9 @@ struct ns_metronome {
   uint64_t follow_end_frame = 0;
   double follow_start_quarter = 0;
   int64_t start_ns = 0;
+  // Step 24: (steady time, audible position, state) per worker iteration, for
+  // performance evaluation. Guarded by `mutex`.
+  std::vector<navasync::capi::MetronomeClockSample> clock_ring;
 };
 
 namespace {
@@ -414,22 +420,54 @@ double clock_at(const ns_metronome& m, uint64_t played) {
   }
   return 0;
 }
+double clock_rate_at(const ns_metronome& m, uint64_t played) {
+  for (auto it = m.clock_points.rbegin(); it != m.clock_points.rend(); ++it) {
+    if (it->frame <= played) return it->rate;
+  }
+  return 0;
+}
+/// Records the audible clock at the current steady time (caller holds m.mutex).
+void record_clock(ns_metronome& m, uint64_t played) {
+  using S = navasync::capi::MetronomeClockState;
+  S state = S::kRunning;
+  if (m.paused) state = S::kPaused;
+  else if (m.follow_done && played >= m.follow_end_frame) state = S::kStopped;
+  else if (clock_rate_at(m, played) <= 0.0) state = S::kCountIn;  // count-in or not started yet
+  m.clock_ring.push_back({navasync::capi::steadyNowNs(), m.state.heard_quarters, state});
+  if (m.clock_ring.size() > 4096) m.clock_ring.erase(m.clock_ring.begin(), m.clock_ring.begin() + 2048);
+}
+std::mutex& metronome_registry_mutex() {
+  static auto* mutex = new std::mutex();
+  return *mutex;
+}
+std::unordered_set<const ns_metronome*>& metronome_registry() {
+  static auto* set = new std::unordered_set<const ns_metronome*>();
+  return *set;
+}
 void run(ns_metronome* m) {
 #if defined(__linux__)  // desktop Linux and Android
   AudioOut pulse;
   auto silent_origin = std::chrono::steady_clock::now();
+  // Output latency when the device was closed: the silent clock continues
+  // from the position that was heard (no jump).
+  uint64_t silent_lag = 0, last_latency = 0;
   int16_t pcm[256];
   while (!m->quit.load()) {
     bool visual_only;
     {
       std::lock_guard lock(m->mutex);
-      visual_only = m->config.visual_only != 0;
+      // Muted: nothing to play, so no device either. The clock is paced by
+      // the steady clock, exactly like Visual only. (Paced by a device that
+      // plays silence, it ran up to 20 % slow while the device buffer
+      // filled, and Follow Score and the evaluation followed that.)
+      visual_only = m->config.visual_only != 0 || m->config.mute != 0;
     }
     if (visual_only && pulse.stream) {
       pulse.close();
+      silent_lag = std::min(last_latency, m->written);
       silent_origin = std::chrono::steady_clock::now() -
           std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-              std::chrono::duration<double>(static_cast<double>(m->written) / sample_rate));
+              std::chrono::duration<double>(static_cast<double>(m->written - silent_lag) / sample_rate));
     }
     if (!visual_only && !pulse.stream && !pulse.open()) {
       std::lock_guard lock(m->mutex);
@@ -440,9 +478,10 @@ void run(ns_metronome* m) {
     render(*m, pcm, 256);
     uint64_t played = m->written;
     if (visual_only) {
+      played = m->written > silent_lag ? m->written - silent_lag : 0;
       std::this_thread::sleep_until(silent_origin +
           std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-              std::chrono::duration<double>(static_cast<double>(m->written) / sample_rate)));
+              std::chrono::duration<double>(static_cast<double>(played) / sample_rate)));
     } else {
       if (!pulse.write(pcm, 256)) {
         std::lock_guard lock(m->mutex);
@@ -451,6 +490,8 @@ void run(ns_metronome* m) {
         break;
       }
       const uint64_t latency_frames = pulse.latency_frames();
+      last_latency = latency_frames;
+      silent_lag = 0;
       played = m->written > latency_frames ? m->written - latency_frames : 0;
     }
     std::lock_guard lock(m->mutex);
@@ -458,6 +499,7 @@ void run(ns_metronome* m) {
     m->state.measure = m->measure;
     m->state.elapsed_seconds = m->practice_seconds;
     m->state.heard_quarters = clock_at(*m, played);
+    record_clock(*m, played);
     for (auto it = m->events.rbegin(); it != m->events.rend(); ++it) {
       if (it->frame <= played) {
         if (it->serial > m->state.serial) {
@@ -483,7 +525,7 @@ void run(ns_metronome* m) {
   while (!m->quit.load()) {
     {
       std::lock_guard lock(m->mutex);
-      if (!m->config.visual_only) {
+      if (!m->config.visual_only && !m->config.mute) {
         m->state.audio_error = 1;
         m->state.running = 0;
         break;
@@ -498,6 +540,7 @@ void run(ns_metronome* m) {
     m->state.measure = m->measure;
     m->state.elapsed_seconds = m->practice_seconds;
     m->state.heard_quarters = clock_at(*m, m->written);
+    record_clock(*m, m->written);
     if (!m->events.empty()) {
       const auto& event = m->events.back();
       m->state.serial = event.serial;
@@ -529,10 +572,22 @@ NS_API ns_metronome* ns_metronome_create() {
     m->config.progress_target = 120;
     m->config.progress_step = 5;
     m->config.progress_measures = 4;
+    std::lock_guard lock(metronome_registry_mutex());
+    metronome_registry().insert(m);
     return m;
   } catch (...) { return nullptr; }
 }
-NS_API void ns_metronome_destroy(ns_metronome* m) { if (m) { ns_metronome_stop(m); delete m; } }
+NS_API void ns_metronome_destroy(ns_metronome* m) {
+  if (!m) return;
+  {
+    // Unregistered first: a practice session reading the clock holds the
+    // registry lock, so it finishes before the handle is released.
+    std::lock_guard lock(metronome_registry_mutex());
+    metronome_registry().erase(m);
+  }
+  ns_metronome_stop(m);
+  delete m;
+}
 NS_API ns_status ns_metronome_configure(ns_metronome* m, const ns_metronome_config* c) {
   if (!m || !c || !valid(*c)) return NS_ERR_INVALID_ARGUMENT;
   std::lock_guard lock(m->mutex);
@@ -559,6 +614,7 @@ NS_API ns_status ns_metronome_start(ns_metronome* m) {
     m->quarters = 0;
     m->paused = false;
     m->clock_points.clear();
+    m->clock_ring.clear();
     m->follow_index = m->follow_sub = 0;
     m->follow_config_subdivision = m->config.subdivision;
     m->quarters = m->follow_start_quarter;
@@ -650,3 +706,26 @@ NS_API ns_status ns_metronome_get_state(ns_metronome* m, ns_metronome_state* sta
   return NS_OK;
 }
 }
+
+namespace navasync::capi {
+
+int64_t steadyNowNs() noexcept {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+bool metronomeClockSince(ns_metronome* m, int64_t after_ns, std::vector<MetronomeClockSample>& out) {
+  std::lock_guard registry(metronome_registry_mutex());
+  if (!m || metronome_registry().count(m) == 0) return false;
+  std::lock_guard lock(m->mutex);
+  auto it = std::upper_bound(m->clock_ring.begin(), m->clock_ring.end(), after_ns,
+                             [](int64_t t, const MetronomeClockSample& c) { return t < c.steady_ns; });
+  out.insert(out.end(), it, m->clock_ring.end());
+  if (!m->state.running) {
+    const double q = m->clock_ring.empty() ? m->state.heard_quarters : m->clock_ring.back().heard_quarters;
+    out.push_back({steadyNowNs(), q, MetronomeClockState::kStopped});
+  }
+  return true;
+}
+
+}  // namespace navasync::capi

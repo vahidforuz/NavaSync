@@ -22,6 +22,18 @@ std::pair<double, double> parabola(double a, double b, double c) {
   return {offset, b - 0.25 * (a - c) * offset};
 }
 
+/// Best value of `f` (minimum or maximum) within ±2 samples of `lag`, or −1
+/// when that neighbourhood is outside [lo, hi].
+double bestNear(const std::vector<double>& f, double lag, int lo, int hi, bool minimum) {
+  const int c = static_cast<int>(std::lround(lag));
+  if (c - 2 < lo || c + 2 > hi) return -1.0;
+  double best = f[static_cast<size_t>(c)];
+  for (int t = c - 2; t <= c + 2; ++t) {
+    best = minimum ? std::min(best, f[static_cast<size_t>(t)]) : std::max(best, f[static_cast<size_t>(t)]);
+  }
+  return best;
+}
+
 struct LagRange {
   int min_lag;
   int max_lag;  // inclusive
@@ -66,9 +78,12 @@ class Yin final : public PitchAlgorithm {
     for (int i = 0; i < frame_; ++i) prefix_[i + 1] = prefix_[i] + double(frame[i]) * double(frame[i]);
     const double e0 = prefix_[w];
     const int tmax = range_.max_lag;
-    cmnd_.assign(static_cast<size_t>(tmax) + 2, 1.0);
+    // Computed beyond the search range (up to twice it, within the half
+    // window) for the octave-alternative evidence.
+    const int text = std::min(w - 1, 2 * tmax + 3);
+    cmnd_.assign(static_cast<size_t>(text) + 1, 1.0);
     double running = 0.0;
-    for (int t = 1; t <= tmax + 1; ++t) {
+    for (int t = 1; t <= text; ++t) {
       const double et = prefix_[t + w] - prefix_[t];
       const double d = std::max(0.0, e0 + et - 2.0 * corr_[t]);
       running += d;
@@ -93,7 +108,11 @@ class Yin final : public PitchAlgorithm {
     if (best <= range_.min_lag || best >= tmax) return {0.0, std::clamp(1.0 - cmnd_[best], 0.0, 1.0) * 0.5};
     const auto [offset, value] = parabola(cmnd_[best - 1], cmnd_[best], cmnd_[best + 1]);
     const double lag = best + offset;
-    return {rate_ / lag, std::clamp(1.0 - std::max(0.0, value), 0.0, 1.0)};
+    PitchCandidate c{rate_ / lag, std::clamp(1.0 - std::max(0.0, value), 0.0, 1.0)};
+    const auto conf = [](double d) { return d < 0.0 ? -1.0 : std::clamp(1.0 - d, 0.0, 1.0); };
+    c.lower_octave_confidence = conf(bestNear(cmnd_, 2.0 * lag, 2, text, true));
+    c.upper_octave_confidence = conf(bestNear(cmnd_, 0.5 * lag, 2, text, true));
+    return c;
   }
 
  private:
@@ -126,10 +145,13 @@ class Mpm final : public PitchAlgorithm {
     prefix_.assign(static_cast<size_t>(frame_) + 1, 0.0);
     for (int i = 0; i < frame_; ++i) prefix_[i + 1] = prefix_[i] + double(frame[i]) * double(frame[i]);
     const int tmax = range_.max_lag + 1;
-    nsdf_.assign(static_cast<size_t>(tmax) + 1, 0.0);
+    // Beyond the search range for the octave-alternative evidence; the
+    // normalisation keeps long lags comparable while ≥ half the frame overlaps.
+    const int text = std::min(frame_ / 2, 2 * tmax + 3);
+    nsdf_.assign(static_cast<size_t>(std::max(tmax, text)) + 1, 0.0);
     const double total = prefix_[frame_];
     if (total <= 1e-12) return {};
-    for (int t = 0; t <= tmax; ++t) {
+    for (int t = 0; t <= std::max(tmax, text); ++t) {
       const double m = prefix_[frame_ - t] + (total - prefix_[t]);
       nsdf_[t] = m > 1e-12 ? 2.0 * r_[t] / m : 0.0;
     }
@@ -156,7 +178,11 @@ class Mpm final : public PitchAlgorithm {
     constexpr double kCutoff = 0.90;
     for (const auto& p : peaks_) {
       if (p.value >= kCutoff * highest) {
-        return {rate_ / p.lag, std::clamp(p.value, 0.0, 1.0)};
+        PitchCandidate c{rate_ / p.lag, std::clamp(p.value, 0.0, 1.0)};
+        const auto conf = [](double v) { return v == -1.0 ? -1.0 : std::clamp(v, 0.0, 1.0); };
+        c.lower_octave_confidence = conf(bestNear(nsdf_, 2.0 * p.lag, 1, text, false));
+        c.upper_octave_confidence = conf(bestNear(nsdf_, 0.5 * p.lag, 1, text, false));
+        return c;
       }
     }
     return {};

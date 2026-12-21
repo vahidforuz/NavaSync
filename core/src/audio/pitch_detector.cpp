@@ -1,5 +1,7 @@
 #include "navasync/audio/pitch_detector.hpp"
 
+#include <limits>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -116,6 +118,9 @@ NoteTracker::NoteTracker(const PitchConfig& config) : config_(config) {
 }
 
 void NoteTracker::reset() {
+  silent_gap_frames_ = 0;
+  rearticulated_ = false;
+  rearticulated_midi_ = -1;
   active_.reset();
   candidate_.reset();
   reattack_.reset();
@@ -155,7 +160,12 @@ void NoteTracker::push(const PitchFrame& f, std::vector<NoteEvent>& completed) {
     candidate_.reset();
     foldReattack();
     if (active_) {
-      if (gap_frames_ == 0) gap_start_ms_ = f.timestamp_ms;
+      if (gap_frames_ == 0) {
+        gap_start_ms_ = f.timestamp_ms;
+        silent_gap_frames_ = 0;
+      }
+      // Actual silence (or the noise floor), not just an unreliable frame.
+      if (f.status == FrameStatus::kSilence || f.status == FrameStatus::kNoise) ++silent_gap_frames_;
       if (++gap_frames_ >= release_frames_) {
         auto e = finish(*active_, gap_start_ms_);
         e.id = next_id_++;
@@ -166,9 +176,23 @@ void NoteTracker::push(const PitchFrame& f, std::vector<NoteEvent>& completed) {
     }
     return;
   }
-  gap_frames_ = 0;
   const double fm = frequencyToMidi(f.frequency_hz, config_.reference_a4);
   const int nearest = static_cast<int>(std::lround(fm));
+  // Re-articulation (step 24): a short silent gap inside a note (at least
+  // two frames of silence or noise, shorter than the release) followed by
+  // sound again is a new attack: the note ends at the gap and the sound
+  // after it is a new candidate (flagged as a re-attack on the same pitch).
+  if (active_ && gap_frames_ > 0 && silent_gap_frames_ >= 2) {
+    auto e = finish(*active_, gap_start_ms_);
+    e.id = next_id_++;
+    completed.push_back(std::move(e));
+    rearticulated_ = true;
+    rearticulated_midi_ = active_->midi;
+    active_.reset();
+    recent_levels_.clear();
+  }
+  gap_frames_ = 0;
+  silent_gap_frames_ = 0;
   if (active_) {
     // Hysteresis: a note keeps its pitch through vibrato up to ±70 cents.
     if (std::fabs(fm - active_->midi) <= 0.70) {
@@ -210,6 +234,7 @@ void NoteTracker::push(const PitchFrame& f, std::vector<NoteEvent>& completed) {
   if (!candidate_ || candidate_->midi != nearest) {
     candidate_ = Accumulator{};
     candidate_->midi = nearest;
+    candidate_->reattack = rearticulated_ && rearticulated_midi_ == nearest;
   }
   candidate_->add(f, fm);
   if (candidate_->frames >= min_frames_) {
@@ -220,6 +245,7 @@ void NoteTracker::push(const PitchFrame& f, std::vector<NoteEvent>& completed) {
     }
     open(*candidate_);
     candidate_.reset();
+    rearticulated_ = false;
   }
 }
 
@@ -288,6 +314,19 @@ void PitchDetector::reset() {
   stats_ = {};
   frame_index_ = 0;
   tracker_.reset();
+}
+
+int64_t PitchDetector::monotonicNs(double stream_ms) const noexcept {
+  if (!anchored_) return -1;
+  const double sample = stream_ms * config_.sample_rate / 1000.0;
+  return anchor_ns_ + static_cast<int64_t>((sample - static_cast<double>(anchor_index_)) * 1e9 / config_.sample_rate);
+}
+
+double PitchDetector::streamMsAt(int64_t monotonic_ns) const noexcept {
+  if (!anchored_) return std::numeric_limits<double>::quiet_NaN();
+  const double sample =
+      static_cast<double>(anchor_index_) + static_cast<double>(monotonic_ns - anchor_ns_) * config_.sample_rate / 1e9;
+  return 1000.0 * sample / config_.sample_rate;
 }
 
 double PitchDetector::elapsedMs() const noexcept { return 1000.0 * static_cast<double>(filled_) / config_.sample_rate; }
@@ -387,6 +426,8 @@ void PitchDetector::analyse(std::vector<PitchFrame>& frames, std::vector<NoteEve
     confidence = c.confidence;
     f.confidence = c.confidence;
     f.raw_frequency_hz = c.frequency_hz;
+    f.lower_octave_confidence = c.lower_octave_confidence;
+    f.upper_octave_confidence = c.upper_octave_confidence;
     const bool in_range = c.frequency_hz >= config_.min_frequency_hz && c.frequency_hz <= config_.max_frequency_hz;
     f.status = in_range && c.confidence >= config_.confidence_threshold ? FrameStatus::kUnstable
                                                                         : FrameStatus::kLowConfidence;
