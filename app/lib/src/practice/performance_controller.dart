@@ -284,6 +284,92 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
   ].length;
   int get pendingCount => timeline.notes.where((n) => !n.rest).length - finalCount;
 
+  /// The practice measure of [note] (measure numbers are unique in a timeline).
+  PracticeMeasure? measureOf(ExpectedNote note) {
+    for (final m in timeline.measures) {
+      if (m.number == note.measure) return m;
+    }
+    return null;
+  }
+
+  /// True when the playing position has passed the end of note [i].
+  bool passed(int i) {
+    if (!active || i < 0 || i >= timeline.notes.length) return false;
+    final n = timeline.notes[i];
+    return clock.position >= n.onsetQuarters + n.durationQuarters;
+  }
+
+  /// Notes the cursor has passed whose result is not final yet (waiting for
+  /// the audio delivery allowance, the timing window, or an earlier note).
+  int get passedNotFinalCount {
+    var k = 0;
+    for (var i = 0; i < timeline.notes.length; i++) {
+      if (!timeline.notes[i].rest && passed(i) && results[i]?.isFinal != true) k++;
+    }
+    return k;
+  }
+
+  /// What the score overlay shows for note [i] (null: nothing). A note the
+  /// cursor has passed is never blank: until its verdict is final it is
+  /// marked as being evaluated, so "not evaluated yet" cannot be mistaken
+  /// for "evaluated but not drawn".
+  FeedbackKind? overlayKind(int i) {
+    if (i < 0 || i >= timeline.notes.length) return null;
+    final n = timeline.notes[i];
+    if (i == currentIndex) return FeedbackKind.current;
+    if (n.rest) return null;
+    if (!n.evaluable) return FeedbackKind.notEvaluated;
+    final r = results[i];
+    if (r == null || r.pitch == PitchVerdict.pending) return passed(i) ? FeedbackKind.pending : null;
+    return r.kind;
+  }
+
+  /// Per musical system: (system, rendered page, expected, final, passed but
+  /// not final). Distinguishes an evaluation that stopped in one system
+  /// from a rendering problem.
+  List<({int system, int page, int expected, int finals, int waiting})> perSystem() {
+    final out = <int, ({int system, int page, int expected, int finals, int waiting})>{};
+    for (var i = 0; i < timeline.notes.length; i++) {
+      final n = timeline.notes[i];
+      if (n.rest) continue;
+      final m = measureOf(n);
+      final sys = m?.system ?? 0;
+      final o = out[sys] ?? (system: sys, page: m?.renderedPage ?? 0, expected: 0, finals: 0, waiting: 0);
+      final fin = results[i]?.isFinal == true;
+      out[sys] = (
+        system: sys,
+        page: o.page,
+        expected: o.expected + 1,
+        finals: o.finals + (fin ? 1 : 0),
+        waiting: o.waiting + (!fin && passed(i) ? 1 : 0),
+      );
+    }
+    return out.values.toList()..sort((a, b) => a.system.compareTo(b.system));
+  }
+
+  /// Overlay mapping, per rendered page: notes of that page without a
+  /// rendered note box (they cannot be drawn). Reported by the overlay
+  /// painter; read by the diagnostics.
+  final Map<int, ({int mapped, List<String> missing})> overlayMapping = {};
+
+  void reportOverlayMapping(int page, bool Function(String key) hasBox) {
+    var mapped = 0;
+    final missing = <String>[];
+    for (final n in timeline.notes) {
+      if (n.rest || measureOf(n)?.renderedPage != page) continue;
+      if (hasBox(n.key)) {
+        mapped++;
+      } else {
+        missing.add(n.key);
+      }
+    }
+    final before = overlayMapping[page];
+    overlayMapping[page] = (mapped: mapped, missing: missing);
+    if (diagnostics && missing.isNotEmpty && (before == null || before.missing.length != missing.length)) {
+      _log('overlay: ${missing.length} notes of page $page have no rendered note box: ${missing.take(8).join(', ')}');
+    }
+  }
+
   /// Progress through the evaluated range (0..1).
   double get progress {
     final span = timeline.endQuarters - timeline.startQuarters;
@@ -412,6 +498,7 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
       ..clear()
       ..addEntries([for (var i = 0; i < timeline.notes.length; i++) MapEntry(timeline.notes[i].key, i)]);
     results.clear();
+    overlayMapping.clear();
     extras = const [];
     summary = PerformanceSummary.empty;
     live = const PracticeLiveState();
@@ -555,7 +642,7 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
 
   /// Diagnostics (Advanced view): why the session is where it is.
   List<(String, String)> diagnosticsRows() {
-    final m = currentPracticeMeasure;
+    final m = active ? currentPracticeMeasure : null;
     final i = currentIndex;
     final n = i >= 0 && i < timeline.notes.length ? timeline.notes[i] : null;
     final bpm = clock.bpm;
@@ -578,8 +665,8 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
       ('Elapsed', elapsed == null ? '—' : sec(elapsed)),
       ('Expected duration', '${sec(total)} at $bpmUsed BPM (count-in excluded)'),
       ('Expected note', n == null ? '—' : '${i + 1} of ${timeline.notes.length}: ${n.rest ? 'rest' : n.name}'),
-      ('Measure', m == null ? '—' : '${m.number} · system ${m.system} · page ${m.renderedPage}'),
-      ('Staff / voice', 'staff ${timeline.staff + 1}, voice ${timeline.voice}'),
+      ('Measure', m == null ? (active ? '—' : '— (session ended)') : '${m.number} · system ${m.system} · page ${m.renderedPage}'),
+      ('Staff / voice', 'staff ${timeline.staff + 1} of each system, voice ${timeline.voice}'),
       (
         'Expected onset / offset',
         n == null || m == null
@@ -589,11 +676,26 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
       ),
       (
         'Score position',
-        'clock ${clock.position.toStringAsFixed(2)} · evaluated ${evalQ?.toStringAsFixed(2) ?? '—'}'
-            '${evalQ == null ? '' : ' (${(clock.position - evalQ).toStringAsFixed(2)} behind)'}',
+        active
+            ? 'clock ${clock.position.toStringAsFixed(2)} · evaluated ${evalQ?.toStringAsFixed(2) ?? '—'}'
+                  '${evalQ == null ? '' : ' (${(clock.position - evalQ).toStringAsFixed(2)} behind)'}'
+            : 'evaluated up to ${evalQ?.toStringAsFixed(2) ?? '—'} of ${timeline.endQuarters.toStringAsFixed(2)} quarter notes',
       ),
       ('Last detected note', heard == null ? '—' : '${midiName(heard.midi)} · ${heard.frequencyHz.toStringAsFixed(1)} Hz'),
-      ('Results', '$finalCount final · $pendingCount pending · ${timeline.noteCount} notes'),
+      ('Results', '$finalCount final · $pendingCount pending ($passedNotFinalCount passed, being evaluated) · ${timeline.noteCount} notes'),
+      for (final x in perSystem())
+        ('System ${x.system} (page ${x.page})', '${x.expected} notes · ${x.finals} final${x.waiting == 0 ? '' : ' · ${x.waiting} passed, being evaluated'}'),
+      (
+        'Overlay mapping',
+        overlayMapping.isEmpty
+            ? 'not drawn yet'
+            : [
+                for (final e in overlayMapping.entries)
+                  e.value.missing.isEmpty
+                      ? 'page ${e.key}: all ${e.value.mapped} notes mapped'
+                      : 'page ${e.key}: ${e.value.missing.length} without a rendered note (${e.value.missing.take(4).join(', ')})',
+              ].join('; '),
+      ),
       ('Skipped (not evaluated)', '${timeline.excludedCount}${reasons.isEmpty ? '' : ': $reasons'}'),
       ('Audio', '${live.frames} frames · ${live.capture.name}${live.captureLatencyMs < 0 ? '' : ' · ${live.captureLatencyMs.round()} ms latency'}'),
       (

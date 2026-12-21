@@ -442,4 +442,42 @@ void main() {
     expect(c.feedbackVisible, isFalse);
     expect(c.recognitionColorsHidden.value, isFalse);
   });
+
+  // Step 24 bug fix (multiple systems): a note the cursor has passed is never
+  // blank on the score, and the diagnostics separate the evaluation (per
+  // system) from the drawing (overlay mapping).
+  test('passed notes are shown as being evaluated; per-system and mapping diagnostics', () async {
+    final c = make();
+    addTearDown(c.dispose);
+    c.openPanel();
+    await c.start();
+    clock.countingNow = false;
+    clock.pos = 5; // in note c (4..6): a and b are passed
+    c.poll();
+    expect(c.overlayKind(0), FeedbackKind.pending);
+    expect(c.overlayKind(1), FeedbackKind.pending);
+    expect(c.overlayKind(2), FeedbackKind.current);
+    expect(c.overlayKind(3), isNull, reason: 'ahead of the cursor: nothing');
+    expect(c.passedNotFinalCount, 2);
+    backend.verdict(0, PitchVerdict.correct);
+    backend.verdict(1, PitchVerdict.missed);
+    c.poll();
+    expect(c.overlayKind(0), FeedbackKind.correct);
+    expect(c.overlayKind(1), FeedbackKind.missed);
+    expect(c.passedNotFinalCount, 0);
+    var d = {for (final r in c.diagnosticsRows()) r.$1: r.$2};
+    expect(d['System 1 (page 1)'], '6 notes · 2 final');
+    expect(d['Overlay mapping'], 'not drawn yet');
+    c.reportOverlayMapping(1, (k) => k != '0|f');
+    d = {for (final r in c.diagnosticsRows()) r.$1: r.$2};
+    expect(d['Overlay mapping'], 'page 1: 1 without a rendered note (0|f)');
+    c.reportOverlayMapping(1, (_) => true);
+    expect({for (final r in c.diagnosticsRows()) r.$1: r.$2}['Overlay mapping'], 'page 1: all 6 notes mapped');
+    clock.pos = 12;
+    c.poll();
+    expect(c.phase, PracticePhase.completed);
+    d = {for (final r in c.diagnosticsRows()) r.$1: r.$2};
+    expect(d['Measure'], '— (session ended)');
+    expect(c.overlayKind(5), isNull, reason: 'after the session only verdicts are drawn');
+  });
 }

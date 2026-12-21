@@ -54,7 +54,25 @@ class PlayedNote {
 /// A PracticeBackend over the real native session and detector whose input
 /// is synthetic audio rendered against the metronome's heard position.
 class SubmittedAudioBackend implements PracticeBackend {
-  SubmittedAudioBackend({this.played = const [], this.metronome, this.stallAfterMs, this.noAudio = false});
+  SubmittedAudioBackend({
+    this.played = const [],
+    this.metronome,
+    this.stallAfterMs,
+    this.noAudio = false,
+    this.deliveryMs = 10,
+    this.lagMs = 0,
+    this.noise = 0,
+  });
+
+  /// Capture delivery like a real device: blocks are handed over every
+  /// [deliveryMs] (bursts), [lagMs] after they were captured, with white
+  /// [noise] (amplitude) under the notes.
+  final int deliveryMs, lagMs;
+  final double noise;
+  final math.Random _rng = math.Random(7);
+
+  /// Rendered audio waiting for its delivery (capture time order).
+  final List<(Float32List, int)> _queue = [];
 
   /// The metronome the musician follows (its native clock, read at the time
   /// each sample is "played"); null: silence only.
@@ -110,12 +128,19 @@ class SubmittedAudioBackend implements PracticeBackend {
     session.start();
     _t0 = steadyNowNs();
     _sent = 0;
-    // Like a capture thread: blocks of 10 ms, each delivered once captured.
-    _feed = Timer.periodic(const Duration(milliseconds: 10), (_) {
+    _queue.clear();
+    // Like a capture thread: 10 ms blocks rendered as they are captured,
+    // delivered every [deliveryMs], [lagMs] late.
+    _feed = Timer.periodic(Duration(milliseconds: deliveryMs), (_) {
       final now = steadyNowNs();
       final due = ((now - _t0) * rate / 1e9).floor();
       if (noAudio) return;
       if (stallAfterMs != null && _sent * 1000 / rate >= stallAfterMs!) return;
+      final lagNs = lagMs * 1000000;
+      while (_queue.isNotEmpty && _queue.first.$2 + 480 * 1e9 / rate <= now - lagNs) {
+        final (block, ts) = _queue.removeAt(0);
+        detector.submit(block, timestampNs: ts);
+      }
       final native = metronome?.call();
       final st = native?.state();
       while (due - _sent >= 480) {
@@ -128,7 +153,17 @@ class SubmittedAudioBackend implements PracticeBackend {
             block[i] = q < 0 ? 0 : _sample(q);
           }
         }
-        detector.submit(block, timestampNs: _t0 + (_sent * 1e9 / rate).round());
+        if (noise > 0) {
+          for (var i = 0; i < 480; i++) {
+            block[i] += noise * (2 * _rng.nextDouble() - 1);
+          }
+        }
+        final ts = _t0 + (_sent * 1e9 / rate).round();
+        if (lagMs == 0 && deliveryMs <= 10) {
+          detector.submit(block, timestampNs: ts);
+        } else {
+          _queue.add((block, ts));
+        }
         _sent += 480;
       }
     });
@@ -190,11 +225,18 @@ ScoreTimeline buildScore({
   Set<int> estimated = const {},
   Set<int> incomplete = const {},
   Set<int> restMeasures = const {},
+  int staves = 1,
+  bool scannedPages = false,
+  List<int> bassPitches = const [50, 55, 52, 57],
 }) {
   final inputs = <FollowMeasureInput>[];
   for (var m = 1; m <= measures; m++) {
     final system = (m - 1) ~/ 4;
     final page = system ~/ systemsPerPage + 1;
+    // Staff numbers as the recognition gives them: by physical position on
+    // the scanned page (one scan for all, or one scan per rendered page).
+    final sourcePage = scannedPages ? page - 1 : 0;
+    final firstStaff = staves * (scannedPages ? system % systemsPerPage : system);
     final top = 40.0 + 120 * (system % systemsPerPage);
     final left = 20.0 + 200 * ((m - 1) % 4);
     inputs.add(FollowMeasureInput(
@@ -210,13 +252,37 @@ ScoreTimeline buildScore({
       right: left + 200,
       top: top,
       bottom: top + 40,
-      sourceIds: ['0|0|m$m'],
+      sourceIds: ['$sourcePage|$firstStaff|m$m'],
+      staffRhythms: [
+        for (var k = 0; k < staves; k++) FollowStaffRhythm(sourcePage: sourcePage, staff: firstStaff + k, status: 'complete'),
+      ],
       events: [
+        // The lower staves: two half notes each (never "played").
+        for (var st = 1; st < staves; st++)
+          for (var k = 0; k < 2; k++)
+            FollowEvent(
+              id: 'm${m}s${st}e$k',
+              part: 'P${st + 1}',
+              staff: firstStaff + st,
+              voice: 1,
+              onset: BeatFraction(2 * k, 1),
+              duration: BeatFraction(2, 1),
+              renderedPage: page,
+              x: left + 20 + 90.0 * k,
+              top: top + 60,
+              bottom: top + 100,
+              isRest: false,
+              pitch: 'X',
+              midi: bassPitches[((m - 1) * 2 + k) % bassPitches.length],
+              pitchStatus: 'resolved',
+              sourcePage: sourcePage,
+            ),
         for (var k = 0; k < (incomplete.contains(m) ? 3 : 4); k++)
           FollowEvent(
             id: 'm${m}e$k',
             part: 'P1',
-            staff: 0,
+            staff: firstStaff,
+            sourcePage: sourcePage,
             voice: 1,
             onset: BeatFraction(k, 1),
             duration: BeatFraction(1, 1),

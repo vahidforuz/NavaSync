@@ -34,7 +34,7 @@ IconData feedbackIcon(FeedbackKind k) => switch (k) {
   FeedbackKind.missed => Icons.close_rounded,
   FeedbackKind.uncertain => Icons.question_mark_rounded,
   FeedbackKind.notEvaluated => Icons.block_rounded,
-  FeedbackKind.pending => Icons.more_horiz_rounded,
+  FeedbackKind.pending => Icons.hourglass_empty_rounded,
 };
 
 /// Uncertain and not-evaluated notes are outlined with dashes.
@@ -55,25 +55,18 @@ class PerformanceOverlayPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final c = controller;
     if (!c.feedbackVisible || c.timeline.notes.isEmpty) return;
-    final current = c.currentIndex;
+    // Mapping check for the diagnostics (stable note keys "page|id", the
+    // same keys as the rendered note boxes on every system and page).
+    c.reportOverlayMapping(page, boxes.containsKey);
     for (var i = 0; i < c.timeline.notes.length; i++) {
       final n = c.timeline.notes[i];
       final box = boxes[n.key];
-      if (box == null) continue; // on another page, or not rendered
+      if (box == null) continue; // on another page (or reported as unmapped)
+      // Ahead of the cursor: nothing. Passed but not final: "being evaluated".
+      final kind = c.overlayKind(i);
+      if (kind == null) continue;
       final r = c.results[i];
-      FeedbackKind kind;
-      if (i == current) {
-        kind = FeedbackKind.current;
-      } else if (n.rest) {
-        continue;
-      } else if (!n.evaluable) {
-        kind = FeedbackKind.notEvaluated;
-      } else if (r == null || r.pitch == PitchVerdict.pending) {
-        continue; // not reached yet: nothing drawn
-      } else {
-        kind = r.kind;
-      }
-      final provisional = r != null && !r.isFinal && kind != FeedbackKind.current;
+      final provisional = kind == FeedbackKind.pending || (r != null && !r.isFinal && kind != FeedbackKind.current);
       _note(canvas, Rect.fromLTWH(box.x, box.y, box.width, box.height), kind, provisional, c.selectedNote == i,
           r == null ? const [] : r.problems.where((p) => p != kind).toList());
     }

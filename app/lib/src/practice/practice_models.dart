@@ -432,7 +432,7 @@ enum FeedbackKind {
   missed('Missed'),
   uncertain('Uncertain detection'),
   notEvaluated('Not evaluated'),
-  pending('Waiting');
+  pending('Being evaluated');
 
   const FeedbackKind(this.label);
   final String label;

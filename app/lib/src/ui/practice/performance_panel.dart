@@ -375,7 +375,7 @@ class AdvancedDetails extends StatelessWidget {
         Wrap(
           spacing: 10,
           runSpacing: 4,
-          children: [for (final k in FeedbackKind.values.where((k) => k != FeedbackKind.pending)) _LegendItem(kind: k)],
+          children: [for (final k in FeedbackKind.values) _LegendItem(kind: k)],
         ),
         Theme(
           data: theme.copyWith(dividerColor: Colors.transparent),
