@@ -440,3 +440,26 @@ icons of this step have glyphs (see `test/bundle_icons_test.dart`).
 4. Turn on the tempo trainer in the metronome settings, then run a session: the tempo stays fixed, and the trainer setting is still on afterwards.
 5. Toggle the two panel buttons (performance results, and recognition marks with the document icon) independently: neither hides the other's information.
 6. Open Advanced → Diagnostics and check that measure, system and page advance while playing.
+
+## 15. Bug fix: evaluation across musical systems
+
+Investigated on the recognised `example/zizi.png` (2 systems × 2 staves; rendered as measures 1–5 and 6–8) at the saved 20 BPM, in real time, with synthetic audio:
+
+| Hypothesis | Finding |
+|---|---|
+| Note index resets at a new system | No: one global index 0 → 44, traced at every measure. |
+| Only system 1 evaluated | Was true for the second system's line before the staff fix (§14). Now all 44 notes of the treble line are final, across both systems. |
+| Duplicate or non-unique identifiers | No: keys are `sourcePage\|symbolId`, unique, and the same as the rendered note boxes. |
+| Overlay searches only system 1 | No: all 44 notes have a rendered box (system 2 at y ≈ 240). |
+| Pause and resume break finalisation | No: a 4 s pause in measure 6 at 20 BPM still gives 44/44 final, unchanged results. |
+| Bursty or late audio, imprecise playing | Verdicts keep coming through system 2 (300 ms lag, 100 ms bursts, noise, ±250 ms timing). |
+| Gap found | A note the cursor had passed but whose verdict was not final yet (audio allowance plus timing window, about 1–2 s) was drawn as nothing, and the diagnostics could not tell "not evaluated yet" from "evaluated but not drawn". |
+
+Changes:
+- **Never blank.** A passed note without a final verdict is drawn as *Being evaluated* (hourglass, half-transparent). Notes ahead of the cursor stay blank. The legend lists it. The rule lives in `PerformanceController.overlayKind`.
+- **Diagnostics.** For each system: notes, final, and passed-but-being-evaluated counts. For each page: overlay mapping (all mapped, or which notes have no rendered box, also logged). The staff is shown as "staff N of each system". After the session the measure and position show the final state, not measure 1.
+- **Tests.** `app/test/practice_multisystem_test.dart` (3 systems × 2 staves, 2 pages, recognition-style staff numbering): A silence, B correct (one scan per page), C wrong notes in systems 2 and 3, D pause and resume in system 2, E page boundary, F staff 2 selected, G incomplete recognition. Every run also checks that no passed note is ever blank. Shared runner: `app/test/support/guided_session.dart`.
+
+Manual check: during a session open Advanced → Diagnostics.
+- If **System 2** shows final counts rising but nothing is drawn, the overlay is at fault: see **Overlay mapping**.
+- If its notes stay "being evaluated", the evaluation is at fault: see **Score position** and **Stall / pause**.
