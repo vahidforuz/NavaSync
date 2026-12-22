@@ -423,7 +423,7 @@ class AppState extends ChangeNotifier {
       addLog(
         LogLevel.info,
         'app',
-        'NavaSync engine ${_engine!.engineVersion} loaded from ${_engine!.libraryPath} '
+        'MaestroVision engine ${_engine!.engineVersion} loaded from ${_engine!.libraryPath} '
             '(PDF ${_engine!.pdfSupported ? 'supported' : 'not supported'})',
       );
       _loadParameters();

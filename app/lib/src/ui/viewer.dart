@@ -25,7 +25,7 @@ class CentralWorkspace extends StatelessWidget {
     if (s.engineLoadError != null) {
       return _Message(
         icon: Icons.memory,
-        title: 'The NavaSync engine could not be loaded',
+        title: 'The MaestroVision engine could not be loaded',
         detail: s.engineLoadError!,
         isError: true,
       );

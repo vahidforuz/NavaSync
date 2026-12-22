@@ -784,7 +784,7 @@ List<AppMenuCategory> appMenuCategories(
         key: const ValueKey('menu-shortcuts'),
       ),
       AppMenuAction(
-        'About NavaSync',
+        'About MaestroVision',
         () => showAboutNavaSync(context),
         icon: Icons.info_outline_rounded,
         key: const ValueKey('menu-about'),

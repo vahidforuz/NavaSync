@@ -111,7 +111,7 @@ class PitchLabController extends ChangeNotifier {
       algorithms = _engine!.algorithms();
       _engine!.configure(settings);
     } catch (e) {
-      engineError = 'The NavaSync engine could not be loaded: $e';
+      engineError = 'The MaestroVision engine could not be loaded: $e';
       _engine = null;
     }
     return _engine;

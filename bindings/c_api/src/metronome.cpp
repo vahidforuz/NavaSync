@@ -130,7 +130,7 @@ struct Pulse {
     const PulseSpec spec{3, sample_rate, 1}; // PA_SAMPLE_S16LE
     const PulseBuffer buffer{UINT32_MAX, 4096, UINT32_MAX, UINT32_MAX, UINT32_MAX};
     int error = 0;
-    stream = create(nullptr, "NavaSync", 1, nullptr, "Metronome", &spec, nullptr, &buffer, &error);
+    stream = create(nullptr, "MaestroVision", 1, nullptr, "Metronome", &spec, nullptr, &buffer, &error);
     if (!stream) { close(); return false; }
     return true;
   }

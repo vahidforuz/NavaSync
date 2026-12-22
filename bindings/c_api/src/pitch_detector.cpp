@@ -505,7 +505,7 @@ NS_API ns_status ns_pitch_start(ns_pitch_detector* d) {
       std::lock_guard mic(microphoneMutex());
       const ns_pitch_detector* owner = microphoneOwner();
       if (owner && owner != d && owner->listening.load() && owner->capture_status.load() == NS_CAPTURE_RUNNING) {
-        return fail(NS_ERR_STATE, "the microphone is already in use by another NavaSync session");
+        return fail(NS_ERR_STATE, "the microphone is already in use by another MaestroVision session");
       }
       microphoneOwner() = d;
     }

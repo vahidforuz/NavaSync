@@ -89,7 +89,7 @@ NavaSyncBindings loadNavaSync() {
     }
   }
   throw NativeLibraryException(
-      'The NavaSync engine library ($nativeLibraryFileName) could not be loaded.'
+      'The MaestroVision engine library ($nativeLibraryFileName) could not be loaded.'
       '${errors.isEmpty ? '' : '\n${errors.join('\n')}'}',
       candidates);
 }

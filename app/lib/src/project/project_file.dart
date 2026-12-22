@@ -180,19 +180,19 @@ class ProjectFile {
     }
     if (root is! Map<String, dynamic>) throw ProjectException('The project file is corrupted (not a JSON object).');
     if (root['format'] != kProjectFormat) {
-      throw ProjectException('This is not a NavaSync project (format "${root['format']}").');
+      throw ProjectException('This is not a MaestroVision project (format "${root['format']}").');
     }
     final version = root['version'];
     if (version is! int) throw ProjectException('The project file has no valid version.');
     if (version > kProjectFormatVersion) {
-      throw ProjectException('The project was saved by a newer NavaSync (format version $version; '
+      throw ProjectException('The project was saved by a newer version of MaestroVision (format version $version; '
           'this version reads up to $kProjectFormatVersion).');
     }
     if (version < 1) throw ProjectException('Unsupported project format version $version.');
     final annotationData = root['annotations'];
     if (annotationData != null &&
         (annotationData is! Map<String, dynamic> || annotationData['version'] != 1)) {
-      throw ProjectException('The project contains an unsupported annotation schema. Open it with a compatible NavaSync version.');
+      throw ProjectException('The project contains an unsupported annotation schema. Open it with a compatible version of MaestroVision.');
     }
     try {
       final doc = root['document'];

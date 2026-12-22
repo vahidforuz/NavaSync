@@ -213,7 +213,7 @@ class _HomeTab extends StatelessWidget {
             icon: Icons.memory,
             accent: ModeAccent.danger,
             text:
-                'The NavaSync engine could not be loaded: ${s.engineLoadError}',
+                'The MaestroVision engine could not be loaded: ${s.engineLoadError}',
           ),
         if (s.lastError != null)
           _Notice(
@@ -250,7 +250,7 @@ class _HomeTab extends StatelessWidget {
                 icon: Icons.inventory_2_outlined,
                 accent: ModeAccent.edit,
                 title: 'Open project',
-                subtitle: 'A saved NavaSync project',
+                subtitle: 'A saved MaestroVision project',
                 onTap: idle ? () => cmd.openProject() : null,
               ),
               _QuickAction(
@@ -406,7 +406,7 @@ class _ImportHero extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Import a PDF or a photo of sheet music. NavaSync recognises the notes '
+                'Import a PDF or a photo of sheet music. MaestroVision recognises the notes '
                 'on this device, so you can read, edit, annotate and practice.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -1173,7 +1173,7 @@ class _SettingsTab extends StatelessWidget {
           ),
           ListTile(
             leading: const Icon(Icons.info_outline_rounded),
-            title: const Text('About NavaSync'),
+            title: const Text('About MaestroVision'),
             subtitle: const Text('Offline: everything runs on this device.'),
             onTap: () => showAboutNavaSync(context),
           ),

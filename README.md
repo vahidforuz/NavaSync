@@ -1,7 +1,21 @@
-# NavaSync
+# MaestroVision
 
-NavaSync is an offline optical music recognition (OMR) engine that converts
-scanned scores into structured musical data. The engine is written in C++20,
+**MaestroVision — Intelligent Sheet Music Recognition, Editing and Interactive Musical Learning.**
+
+MaestroVision is an offline optical music recognition (OMR) application that
+converts scanned scores into structured musical data, an editable digital
+score, and interactive practice with a metronome, score following and
+real-time performance evaluation.
+
+> **Name and technical identifiers.** The application was previously called
+> NavaSync. Internal identifiers keep that name for compatibility: the C++
+> namespace `navasync`, the native library `libnavasync_c`, the C API, the
+> Dart package `navasync_app`, the Android application ID, the Linux
+> application ID and executable, the `navasync-cli` tool, the JSON and
+> project formats (`navasync.project`, `*.nvsproj`) and stored settings keys.
+> Historical development documents under `docs/` keep the former name.
+
+The recognition engine is written in C++20,
 has no server/cloud dependency, and is designed to be embedded in a Flutter
 application through a C ABI and Dart FFI.
 

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=NavaSync
+Name=MaestroVision
 GenericName=Music Score Reader
 Comment=Read, edit, annotate and practice sheet music offline
 Exec=navasync_app %f

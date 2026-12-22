@@ -16,7 +16,7 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 // User-facing name (window title, taskbar, application switcher). The
 // executable, application ID and bundle keep their technical names.
-static const char kApplicationName[] = "NavaSync";
+static const char kApplicationName[] = "MaestroVision";
 
 // The NavaSync icon for the window, taskbar and switcher. The icon is
 // bundled with the application as a Flutter asset, found next to the

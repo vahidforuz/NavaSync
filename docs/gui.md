@@ -1,4 +1,4 @@
-# NavaSync graphical application
+# MaestroVision graphical application
 
 The desktop application (`app/`) is a Flutter front end over the C++ engine:
 

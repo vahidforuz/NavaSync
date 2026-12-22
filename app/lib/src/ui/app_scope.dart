@@ -21,7 +21,7 @@ class FileDialogs {
     label: 'Scores (PDF, PNG, JPEG, TIFF, BMP)',
     extensions: ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp'],
   );
-  static const projectTypes = XTypeGroup(label: 'NavaSync project', extensions: ['nvsproj']);
+  static const projectTypes = XTypeGroup(label: 'MaestroVision project', extensions: ['nvsproj']);
 
   Future<String?> openScore() async => _keep(await openFile(acceptedTypeGroups: const [scoreTypes]));
 

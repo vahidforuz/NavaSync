@@ -84,7 +84,7 @@ class _WorkspaceState extends State<Workspace> {
   Future<AppExitResponse> _onExitRequested() async {
     if (!mounted) return AppExitResponse.exit;
     final metronome = AppScope.read(context).metronome;
-    final ok = await AppCommands(context).confirmDiscard('Quit NavaSync');
+    final ok = await AppCommands(context).confirmDiscard('Quit MaestroVision');
     if (ok) metronome.disposeNative();
     return ok ? AppExitResponse.exit : AppExitResponse.cancel;
   }
@@ -99,7 +99,7 @@ class _WorkspaceState extends State<Workspace> {
     final s = AppScope.of(context);
     final cmd = AppCommands(context);
     final title = [
-      'NavaSync',
+      'MaestroVision',
       if (s.documentPath != null) p.basename(s.projectPath ?? s.documentPath!),
     ].join(' — ');
     return Title(
@@ -626,7 +626,7 @@ void showAboutNavaSync(BuildContext context) {
   final s = AppScope.read(context);
   showAboutDialog(
     context: context,
-    applicationName: 'NavaSync',
+    applicationName: 'MaestroVision',
     applicationVersion:
         'Application $kAppVersion · Engine ${s.engine?.engineVersion ?? 'not loaded'}',
     children: [

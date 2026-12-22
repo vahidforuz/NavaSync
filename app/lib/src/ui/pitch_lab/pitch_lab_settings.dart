@@ -256,7 +256,7 @@ class _PitchLabSettingsFormState extends State<PitchLabSettingsForm> {
           Text(
             platformNote.isNotEmpty
                 ? platformNote
-                : 'Android: listening stops when NavaSync goes to the background or another app takes the microphone.',
+                : 'Android: listening stops when MaestroVision goes to the background or another app takes the microphone.',
             style: theme.textTheme.bodySmall,
           ),
         ],

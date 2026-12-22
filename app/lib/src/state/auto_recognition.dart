@@ -334,7 +334,7 @@ class ScoreStatusModel {
       case AutoRecognitionPhase.generating:
         return s.cancelling ? 'Recognized pages are kept.' : 'Generating the digital score…';
       case AutoRecognitionPhase.paused:
-        return 'NavaSync is in the background. Recognition continues when you return.';
+        return 'MaestroVision is in the background. Recognition continues when you return.';
       case AutoRecognitionPhase.cancelled:
         final missing = incompletePages.length;
         return missing == 0

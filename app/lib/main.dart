@@ -52,7 +52,7 @@ class NavaSyncApp extends StatelessWidget {
       child: ListenableBuilder(
         listenable: state,
         builder: (context, _) => MaterialApp(
-          title: 'NavaSync',
+          title: 'MaestroVision',
           debugShowCheckedModeBanner: false,
           // The interface is English only, whatever the system language.
           locale: const Locale('en'),

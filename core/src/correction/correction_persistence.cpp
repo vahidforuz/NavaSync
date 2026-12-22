@@ -224,7 +224,7 @@ Result<CorrectionSet> parseCorrectionSet(std::string_view json) {
   if (!parsed) return parsed.error();
   const JsonValue& v = *parsed;
   if (v["format"].asString() != "navasync.correction_set/1") {
-    return makeError(ErrorCode::kInvalidArgument, "not a NavaSync correction set");
+    return makeError(ErrorCode::kInvalidArgument, "not a MaestroVision correction set");
   }
   const int version = v["version"].asInt(0);
   if (version < 1 || version > CorrectionSet::kVersion) {

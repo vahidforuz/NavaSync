@@ -830,7 +830,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
     final idle = !s.running;
     final name = doc
         ? p.basenameWithoutExtension(s.projectPath ?? s.documentPath!)
-        : (s.opening ? 'Opening…' : 'NavaSync');
+        : (s.opening ? 'Opening…' : 'MaestroVision');
     final (IconData statusIcon, String status, ModeAccent statusAccent) = !doc
         ? (Icons.hourglass_top_rounded, 'Opening the score…', ModeAccent.read)
         : s.running

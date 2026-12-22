@@ -504,7 +504,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   x.open("identification");
   if (!options.composer.empty()) x.leaf("creator", options.composer, {{"type", "composer"}});
   x.open("encoding");
-  x.leaf("software", "NavaSync OMR (early preview; graphical order, provisional sequence)");
+  x.leaf("software", "MaestroVision OMR (early preview; graphical order, provisional sequence)");
   x.empty("supports", {{"element", "accidental"}, {"type", "yes"}});
   x.close();
   x.open("miscellaneous");

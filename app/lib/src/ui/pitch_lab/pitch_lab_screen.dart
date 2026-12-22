@@ -325,7 +325,7 @@ class PitchProblemBanner extends StatelessWidget {
     final (String text, String? action, VoidCallback? onAction, ModeAccent accent) = switch (c.problem) {
       PitchLabProblem.none => ('', null, null, ModeAccent.warning),
       PitchLabProblem.engineUnavailable => (
-        c.engineError ?? 'The NavaSync engine could not be loaded.',
+        c.engineError ?? 'The MaestroVision engine could not be loaded.',
         null,
         null,
         ModeAccent.danger,
@@ -337,13 +337,13 @@ class PitchProblemBanner extends StatelessWidget {
         ModeAccent.warning,
       ),
       PitchLabProblem.permissionDenied => (
-        'NavaSync needs access to the microphone to detect notes. Audio is analysed on this device only.',
+        'MaestroVision needs access to the microphone to detect notes. Audio is analysed on this device only.',
         'Try again',
         c.start,
         ModeAccent.warning,
       ),
       PitchLabProblem.permissionPermanentlyDenied => (
-        'Microphone access is turned off for NavaSync. Allow it in the system settings, then return here.',
+        'Microphone access is turned off for MaestroVision. Allow it in the system settings, then return here.',
         'Open Settings',
         c.openSystemSettings,
         ModeAccent.danger,
@@ -361,7 +361,7 @@ class PitchProblemBanner extends StatelessWidget {
         ModeAccent.warning,
       ),
       PitchLabProblem.pausedByApp => (
-        'Listening stopped because NavaSync went to the background.',
+        'Listening stopped because MaestroVision went to the background.',
         'Restart',
         c.start,
         ModeAccent.warning,

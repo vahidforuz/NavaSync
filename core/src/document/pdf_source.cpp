@@ -227,7 +227,7 @@ namespace navasync::detail {
 bool pdfBackendAvailable() noexcept { return false; }
 
 Result<SourcePtr> openPdfSource(std::vector<unsigned char>, const ImportOptions&, DocumentMetadata&) {
-  return makeError(ErrorCode::kUnsupportedFormat, "this build of NavaSync has no PDF support (PDFium disabled)");
+  return makeError(ErrorCode::kUnsupportedFormat, "this build of MaestroVision has no PDF support (PDFium disabled)");
 }
 
 }  // namespace navasync::detail

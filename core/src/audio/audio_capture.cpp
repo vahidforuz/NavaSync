@@ -265,7 +265,7 @@ class PulseCapture final : public CaptureBackend {
     const uint32_t fragment = static_cast<uint32_t>(sizeof(float)) * static_cast<uint32_t>(config.block_frames);
     const PulseBuffer buffer{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, fragment};
     int code = 0;
-    stream_ = create_(nullptr, "NavaSync", kPaStreamRecord,
+    stream_ = create_(nullptr, "MaestroVision", kPaStreamRecord,
                       config.device_id.empty() ? nullptr : config.device_id.c_str(), "Pitch detection", &spec,
                       nullptr, &buffer, &code);
     if (!stream_) {
@@ -380,7 +380,7 @@ std::vector<InputDevice> listPulseSources() {
     return out;
   }
   void* ml = ml_new();
-  void* ctx = ml ? ctx_new(ml_api(ml), "NavaSync") : nullptr;
+  void* ctx = ml ? ctx_new(ml_api(ml), "MaestroVision") : nullptr;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   auto pump = [&](auto done) {
     while (!done() && std::chrono::steady_clock::now() < deadline) {

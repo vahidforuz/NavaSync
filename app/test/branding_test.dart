@@ -1,4 +1,4 @@
-// Source-level checks of the NavaSync branding (no widgets): the bundled
+// Source-level checks of the MaestroVision branding (no widgets): the bundled
 // icon, the Linux window title, desktop entry and icon theme files agree on
 // one name and one application ID.
 
@@ -24,17 +24,17 @@ void main() {
     expect(File('assets/icons/source/Nava_Sync_Waveform_Icon.png').existsSync(), isTrue);
   });
 
-  test('the Linux window is titled NavaSync and loads the bundled icon', () {
+  test('the Linux window is titled MaestroVision and loads the bundled icon', () {
     final runner = File('linux/runner/my_application.cc').readAsStringSync();
     expect(runner, isNot(contains('"navasync_app"')));
-    expect(runner, contains('kApplicationName[] = "NavaSync"'));
+    expect(runner, contains('kApplicationName[] = "MaestroVision"'));
     expect(runner, contains('"navasync_icon.png"'));
     expect(runner, contains('gtk_window_set_icon('));
   });
 
   test('desktop entry and icon theme files match the application ID', () {
     final desktop = File('linux/packaging/$appId.desktop').readAsStringSync();
-    expect(desktop, contains('\nName=NavaSync\n'));
+    expect(desktop, contains('\nName=MaestroVision\n'));
     expect(desktop, contains('\nIcon=$appId\n'));
     expect(desktop, contains('\nStartupWMClass=$appId\n'));
     for (final n in [16, 24, 32, 48, 64, 128, 256, 512]) {

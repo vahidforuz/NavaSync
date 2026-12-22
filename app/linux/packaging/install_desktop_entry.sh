@@ -18,7 +18,7 @@ SIZES="16 24 32 48 64 128 256 512"
 if [[ "${1:-}" == "--uninstall" ]]; then
   rm -f "$DATA/applications/$APP_ID.desktop"
   for n in $SIZES; do rm -f "$DATA/icons/hicolor/${n}x${n}/apps/$APP_ID.png"; done
-  echo "Removed the NavaSync launcher entry."
+  echo "Removed the MaestroVision launcher entry."
   exit 0
 fi
 
@@ -33,7 +33,7 @@ else
 fi
 BUNDLE="$(cd "$DEFAULT" && pwd)"
 if [[ ! -x "$BUNDLE/navasync_app" ]]; then
-  echo "No NavaSync bundle at $BUNDLE (build it with: flutter build linux --release)" >&2
+  echo "No MaestroVision bundle at $BUNDLE (build it with: flutter build linux --release)" >&2
   exit 1
 fi
 
@@ -47,4 +47,4 @@ sed "s|^Exec=.*|Exec=\"$BUNDLE/navasync_app\" %f|" "$HERE/$APP_ID.desktop" \
 mv "$DATA/applications/$APP_ID.desktop.tmp" "$DATA/applications/$APP_ID.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$DATA/applications" || true
 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$DATA/icons/hicolor" || true
-echo "Installed NavaSync for $USER: $DATA/applications/$APP_ID.desktop -> $BUNDLE"
+echo "Installed MaestroVision for $USER: $DATA/applications/$APP_ID.desktop -> $BUNDLE"

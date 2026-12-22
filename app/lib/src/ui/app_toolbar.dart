@@ -120,7 +120,7 @@ class _IdentityAndFile extends StatelessWidget {
               const NavaLogo(size: 30),
               const SizedBox(width: 8),
               Text(
-                'NavaSync',
+                'MaestroVision',
                 key: const ValueKey('tb-app-name'),
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w800,

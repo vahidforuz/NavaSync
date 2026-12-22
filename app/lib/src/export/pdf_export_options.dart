@@ -38,7 +38,7 @@ enum PdfExportMode {
   bool get available => this == clean;
 
   static const unavailableReason =
-      'Not available yet: NavaSync cannot reliably erase the original notes '
+      'Not available yet: MaestroVision cannot reliably erase the original notes '
       'from the scanned page and draw the edited ones in their place, so the '
       'result could show both. Use the clean score.';
 }

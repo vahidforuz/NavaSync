@@ -15,7 +15,7 @@ enum PitchExportKind {
   final String label, extension, mimeType;
 }
 
-/// Suggested file name, e.g. navasync-pitch-frames-20261220-143005.csv.
+/// Suggested file name, e.g. maestrovision-pitch-frames-20261220-143005.csv.
 String pitchExportFileName(PitchExportKind kind, DateTime at) {
   String two(int v) => v.toString().padLeft(2, '0');
   final stamp =
@@ -25,7 +25,7 @@ String pitchExportFileName(PitchExportKind kind, DateTime at) {
     PitchExportKind.framesCsv => 'frames',
     PitchExportKind.eventsCsv => 'notes',
   };
-  return 'navasync-pitch-$what-$stamp.${kind.extension}';
+  return 'maestrovision-pitch-$what-$stamp.${kind.extension}';
 }
 
 /// The complete diagnostic record as JSON (format navasync.pitch_lab/1).

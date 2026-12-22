@@ -18,7 +18,7 @@ class NavaLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'NavaSync',
+    label: 'MaestroVision',
     image: true,
     child: Image.asset(
       asset,
@@ -47,7 +47,7 @@ class NavaWordmark extends StatelessWidget {
         NavaLogo(size: size),
         SizedBox(width: size * 0.3),
         Text(
-          'NavaSync',
+          'MaestroVision',
           style: theme.textTheme.titleLarge?.copyWith(
             fontWeight: FontWeight.w800,
             letterSpacing: -0.3,

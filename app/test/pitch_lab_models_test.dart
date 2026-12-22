@@ -204,9 +204,9 @@ void main() {
 
     test('file names', () {
       final at = DateTime(2026, 12, 20, 9, 5, 7);
-      expect(pitchExportFileName(PitchExportKind.json, at), 'navasync-pitch-diagnostics-20261220-090507.json');
-      expect(pitchExportFileName(PitchExportKind.framesCsv, at), 'navasync-pitch-frames-20261220-090507.csv');
-      expect(pitchExportFileName(PitchExportKind.eventsCsv, at), 'navasync-pitch-notes-20261220-090507.csv');
+      expect(pitchExportFileName(PitchExportKind.json, at), 'maestrovision-pitch-diagnostics-20261220-090507.json');
+      expect(pitchExportFileName(PitchExportKind.framesCsv, at), 'maestrovision-pitch-frames-20261220-090507.csv');
+      expect(pitchExportFileName(PitchExportKind.eventsCsv, at), 'maestrovision-pitch-notes-20261220-090507.csv');
     });
 
     test('summary', () {
