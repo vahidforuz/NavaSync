@@ -20,6 +20,7 @@ import 'home/recent_tracker.dart';
 import 'left_sidebar.dart';
 import 'panel_header.dart';
 import 'recognition_toolbar.dart';
+import 'score_status_bar.dart';
 import 'responsive/form_factor.dart';
 import 'responsive/responsive_scope.dart';
 import 'responsive/touch_workspace.dart';
@@ -53,8 +54,13 @@ class _WorkspaceState extends State<Workspace> {
     super.initState();
     _lifecycle = AppLifecycleListener(
       onExitRequested: _onExitRequested,
+      // Feature 20: in the background an automatic recognition finishes
+      // the page in progress and waits (mobile systems suspend background
+      // work); it continues when the application is resumed.
+      onResume: () => AppScope.read(context).setAppBackgrounded(false),
       onPause: () {
         final s = AppScope.read(context);
+        s.setAppBackgrounded(true);
         // Step 24: the microphone is released when the app is not visible.
         s.performance.interrupt('Stopped: the app went to the background.');
         s.metronome.stop();
@@ -399,11 +405,21 @@ class _Body extends StatelessWidget {
                 children: [
                   // Run Current Page / Run All Pages, directly above the
                   // score whatever the side panels do.
-                  RecognitionToolbar(
-                    onDetails: () {
-                      if (!s.bottomVisible) s.togglePanel(bottom: true);
-                    },
-                  ),
+                  // Feature 20: the score status (progress, Cancel, Retry,
+                  // Generate Digital Score); the stage-level toolbar only
+                  // with the advanced recognition tools.
+                  if (s.recognitionSettings.advancedTools)
+                    RecognitionToolbar(
+                      onDetails: () {
+                        if (!s.bottomVisible) s.togglePanel(bottom: true);
+                      },
+                    )
+                  else
+                    ScoreStatusBar(
+                      onDetails: () {
+                        if (!s.bottomVisible) s.togglePanel(bottom: true);
+                      },
+                    ),
                   Expanded(child: score),
                   if (bottom) ...[
                     PanelSplitter(

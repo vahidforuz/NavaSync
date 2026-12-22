@@ -19,7 +19,7 @@ import 'actions.dart';
 import 'app_scope.dart';
 import 'design/components.dart';
 import 'design/tokens.dart';
-import 'digital_score.dart' show generateDigitalScore;
+import 'digital_score.dart' show generateDigitalScore, canRecognizeForScore;
 import 'parameters_dialog.dart';
 import 'pitch_lab/pitch_lab_screen.dart' show pushPitchLab;
 import 'responsive/form_factor.dart';
@@ -250,11 +250,15 @@ List<AppMenuCategory> appMenuCategories(
   final sel = s.selectedStage;
   final pv = s.preview;
   final regenerate = pv.result != null;
+  // Feature 20: the stage-level commands are advanced recognition tools.
+  final settingsR = s.recognitionSettings;
+  final adv = settingsR.advancedTools;
+  final status = s.scoreStatus;
 
   final file = AppMenuCategory('File', Icons.folder_outlined, ModeAccent.read, [
     AppMenuAction(
       'Open document…',
-      idle ? () => cmd.openDocument() : null,
+      s.canImport ? () => cmd.openDocument() : null,
       icon: Icons.folder_open_outlined,
       shortcut: _ctrlO,
       key: const ValueKey('menu-open-document'),
@@ -425,7 +429,10 @@ List<AppMenuCategory> appMenuCategories(
         icon: Icons.view_carousel_outlined,
         enabled: doc,
         [
-          for (final m in ScoreMode.values)
+          for (final m in ScoreMode.shown(
+            advanced: s.recognitionSettings.advancedTools,
+            current: s.preview.mode,
+          ))
             AppMenuOption(
               m.label,
               pv.mode == m,
@@ -447,6 +454,9 @@ List<AppMenuCategory> appMenuCategories(
         icon: Icons.view_column_outlined,
         subtitle: 'Measures per system and line breaks of the digital score',
       ),
+      // Feature 20: the processed page views and the recognition overlays
+      // are debugging tools (Settings › Advanced Recognition Tools).
+      if (adv) ...[
       const AppMenuDivider(),
       AppMenuGroup('Scanned page views', icon: Icons.layers_outlined, [
         AppMenuChoice('Primary view', [
@@ -490,6 +500,7 @@ List<AppMenuCategory> appMenuCategories(
               closesMenu: false,
             ),
         ]),
+      ],
       const AppMenuDivider(),
       AppMenuAction(
         'Zoom in',
@@ -577,6 +588,31 @@ List<AppMenuCategory> appMenuCategories(
           subtitle: 'Pipeline, progress, log, warnings, statistics, inspector',
           key: const ValueKey('touch-recognition'),
         ),
+      if (!adv) ...[
+        AppMenuAction(
+          'Generate Digital Score',
+          s.canGeneratePreview || canRecognizeForScore(s)
+              ? () => generateDigitalScore(s)
+              : null,
+          icon: Icons.auto_awesome_rounded,
+          subtitle: 'Recognize the score and generate its digital score',
+          key: const ValueKey('menu-generate-digital-score'),
+        ),
+        AppMenuAction(
+          'Cancel Recognition',
+          status.canCancel || s.running ? cmd.stop : null,
+          icon: Icons.close_rounded,
+          shortcut: const SingleActivator(LogicalKeyboardKey.escape),
+          key: const ValueKey('menu-cancel-recognition'),
+        ),
+        AppMenuAction(
+          status.retryLabel,
+          status.canRetry ? () => s.startAutomaticRecognition() : null,
+          icon: Icons.refresh_rounded,
+          key: const ValueKey('menu-retry-recognition'),
+        ),
+      ],
+      if (adv) ...[
       AppMenuAction(
         'Run all stages (current page)',
         docIdle ? cmd.runPage : null,
@@ -642,6 +678,7 @@ List<AppMenuCategory> appMenuCategories(
         icon: Icons.tune_rounded,
         key: const ValueKey('menu-parameters'),
       ),
+      ],
     ],
   );
 
@@ -703,6 +740,35 @@ List<AppMenuCategory> appMenuCategories(
           icon: Icons.dark_mode_outlined,
         ),
       ]),
+      const AppMenuDivider(),
+      // Feature 20: recognition settings (stored on the device).
+      AppMenuAction(
+        'Automatic Recognition',
+        () => settingsR.setAutomaticRecognition(!settingsR.automaticRecognition),
+        checked: settingsR.automaticRecognition,
+        closesMenu: false,
+        icon: Icons.auto_awesome_outlined,
+        subtitle: 'Recognize imported scores and generate the digital score automatically',
+        key: const ValueKey('menu-setting-automatic'),
+      ),
+      AppMenuAction(
+        'Progressive Display',
+        () => settingsR.setProgressiveDisplay(!settingsR.progressiveDisplay),
+        checked: settingsR.progressiveDisplay,
+        closesMenu: false,
+        icon: Icons.view_day_outlined,
+        subtitle: 'Show recognized pages while the others are being recognized',
+        key: const ValueKey('menu-setting-progressive'),
+      ),
+      AppMenuAction(
+        'Advanced Recognition Tools',
+        () => settingsR.setAdvancedTools(!settingsR.advancedTools),
+        checked: settingsR.advancedTools,
+        closesMenu: false,
+        icon: Icons.biotech_outlined,
+        subtitle: 'Individual recognition stages, pipeline, recognition views and debugging tools',
+        key: const ValueKey('menu-setting-advanced'),
+      ),
     ],
   );
 

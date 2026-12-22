@@ -211,10 +211,11 @@ extension PreviewOps on AppState {
     if (preview.autoRegenerate &&
         preview.outdated &&
         !running &&
+        !autoRecognition.active &&
         !preview.busy) {
       _previewDebounce?.cancel();
       _previewDebounce = Timer(const Duration(milliseconds: 900), () {
-        if (!_disposed && preview.outdated && !running) {
+        if (!_disposed && preview.outdated && !running && !autoRecognition.active) {
           unawaited(generatePreview());
         }
       });

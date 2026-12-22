@@ -18,40 +18,51 @@ class LeftSidebar extends StatefulWidget {
   State<LeftSidebar> createState() => _LeftSidebarState();
 }
 
-class _LeftSidebarState extends State<LeftSidebar> with SingleTickerProviderStateMixin {
-  late final TabController _tabs;
+class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin {
+  TabController? _tabs;
 
-  @override
-  void initState() {
-    super.initState();
-    final s = AppScope.read(context);
+  /// Feature 20: the Pipeline tab (individual stages) is one of the
+  /// advanced recognition tools; the default interface shows the pages.
+  TabController _controller(AppState s, int length) {
+    final current = _tabs;
+    if (current != null && current.length == length) return current;
+    current?.dispose();
     // Reopens on the tab it was closed on.
-    _tabs = TabController(length: 2, vsync: this, initialIndex: s.leftPanelTab.clamp(0, 1))
-      ..addListener(() => s.leftPanelTab = _tabs.index);
+    final c = TabController(length: length, vsync: this, initialIndex: s.leftPanelTab.clamp(0, length - 1));
+    c.addListener(() => s.leftPanelTab = c.index);
+    return _tabs = c;
   }
 
   @override
   void dispose() {
-    _tabs.dispose();
+    _tabs?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final advanced = s.recognitionSettings.advancedTools;
+    final tabs = _controller(s, advanced ? 2 : 1);
     return Column(
       children: [
         PanelHeader(
           side: PanelSide.left,
           onCollapse: widget.onCollapse,
           tabBar: TabBar(
-            controller: _tabs,
-            tabs: const [
-              Tab(height: 34, text: 'Pages'),
-              Tab(height: 34, text: 'Pipeline'),
+            controller: tabs,
+            tabs: [
+              const Tab(height: 34, text: 'Pages'),
+              if (advanced) const Tab(height: 34, text: 'Pipeline'),
             ],
           ),
         ),
-        Expanded(child: TabBarView(controller: _tabs, children: const [PagesPanel(), PipelinePanel()])),
+        Expanded(
+          child: TabBarView(
+            controller: tabs,
+            children: [const PagesPanel(), if (advanced) const PipelinePanel()],
+          ),
+        ),
       ],
     );
   }

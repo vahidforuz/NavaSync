@@ -97,7 +97,28 @@ int main(int argc, char** argv) {
     b.augmentationDot(1, x + d, 6);
     b.note(1, x + 12 * d, 4, "filled", 1);
     b.barline(1, x += m);
-    writeBytes(followPath, encodePngWithDpi(b.finish().image, 300));
+    const cv::Mat follow = b.finish().image;
+    writeBytes(followPath, encodePngWithDpi(follow, 300));
+
+    // Feature 20 (automatic score generation): the same page as a JPEG, as
+    // a single-page PDF, and a three-page PDF of clean pages (fast to
+    // recognize: progressive display, cancellation and retry tests), plus a
+    // blank page (nothing to recognize).
+    std::vector<unsigned char> jpg;
+    cv::imencode(".jpg", follow, jpg, {cv::IMWRITE_JPEG_QUALITY, 95});
+    writeBytes(dir / "follow_score.jpg", jpg);
+    const double fdpi = 300;
+    const PdfBuilder::PageSpec page{follow.cols * 72.0 / fdpi, follow.rows * 72.0 / fdpi, 0, "", follow};
+    PdfBuilder single;
+    single.setInfo("NavaSync single page", "navasync-make-sample");
+    single.addPage(page);
+    writeBytes(dir / "follow_score.pdf", single.build());
+    PdfBuilder three;
+    three.setInfo("NavaSync three pages", "navasync-make-sample");
+    for (int i = 0; i < 3; ++i) three.addPage(page);
+    writeBytes(dir / "follow_pages.pdf", three.build());
+    cv::Mat blank(follow.rows, follow.cols, CV_8UC1, cv::Scalar(255));
+    writeBytes(dir / "blank_page.png", encodePngWithDpi(blank, 300));
   }
 
   // A piano grand staff (treble + bass, barlines across both staves) with

@@ -22,6 +22,13 @@ class Fixtures {
   /// different rhythms in the two staves.
   String get followGrand => p.join(dir, 'follow_grand.png');
 
+  /// Feature 20: [followScore] as a JPEG and as a single-page PDF, three
+  /// copies of it in one PDF, and a blank page.
+  String get followJpeg => p.join(dir, 'follow_score.jpg');
+  String get followPdf => p.join(dir, 'follow_score.pdf');
+  String get followPagesPdf => p.join(dir, 'follow_pages.pdf');
+  String get blankPage => p.join(dir, 'blank_page.png');
+
   static Fixtures? _cached;
 
   static Future<Fixtures> create() async {

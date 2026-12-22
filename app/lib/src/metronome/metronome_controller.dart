@@ -172,6 +172,10 @@ class MetronomeController extends ChangeNotifier {
   Object? Function()? scoreToken;
   bool Function()? scoreStillCurrent;
 
+  /// Feature 20: why Follow Score must not start now (the score is still
+  /// being recognized), or null.
+  String? Function()? followBlockedReason;
+
   /// Shows the digital score (where the cursor is drawn) when following starts.
   void Function()? revealScore;
   Object? _activeScoreToken;
@@ -687,6 +691,11 @@ class MetronomeController extends ChangeNotifier {
     try {
       _native ??= NativeMetronome();
       if (followScore) {
+        final blocked = followBlockedReason?.call();
+        if (blocked != null) {
+          reportFollowError(blocked);
+          return;
+        }
         final currentToken = scoreToken?.call();
         if (_startScoreToken != null &&
             !identical(_startScoreToken, currentToken)) {

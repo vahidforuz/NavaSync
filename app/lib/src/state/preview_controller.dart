@@ -16,11 +16,11 @@ import '../preview/svg_scene.dart';
 
 /// Workspace viewing modes.
 enum ScoreMode {
-  original('Original', 'The scanned page without recognition overlays'),
+  original('Original', 'Original score: the imported PDF or image'),
   recognition('Recognition', 'The page with recognition overlays and views'),
   digital(
     'Digital score',
-    'The score rendered from the recognised musical data',
+    'Digital score: the notation generated from the recognized score',
   ),
   sideBySide(
     'Side by side',
@@ -30,6 +30,18 @@ enum ScoreMode {
   const ScoreMode(this.label, this.description);
   final String label;
   final String description;
+
+  /// Feature 20: the views offered. The default interface offers the
+  /// original and the digital score; the recognition views (overlays, side
+  /// by side) belong to the advanced recognition tools. The [current] view
+  /// stays listed (e.g. while correcting on the recognition view).
+  static List<ScoreMode> shown({required bool advanced, ScoreMode? current}) =>
+      advanced
+      ? values
+      : [
+          for (final m in values)
+            if (m == original || m == digital || m == current) m,
+        ];
 }
 
 enum PreviewStatus {

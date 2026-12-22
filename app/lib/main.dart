@@ -29,7 +29,7 @@ void main(List<String> args) {
           state.notifyListeners();
         }
       } else {
-        await state.openDocument(path);
+        await state.importScore(path);
       }
     });
   }

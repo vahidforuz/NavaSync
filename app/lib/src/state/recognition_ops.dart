@@ -31,7 +31,9 @@ extension RecognitionOps on AppState {
         for (var i = 0; i < (hasDocument ? pageCount : 0); i++)
           if (pageRecognized(i)) i,
       },
-      busyReason: preview.busy
+      busyReason: autoRecognition.active
+          ? 'Automatic recognition is in progress.'
+          : preview.busy
           ? 'Wait until the digital score has been generated.'
           : correctionBusy
           ? 'Wait until the correction has been applied.'

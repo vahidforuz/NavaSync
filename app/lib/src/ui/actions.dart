@@ -93,7 +93,7 @@ class AppCommands {
   }
 
   Future<void> openProject([String? path]) async {
-    if (s.running) {
+    if (!s.canImport) {
       return _snack('Stop the running recognition first.', error: true);
     }
     if (!await confirmDiscard('Open another project')) return;
@@ -174,14 +174,17 @@ class AppCommands {
     return ok == true ? dialogs.openScore() : null;
   }
 
+  /// Opens (imports) a score. Feature 20: an automatic recognition of the
+  /// previous score is cancelled, and the new one is recognized and its
+  /// digital score generated automatically (Settings › Recognition).
   Future<void> openDocument([String? path]) async {
-    if (s.running) {
+    if (!s.canImport) {
       return _snack('Stop the running recognition first.', error: true);
     }
     if (!await confirmDiscard('Open another document')) return;
     path ??= await dialogs.openScore();
     if (path == null) return;
-    final ok = await s.openDocument(path);
+    final ok = await s.importScore(path);
     if (!ok) _snack(s.lastError ?? 'Cannot open the document', error: true);
   }
 
@@ -191,13 +194,13 @@ class AppCommands {
   Future<void> importImage() => _import(dialogs.openImage);
 
   Future<void> _import(Future<String?> Function() pick) async {
-    if (s.running) {
+    if (!s.canImport) {
       return _snack('Stop the running recognition first.', error: true);
     }
     if (!await confirmDiscard('Open another document')) return;
     final path = await pick();
     if (path == null) return;
-    final ok = await s.openDocument(path);
+    final ok = await s.importScore(path);
     if (!ok) _snack(s.lastError ?? 'Cannot open the document', error: true);
   }
 
@@ -230,7 +233,8 @@ class AppCommands {
   /// Every stage on the current page (F5, menus): Run Current Page.
   Future<void> runPage() => recognize(RecognitionScope.currentPage);
 
-  void stop() => s.cancelRun();
+  /// Stop / Cancel: an automatic recognition job (feature 20) or a run.
+  void stop() => s.cancelAutomaticRecognition();
 
   /// The recognition toolbar's commands: the same runs as [runPage] and
   /// [runAll] (every stage up to the last one), with a warning before pages

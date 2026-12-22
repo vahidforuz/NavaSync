@@ -30,6 +30,7 @@ import '../left_sidebar.dart';
 import '../mode_selector.dart';
 import '../practice/practice_bar.dart';
 import '../recognition_toolbar.dart';
+import '../score_status_bar.dart';
 import '../right_sidebar.dart';
 import 'form_factor.dart';
 import 'panel_sheets.dart';
@@ -206,9 +207,11 @@ class _ScoreWorkspaceState extends State<ScoreWorkspace> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            s.canGeneratePreview
+            s.autoRecognition.active
+                ? 'Notes are edited on the digital score. It appears as soon as the first page is recognized.'
+                : s.canGeneratePreview
                 ? 'Notes are edited on the digital score. Generate it first.'
-                : 'Notes can be edited once the recognition has reached the Duration stage.',
+                : 'Notes can be edited once the score has been recognized.',
           ),
           action: s.canGeneratePreview
               ? SnackBarAction(
@@ -218,9 +221,16 @@ class _ScoreWorkspaceState extends State<ScoreWorkspace> {
                     await s.generatePreview();
                   },
                 )
-              : SnackBarAction(
-                  label: 'Recognise',
+              : s.recognitionSettings.advancedTools
+              ? SnackBarAction(
+                  label: 'Recognize',
                   onPressed: () => openRecognitionWorkspace(context),
+                )
+              : s.autoRecognition.active
+              ? null
+              : SnackBarAction(
+                  label: 'Generate',
+                  onPressed: () => s.startAutomaticRecognition(),
                 ),
         ),
       );
@@ -389,7 +399,10 @@ class _ScoreWorkspaceState extends State<ScoreWorkspace> {
       onInspector: () => _openInspector(layout),
       onExport: () => _showExport(context, s),
       onOverlays: () => showOverlaysSheet(context),
-      onRecognitionWorkspace: () => openRecognitionWorkspace(context),
+      // The recognition workspace (pipeline, log) is an advanced tool.
+      onRecognitionWorkspace: s.recognitionSettings.advancedTools
+          ? () => openRecognitionWorkspace(context)
+          : null,
     ),
   );
 
@@ -577,14 +590,18 @@ class _ScoreArea extends StatelessWidget {
       children: [
         // Run Current Page / Run All Pages above the score; while a run is
         // in progress it shows its progress and Stop (also in full screen).
-        if (!focus || s.running)
+        if (s.recognitionSettings.advancedTools && (!focus || s.running))
           RecognitionToolbar(
             showStop: true,
             onDetails: () => openRecognitionWorkspace(
               context,
               tab: RecognitionTab.messages,
             ),
-          ),
+          )
+        // Feature 20: progress, Cancel, Retry, Generate Digital Score (also
+        // in full screen while a score is being recognized).
+        else if (!focus || s.autoRecognition.active)
+          const ScoreStatusBar(),
         if (s.correcting && s.hasDocument && !focus) ...[
           const CorrectionToolbar(),
           const Divider(height: 1),
@@ -1021,7 +1038,10 @@ class _ViewSelector extends StatelessWidget {
       showSelectedIcon: false,
       style: const ButtonStyle(visualDensity: VisualDensity.compact),
       segments: [
-        for (final m in ScoreMode.values)
+        for (final m in ScoreMode.shown(
+            advanced: s.recognitionSettings.advancedTools,
+            current: s.preview.mode,
+          ))
           ButtonSegment(
             value: m,
             icon: Icon(icon(m), size: 18),
@@ -1052,7 +1072,10 @@ class _ViewMenuButton extends StatelessWidget {
       initialValue: s.preview.mode,
       onSelected: s.preview.setMode,
       itemBuilder: (_) => [
-        for (final m in ScoreMode.values)
+        for (final m in ScoreMode.shown(
+            advanced: s.recognitionSettings.advancedTools,
+            current: s.preview.mode,
+          ))
           CheckedPopupMenuItem(
             value: m,
             checked: s.preview.mode == m,

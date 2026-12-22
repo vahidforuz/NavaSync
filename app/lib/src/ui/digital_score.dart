@@ -37,11 +37,25 @@ import 'staff_line_ui.dart';
 /// [GenerateScoreButton] and of the application menu.
 Future<void> generateDigitalScore(AppState s) async {
   final pv = s.preview;
+  // Feature 20: with nothing recognized yet, the default interface runs the
+  // complete pipeline (recognition, then the digital score, shown when
+  // ready) instead of asking for the individual stages.
+  if (!s.canGeneratePreview && canRecognizeForScore(s)) {
+    await s.startAutomaticRecognition();
+    return;
+  }
   if (pv.mode == ScoreMode.original || pv.mode == ScoreMode.recognition) {
     pv.setMode(ScoreMode.digital);
   }
   await s.generatePreview();
 }
+
+/// Generate Digital Score may start the complete pipeline (default
+/// interface, some page not recognized, the engine idle).
+bool canRecognizeForScore(AppState s) =>
+    !s.recognitionSettings.advancedTools &&
+    s.scoreStatus.canGenerate &&
+    !s.scoreStatus.allRecognized;
 
 /// "Generate Digital Score" / "Regenerate" (main toolbar and pane).
 class GenerateScoreButton extends StatelessWidget {
@@ -56,15 +70,21 @@ class GenerateScoreButton extends StatelessWidget {
     final label = pv.busy
         ? pv.status.label
         : (regenerate ? 'Regenerate' : 'Generate Digital Score');
-    final enabled = s.canGeneratePreview;
+    final enabled = s.canGeneratePreview || canRecognizeForScore(s);
     return Tooltip(
-      message: enabled
+      message: !s.canGeneratePreview && enabled
+          ? 'Recognize the score and generate its digital score'
+          : enabled
           ? 'Export the corrected musical data as MusicXML (${pv.config.policy}) and render it offline'
+          : s.autoRecognition.active
+          ? 'The digital score is generated automatically while the score is recognized'
           : s.running
           ? 'Wait for the recognition run to finish'
           : pv.busy
           ? 'Rendering…'
-          : 'Needs Step 16 (Duration) on ${pv.allPages ? 'at least one page' : 'this page'}',
+          : s.recognitionSettings.advancedTools
+          ? 'Needs Step 16 (Duration) on ${pv.allPages ? 'at least one page' : 'this page'}'
+          : 'Recognize the score first',
       child: FilledButton.icon(
         key: ValueKey(compact ? 'preview-generate-pane' : 'tb-generate-score'),
         style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -96,7 +116,10 @@ class ScoreModeSelector extends StatelessWidget {
       showSelectedIcon: false,
       style: const ButtonStyle(visualDensity: VisualDensity.compact),
       segments: [
-        for (final m in ScoreMode.values)
+        for (final m in ScoreMode.shown(
+            advanced: s.recognitionSettings.advancedTools,
+            current: s.preview.mode,
+          ))
           ButtonSegment(value: m, tooltip: m.description, label: Text(m.label)),
       ],
       selected: {s.preview.mode},
@@ -118,7 +141,7 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
   final _transform = TransformationController();
   MetronomeController? _metronome;
   Size _viewport = Size.zero;
-  Object? _fittedFor; // (result, page, fit) last fitted
+  Object? _fittedFor; // (document, page, fit, page size) last fitted
   bool _invalidGeometryReported = false;
   bool _showDiagnostics = false;
 
@@ -162,10 +185,13 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
             s.preview.page == cursor.page) {
           return;
         }
+        final sc = s.preview.result?.scene(cursor.page);
         _fittedFor = (
-          identityHashCode(s.preview.result),
+          s.preview.result?.documentKey,
           cursor.page,
           s.preview.fit,
+          sc?.width,
+          sc?.height,
         );
         s.preview.setPage(cursor.page);
       });
@@ -926,7 +952,10 @@ class _DigitalScorePaneState extends State<DigitalScorePane> {
         if (item.document == 'digital' && !anchorResolves(item)) item,
     ];
     if (scene != null) {
-      final key = (identityHashCode(r), pv.page, pv.fit);
+      // Feature 20: a regenerated score (a page added by progressive
+      // recognition, an edit) keeps the reader's zoom and scroll; the page
+      // is fitted again only for another document, page, fit or page size.
+      final key = (r!.documentKey, pv.page, pv.fit, scene.width, scene.height);
       if (_fittedFor != key) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted &&

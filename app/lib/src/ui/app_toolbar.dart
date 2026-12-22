@@ -106,7 +106,7 @@ class _IdentityAndFile extends StatelessWidget {
     final s = state;
     final cmd = commands;
     final theme = Theme.of(context);
-    final idle = !s.running;
+    final idle = s.canImport;
     final undo = UndoRedoCommands.of(s);
     String keys(String k) => undo.hasShortcuts ? ' ($k)' : '';
     return Row(
@@ -299,7 +299,10 @@ class ViewSegmentedControl extends StatelessWidget {
         ),
       ),
       segments: [
-        for (final m in ScoreMode.values)
+        for (final m in ScoreMode.shown(
+            advanced: s.recognitionSettings.advancedTools,
+            current: s.preview.mode,
+          ))
           ButtonSegment(
             value: m,
             tooltip: labels ? m.description : '${m.label}: ${m.description}',
@@ -425,7 +428,7 @@ class _MainActions extends StatelessWidget {
       children: [
         // The main action of the view: recognition on the scanned page,
         // (re)generation of the digital score; Stop while recognising.
-        if (s.running)
+        if (s.running || s.autoRecognition.active)
           FilledButton.tonalIcon(
             key: const ValueKey('tb-stop'),
             style: FilledButton.styleFrom(
@@ -435,9 +438,12 @@ class _MainActions extends StatelessWidget {
             ),
             onPressed: cmd.stop,
             icon: const Icon(Icons.stop_rounded, size: 18),
-            label: const Text('Stop'),
+            label: Text(s.autoRecognition.active ? 'Cancel' : 'Stop'),
           )
-        else if (digitalView)
+        // Feature 20: the default interface has one score action (Generate
+        // Digital Score runs the complete pipeline when needed); per-stage
+        // recognition belongs to the advanced tools.
+        else if (digitalView || !s.recognitionSettings.advancedTools)
           const GenerateScoreButton()
         else
           Tooltip(

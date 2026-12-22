@@ -181,7 +181,7 @@ class _HomeTab extends StatelessWidget {
     final s = state;
     final theme = Theme.of(context);
     final cmd = commands;
-    final idle = !s.running && s.engineAvailable;
+    final idle = s.canImport && s.engineAvailable;
     final recents = s.recents.items;
     final latest = s.recents.latest;
     final pdf = s.engine?.pdfSupported ?? false;
@@ -907,7 +907,7 @@ class _LibraryTabState extends State<_LibraryTab> {
     final s = widget.state;
     final cmd = widget.commands;
     final theme = Theme.of(context);
-    final idle = !s.running && s.engineAvailable;
+    final idle = s.canImport && s.engineAvailable;
     final q = _search.text.trim().toLowerCase();
     final items = [
       for (final r in s.recents.items)

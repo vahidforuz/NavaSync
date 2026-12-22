@@ -144,6 +144,8 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
     required this.timelineFor,
     required this.requestMicrophone,
     this.scoreStillCurrent,
+    this.blockedReason,
+    this.incompleteNotice,
     this.onLockChanged,
     PracticeSettingsStore? store,
     this.pollInterval = const Duration(milliseconds: 25),
@@ -161,6 +163,14 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
   /// Asks for microphone access (Android runtime permission; true elsewhere).
   final Future<bool> Function() requestMicrophone;
   final bool Function()? scoreStillCurrent;
+
+  /// Feature 20: why no session may start now (the score is still being
+  /// recognized), or null.
+  final String? Function()? blockedReason;
+
+  /// Feature 20: pages missing from the digital score (not recognized),
+  /// shown with the session so that it is not taken for the whole score.
+  final String? Function()? incompleteNotice;
 
   /// Editing of the score is blocked while a session is active.
   final void Function(bool locked)? onLockChanged;
@@ -479,9 +489,12 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
     if (invalid != null) return _fail(invalid);
     _setPhase(PracticePhase.preparing);
     notifyListeners();
+    final blocked = blockedReason?.call();
+    if (blocked != null) return _fail(blocked);
     if (scoreStillCurrent?.call() == false) {
       return _fail('The digital score is outdated. Regenerate it before evaluating.');
     }
+    notice = incompleteNotice?.call();
     bpmUsed = bpmMin = bpmMax = clock.bpm;
     stallReason = null;
     _lastFrames = -1;

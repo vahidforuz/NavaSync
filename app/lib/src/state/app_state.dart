@@ -29,6 +29,7 @@ import '../practice/performance_controller.dart';
 import '../practice/practice_models.dart';
 import '../practice/practice_timeline.dart';
 import 'annotations.dart';
+import 'auto_recognition.dart';
 import '../native/engine.dart';
 import '../project/project_file.dart';
 import 'correction.dart';
@@ -39,6 +40,7 @@ import 'recent_documents.dart';
 import 'score_editor.dart';
 
 export '../models/music_edit.dart';
+export 'auto_recognition.dart';
 export 'recognition_toolbar_model.dart';
 export '../models/page_navigation.dart';
 export '../models/staff_lines.dart';
@@ -51,6 +53,7 @@ part 'signature_view.dart';
 part 'preview_ops.dart';
 part 'music_edit_ops.dart';
 part 'recognition_ops.dart';
+part 'auto_recognition_ops.dart';
 
 const String kAppVersion = '0.1.0';
 
@@ -139,8 +142,13 @@ Future<ui.Image> decodeRgba(RgbaImage img) {
 }
 
 class AppState extends ChangeNotifier {
-  AppState({EngineFactory? engineFactory})
-    : _engineFactory = engineFactory ?? NativeEngine.create {
+  AppState({EngineFactory? engineFactory, RecognitionSettings? recognitionSettings})
+    : _engineFactory = engineFactory ?? NativeEngine.create,
+      recognitionSettings = recognitionSettings ?? RecognitionSettings() {
+    // Feature 20: stored recognition settings (defaults until read).
+    unawaited(this.recognitionSettings.load());
+    this.recognitionSettings.addListener(notifyListeners);
+    metronome.followBlockedReason = () => recognitionIncompleteReason;
     metronome.timelineBuilder = (strict) =>
         buildFollowTimeline(this, strict: strict);
     metronome.scoreToken = () => preview.result;
@@ -171,6 +179,8 @@ class AppState extends ChangeNotifier {
     timelineFor: _practiceTimeline,
     requestMicrophone: _requestMicrophone,
     scoreStillCurrent: () => metronome.scoreStillCurrent?.call() ?? true,
+    blockedReason: () => recognitionIncompleteReason,
+    incompleteNotice: () => incompleteScoreNotice,
     onLockChanged: (locked) {
       evaluationLocked = locked;
       if (locked && mode == InteractionMode.correction) setMode(InteractionMode.inspection);
@@ -381,6 +391,21 @@ class AppState extends ChangeNotifier {
 
   bool get running => activeRun != null;
 
+  /// Engine error of each page of the last runs (cleared when the page is
+  /// run again): the reason shown when automatic recognition fails.
+  final Map<int, String> lastRunErrors = {};
+
+  // --- automatic recognition (feature 20; see auto_recognition_ops.dart) ----
+  final RecognitionSettings recognitionSettings;
+  AutoRecognitionStatus autoRecognition = AutoRecognitionStatus.none;
+  int _autoJobSerial = 0;
+  Future<bool>? _autoJob;
+  bool _autoCancel = false;
+  bool _appBackgrounded = false;
+  Completer<void>? _autoWake;
+  ScoreMode? _autoModeAtStart;
+  bool _autoRevealed = false;
+
   // --- parameters -------------------------------------------------------------
   List<ParameterInfo> parameters = [];
 
@@ -454,6 +479,9 @@ class AppState extends ChangeNotifier {
   }) async {
     final e = _engine;
     if (e == null) return false;
+    // Feature 20: a recognition job (or run) of the previous document is
+    // cancelled, and its results can no longer reach the new document.
+    if (running || autoRecognition.active) await stopRecognition();
     if (running) {
       lastError = 'Stop the running recognition first.';
       notifyListeners();
@@ -499,6 +527,10 @@ class AppState extends ChangeNotifier {
 
   void _resetDocumentState() {
     _documentSerial++;
+    _autoJobSerial++;
+    _autoCancel = false;
+    autoRecognition = AutoRecognitionStatus.none;
+    lastRunErrors.clear();
     _previewDebounce?.cancel();
     preview.reset('$_documentSerial');
     scoreEditor.history.clear();
@@ -525,6 +557,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> closeDocument() async {
     final e = _engine;
+    if (autoRecognition.active) cancelAutomaticRecognition();
     if (running) cancelRun();
     while (running) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -907,6 +940,7 @@ class AppState extends ChangeNotifier {
           }
           failures++;
           ok = false;
+          lastRunErrors[pg] = ex.message;
           addLog(LogLevel.error, 'app', 'Page ${pg + 1}: ${ex.message}');
         } finally {
           _doneOnFinishedPages += planned;
@@ -1990,6 +2024,9 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _autoJobSerial++;
+    _wakeAutoJob();
+    recognitionSettings.removeListener(notifyListeners);
     _poll?.cancel();
     _previewDebounce?.cancel();
     preview.removeListener(notifyListeners);
