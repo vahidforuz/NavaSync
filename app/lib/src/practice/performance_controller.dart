@@ -183,6 +183,19 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
   int _polls = 0;
 
   PracticeSettings settings = const PracticeSettings();
+
+  /// The settings the current (or last) session was started with. Results,
+  /// colours, legend, report and export are read with these: criteria changed
+  /// after a session apply to the next one.
+  PracticeSettings? _sessionSettings;
+  PracticeSettings get sessionSettings => _sessionSettings ?? settings;
+
+  /// What the shown results were graded on (before a session: the selection).
+  EvaluationCriteria get sessionCriteria =>
+      (active || phase.finished ? sessionSettings : settings).effectiveCriteria;
+
+  /// Why Start is not possible with the selected criteria, or null.
+  String? get criteriaProblem => settings.criteriaProblem();
   PracticePhase phase = PracticePhase.idle;
   PracticeTimeline timeline = PracticeTimeline.empty;
   final Map<int, NoteFeedback> results = {};
@@ -322,11 +335,16 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
   /// What the score overlay shows for note [i] (null: nothing). A note the
   /// cursor has passed is never blank: until its verdict is final it is
   /// marked as being evaluated, so "not evaluated yet" cannot be mistaken
-  /// for "evaluated but not drawn".
+  /// for "evaluated but not drawn". The current note shows its verdict as
+  /// soon as there is one, except while its duration is still to be judged.
   FeedbackKind? overlayKind(int i) {
     if (i < 0 || i >= timeline.notes.length) return null;
     final n = timeline.notes[i];
-    if (i == currentIndex) return FeedbackKind.current;
+    if (i == currentIndex) {
+      final now = results[i];
+      final judged = !n.rest && n.evaluable && now != null && now.pitch != PitchVerdict.pending;
+      return judged && !sessionCriteria.evaluateDuration ? now.kind : FeedbackKind.current;
+    }
     if (n.rest) return null;
     if (!n.evaluable) return FeedbackKind.notEvaluated;
     final r = results[i];
@@ -431,6 +449,15 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
     unawaited(_store.save(jsonEncode(next.toJson())).catchError((_) {}));
   }
 
+  /// Selects or deselects one criterion (the others keep their state).
+  void setCriterion(EvaluationCriterion c, bool on) => _setCriteria(settings.criteria.withCriterion(c, on));
+  void restoreDefaultCriteria() => _setCriteria(EvaluationCriteria.defaults);
+  void _setCriteria(EvaluationCriteria next) {
+    if (active) return;
+    error = null;
+    updateSettings(settings.copyWith(criteria: next));
+  }
+
   void setPreset(PracticePreset preset) => updateSettings(settings.withPreset(preset));
 
   /// Simple or Advanced view (presentation only; allowed during a session).
@@ -481,12 +508,20 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
   /// Starts a session with the current settings.
   Future<void> start() async {
     if (active) return;
+    final nothing = criteriaProblem;
+    if (nothing != null) {
+      // Nothing to evaluate: the last results stay as they are.
+      error = nothing;
+      notifyListeners();
+      return;
+    }
     error = null;
     notice = null;
     reportOpen = false;
     selectedNote = null;
     final invalid = settings.validate();
     if (invalid != null) return _fail(invalid);
+    _sessionSettings = settings;
     _setPhase(PracticePhase.preparing);
     notifyListeners();
     final blocked = blockedReason?.call();
@@ -502,7 +537,7 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
     _lastPosition = double.nan;
     _loggedMeasure = null;
     try {
-      timeline = timelineFor(settings, bpm: bpmUsed, compoundPulse: clock.compoundPulse);
+      timeline = timelineFor(sessionSettings, bpm: bpmUsed, compoundPulse: clock.compoundPulse);
     } catch (e) {
       return _fail('The score could not be prepared for evaluation: $e');
     }
@@ -532,7 +567,7 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
       return _fail('Microphone capture is not supported on this platform.');
     }
     try {
-      b.prepare(timeline, settings, clock.nativeHandle);
+      b.prepare(timeline, sessionSettings, clock.nativeHandle);
       b.start();
     } catch (e) {
       return _fail('The microphone is unavailable: $e');
@@ -672,7 +707,8 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
     final heard = lastHeard;
     return [
       ('Session state', phase.label),
-      ('Practice mode', settings.mode.label),
+      ('Practice mode', sessionSettings.mode.label),
+      ('Evaluated criteria', sessionCriteria.label),
       ('Clock source', clock.sourceLabel),
       ('BPM', bpmMin == bpmMax ? '$bpm' : '$bpm (this session: $bpmMin–$bpmMax)'),
       ('Elapsed', elapsed == null ? '—' : sec(elapsed)),
@@ -822,7 +858,7 @@ class PerformanceController extends ChangeNotifier implements TransportOwner {
     title: title,
     createdAt: startedAt ?? DateTime.now(),
     bpm: bpmUsed,
-    settings: settings,
+    settings: sessionSettings,
     notes: [for (final n in timeline.notes) n.toJson()],
     results: Map.of(results),
     extras: extras,

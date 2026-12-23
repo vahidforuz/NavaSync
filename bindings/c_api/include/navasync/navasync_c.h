@@ -44,7 +44,7 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 15 /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 16 /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
                              5: ledger lines and extended staff geometry (stage 13);
                              6: pitch and octave interpretation (stage 14);
@@ -58,7 +58,10 @@ extern "C" {
                              13: microphone pitch detection (step 23; additive);
                              14: real-time performance evaluation (step 24; additive);
                              15: blank score creation and page management
-                                 (ns_session_pages; additive) */
+                                 (ns_session_pages; additive);
+                             16: selectable evaluation criteria (step 24.5):
+                                 ns_practice_config grew by evaluate_pitch and
+                                 evaluate_timing, verdict "played" */
 
 typedef int32_t ns_status;
 
@@ -958,7 +961,7 @@ typedef struct ns_practice_config {
   int32_t mode;                  /* 0 guided, 1 free (experimental) */
   int32_t score_aware;           /* octave/harmonic resolution with acoustic evidence */
   int32_t reject_metronome_clicks;
-  int32_t evaluate_duration;
+  int32_t evaluate_duration;     /* criterion: held length (guided only; default 0) */
   double reference_a4;
   double timing_tolerance_beats, timing_tolerance_min_ms, timing_tolerance_max_ms;
   double significant_timing_factor;
@@ -971,7 +974,16 @@ typedef struct ns_practice_config {
   double extra_penalty_scale, extra_penalty_max;
   int32_t min_evaluated_notes, min_metric_notes;
   double min_coverage;
+  int32_t evaluate_pitch;        /* criterion: played pitch (default 1) */
+  int32_t evaluate_timing;       /* criterion: note onset (guided only; default 1) */
 } ns_practice_config;
+
+/* Criteria (evaluate_pitch / _timing / _duration) are independent; at least
+   one must be set, and free mode needs pitch. A disabled criterion produces
+   no verdict ("not_evaluated"; a played note is "played" when pitch is off),
+   no errors and no weight. With duration off, results become final without
+   waiting for the note's release. weight_intonation defaults to 0:
+   intonation is reported with pitch but is not part of the overall score. */
 
 typedef struct ns_practice_note_result {
   int32_t index;                 /* into the expected notes */

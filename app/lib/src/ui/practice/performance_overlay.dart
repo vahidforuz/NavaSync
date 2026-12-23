@@ -34,7 +34,14 @@ IconData feedbackIcon(FeedbackKind k) => switch (k) {
   FeedbackKind.missed => Icons.close_rounded,
   FeedbackKind.uncertain => Icons.question_mark_rounded,
   FeedbackKind.notEvaluated => Icons.block_rounded,
-  FeedbackKind.pending => Icons.hourglass_empty_rounded,
+  // Not an hourglass: that is the Duration criterion.
+  FeedbackKind.pending => Icons.more_horiz_rounded,
+};
+
+IconData criterionIcon(EvaluationCriterion c) => switch (c) {
+  EvaluationCriterion.pitch => Icons.music_note_rounded,
+  EvaluationCriterion.timing => Icons.timer_outlined,
+  EvaluationCriterion.duration => Icons.hourglass_bottom_rounded,
 };
 
 /// Uncertain and not-evaluated notes are outlined with dashes.

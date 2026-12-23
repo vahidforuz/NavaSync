@@ -1,5 +1,5 @@
 // Step 24: Dart FFI bindings of performance evaluation (ns_practice_* in
-// bindings/c_api/include/navasync/navasync_c.h, ABI 14). Struct layouts
+// bindings/c_api/include/navasync/navasync_c.h, ABI 16). Struct layouts
 // mirror the C header; their sizes are checked by [NativePracticeSession.layoutOk]
 // and by tests/capi/test_practice.cpp.
 //
@@ -112,6 +112,10 @@ final class NativePracticeConfig extends Struct {
   external int minMetricNotes;
   @Double()
   external double minCoverage;
+  @Int32()
+  external int evaluatePitch;
+  @Int32()
+  external int evaluateTiming;
 }
 
 final class NativePracticeNoteResult extends Struct {
@@ -311,7 +315,7 @@ class NativePracticeSession {
   static bool get layoutOk =>
       sizeOf<NativePracticeExpectedNote>() == 176 &&
       sizeOf<NativePracticeMeasure>() == 40 &&
-      sizeOf<NativePracticeConfig>() == 192 &&
+      sizeOf<NativePracticeConfig>() == 200 &&
       sizeOf<NativePracticeNoteResult>() == 232 &&
       sizeOf<NativePracticeExtraNote>() == 56 &&
       sizeOf<NativePracticeState>() == 120;
@@ -398,7 +402,10 @@ class NativePracticeSession {
       final o = c.ref;
       o.mode = s.mode == PracticeMode.free ? 1 : 0;
       o.scoreAware = s.scoreAware ? 1 : 0;
-      o.evaluateDuration = s.evaluateDuration ? 1 : 0;
+      final criteria = s.effectiveCriteria;
+      o.evaluatePitch = criteria.evaluatePitch ? 1 : 0;
+      o.evaluateTiming = criteria.evaluateTiming ? 1 : 0;
+      o.evaluateDuration = criteria.evaluateDuration ? 1 : 0;
       o.referenceA4 = s.referenceA4;
       o.timingToleranceBeats = s.timingToleranceBeats;
       o.timingToleranceMinMs = s.timingMinMs;

@@ -1,5 +1,11 @@
 # Step 24: Real-Time Performance Evaluation
 
+> **Changed by step 24.5** (`STEP_24_5_EVALUATION_CRITERIA.md`): Pitch, Timing
+> and Duration can be selected independently and Duration is off by default.
+> Intonation is reported but no longer counts in the overall score. Sections
+> 5 (scoring) and 7 (colours) below are updated; the test and benchmark
+> results are those of step 24, with every criterion on.
+
 Status: implemented and automatically tested on desktop (Linux/WSL2). It has
 **not** been manually verified with a real instrument or on an Android
 device, and is **not** production-ready until the manual guide below has
@@ -155,7 +161,8 @@ transposition stay as they are.
 | Advanced | 10 %, 25, 90 ms | 5 / 12 / 25 | ±12 % |
 
 ### Scoring (24.13)
-- **Weights:** pitch 40, rhythm 30, intonation 20, duration 10.
+- **Weights:** pitch 40, rhythm 30, duration 10, normalised over the enabled
+  criteria. Intonation has weight 0 (it was 20 before step 24.5).
 - **Metric availability:** a metric needs ≥ 3 measured notes. Unavailable
   metrics are not counted as zero: their weight is redistributed
   proportionally, and the effective weights are reported.
@@ -215,7 +222,7 @@ On phones the details open in a bottom sheet, so the score stays first.
 | Green | Correct |
 | Red | Wrong note or octave |
 | Orange | Timing or duration |
-| Purple | Intonation |
+| Purple dot | Intonation (additional information) |
 | Gray | Missed |
 | Neutral | Not evaluated |
 

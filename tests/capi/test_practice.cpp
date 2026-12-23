@@ -107,11 +107,11 @@ struct Session {
 }  // namespace
 
 TEST(PracticeCApi, AbiAndValidation) {
-  EXPECT_EQ(ns_abi_version(), 15);
+  EXPECT_EQ(ns_abi_version(), 16);
   // Mirrored by app/lib/src/practice/native_practice.dart (layoutOk).
   EXPECT_EQ(sizeof(ns_practice_expected_note), 176u);
   EXPECT_EQ(sizeof(ns_practice_measure), 40u);
-  EXPECT_EQ(sizeof(ns_practice_config), 192u);
+  EXPECT_EQ(sizeof(ns_practice_config), 200u);
   EXPECT_EQ(sizeof(ns_practice_note_result), 232u);
   EXPECT_EQ(sizeof(ns_practice_extra_note), 56u);
   EXPECT_EQ(sizeof(ns_practice_state), 120u);
@@ -119,7 +119,8 @@ TEST(PracticeCApi, AbiAndValidation) {
   ns_practice_default_config(&c);
   EXPECT_EQ(c.mode, 0);
   EXPECT_DOUBLE_EQ(c.reference_a4, 440.0);
-  EXPECT_DOUBLE_EQ(c.weight_pitch + c.weight_rhythm + c.weight_intonation + c.weight_duration, 100.0);
+  EXPECT_DOUBLE_EQ(c.weight_pitch + c.weight_rhythm + c.weight_intonation + c.weight_duration, 80.0);
+  EXPECT_DOUBLE_EQ(c.weight_intonation, 0.0);
   const auto keys = takeString(ns_practice_verdict_keys_json());
   EXPECT_NE(keys.find("\"octave\""), std::string::npos) << keys;
   EXPECT_NE(keys.find("\"very_late\""), std::string::npos) << keys;
@@ -223,6 +224,54 @@ TEST(PracticeCApi, EvaluatesASubmittedPerformance) {
   ns_practice_detach(s.practice);
   EXPECT_EQ(ns_pitch_configure(s.detector, &pc), NS_OK) << lastError();
   EXPECT_FALSE(s.state().attached);
+}
+
+TEST(PracticeCApi, EvaluationCriteria) {
+  ns_practice_config d{};
+  ns_practice_default_config(&d);
+  EXPECT_EQ(d.evaluate_pitch, 1);
+  EXPECT_EQ(d.evaluate_timing, 1);
+  EXPECT_EQ(d.evaluate_duration, 0);
+  EXPECT_NE(takeString(ns_practice_verdict_keys_json()).find("\"not_evaluated\",\"played\""), std::string::npos);
+
+  const std::vector<int> melody = {60, 62, 64, 65, 67, 69, 71, 72};
+  auto played = melody;
+  played[6] = 69;  // wrong pitch, on time
+  const auto audio = render(played, 500, 1000, 1200);
+  for (int mask = 0; mask < 8; ++mask) {
+    SCOPED_TRACE(mask);
+    Session s;
+    Score score(melody, 500);
+    ASSERT_EQ(ns_practice_set_score(s.practice, score.notes.data(), 8, score.measures.data(), 2), NS_OK);
+    auto c = d;
+    c.latency_compensation_ms = 20;
+    c.evaluate_pitch = (mask & 1) != 0;
+    c.evaluate_timing = (mask & 2) != 0;
+    c.evaluate_duration = (mask & 4) != 0;
+    if (mask == 0) {
+      EXPECT_EQ(ns_practice_configure(s.practice, &c), NS_ERR_INVALID_ARGUMENT);
+      EXPECT_NE(lastError().find("criterion"), std::string::npos);
+      continue;
+    }
+    ASSERT_EQ(ns_practice_configure(s.practice, &c), NS_OK) << lastError();
+    ns_practice_config back{};
+    ASSERT_EQ(ns_practice_get_config(s.practice, &back), NS_OK);
+    EXPECT_EQ(back.evaluate_pitch, c.evaluate_pitch);
+    EXPECT_EQ(back.evaluate_timing, c.evaluate_timing);
+    EXPECT_EQ(back.evaluate_duration, c.evaluate_duration);
+    ASSERT_EQ(ns_practice_attach(s.practice, s.detector, nullptr), NS_OK);
+    ASSERT_EQ(ns_practice_start(s.practice), NS_OK);
+    s.play(audio, 1000, 500);
+    ASSERT_EQ(ns_practice_stop(s.practice), NS_OK);
+    for (const auto& r : s.results()) {
+      EXPECT_EQ(r.pitch, !(mask & 1) ? 7 : r.index == 6 ? kPitchWrong : kPitchCorrect) << r.index;
+      EXPECT_EQ(r.timing, mask & 2 ? kTimingOnTime : 7) << r.index;
+      if (!(mask & 4)) { EXPECT_EQ(r.duration, 5) << r.index; }
+    }
+    const auto json = takeString(ns_practice_summary_json(s.practice));
+    if (!(mask & 1)) { EXPECT_NE(json.find("\"overall\":100"), std::string::npos) << json; }
+    EXPECT_NE(json.find(std::string("\"criteria\":{\"pitch\":") + (mask & 1 ? "true" : "false")), std::string::npos) << json;
+  }
 }
 
 TEST(PracticeCApi, SilenceIsMissedAndRestartDiscardsResults) {

@@ -15,6 +15,12 @@
 // matched detection is complete; detections before a final match that were
 // not matched are final extra notes.
 //
+// Criteria (step 24.5): with Timing disabled the window is twice as wide and
+// distance only breaks ties, so an off-beat note is matched, not reported as
+// missed plus extra; with Pitch disabled any pitch matches (the pitch is only
+// a weak hint). With Duration disabled a note becomes final once its window
+// has closed, also while it is still sounding: no release is awaited.
+//
 // Free (experimental): the same alignment without time; the expected notes
 // after the last final one are a bounded look-ahead (8 notes) and the
 // unplayed tail costs nothing, so the cursor follows the performance and
@@ -44,6 +50,9 @@ constexpr double kAttackSkipMs = 40.0;   // intonation ignores the attack transi
 constexpr double kFrameMemoryMs = 120'000.0;
 constexpr size_t kMaxActive = 48;
 constexpr int kFreeLookahead = 8;
+constexpr double kUntimedWindowFactor = 2.0;  // Timing not graded: wider search window
+constexpr double kUntimedCostWeight = 0.4;    // ... in which pitch decides before distance
+constexpr double kPitchHintCost = 0.1;        // Pitch not graded: tie-break only
 
 double nowMs() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -74,6 +83,11 @@ double median(std::vector<double> v) {
 
 std::string PracticeConfig::validate() const {
   std::ostringstream why;
+  if (!criteria.any()) {
+    why << "at least one evaluation criterion (pitch, timing, duration) must be enabled; ";
+  } else if (mode == PracticeMode::kFree && !criteria.pitch) {
+    why << "Free mode evaluates pitch only: the pitch criterion must be enabled; ";
+  }
   if (!(reference_a4 >= 400.0 && reference_a4 <= 480.0)) why << "reference A4 must be 400-480 Hz; ";
   if (!(timing_tolerance_beats > 0.0 && timing_tolerance_beats <= 1.0)) why << "timing tolerance must be 0-1 beat; ";
   if (!(timing_tolerance_min_ms >= 0.0 && timing_tolerance_max_ms >= timing_tolerance_min_ms &&
@@ -98,7 +112,10 @@ std::string PracticeConfig::validate() const {
       break;
     }
   }
-  if (weight_pitch + weight_rhythm + weight_intonation + weight_duration <= 0.0) why << "at least one weight must be positive; ";
+  if (criteria.any() && (criteria.pitch ? weight_pitch + weight_intonation : 0.0) + (criteria.timing ? weight_rhythm : 0.0) +
+                                (criteria.duration ? weight_duration : 0.0) <= 0.0) {
+    why << "at least one enabled criterion must have a positive weight; ";
+  }
   if (!(extra_penalty_scale >= 0.0 && extra_penalty_max >= 0.0 && extra_penalty_max <= 100.0)) why << "extra-note penalty must be 0-100; ";
   if (min_evaluated_notes < 1 || min_metric_notes < 1) why << "minimum note counts must be >= 1; ";
   if (!(min_coverage >= 0.0 && min_coverage <= 1.0)) why << "minimum coverage must be 0-1; ";
@@ -116,6 +133,7 @@ const char* pitchVerdictKey(PitchVerdict v) noexcept {
     case PitchVerdict::kMissed: return "missed";
     case PitchVerdict::kUncertain: return "uncertain";
     case PitchVerdict::kNotEvaluated: return "not_evaluated";
+    case PitchVerdict::kPlayed: return "played";
   }
   return "pending";
 }
@@ -374,7 +392,12 @@ double PerformanceEvaluator::windowQ(int i) const {
   const double mpq = msPerQuarter(q);
   const double ms = std::max(std::min(config_.search_window_beats * beatMs(q), config_.search_window_max_ms),
                              config_.significant_timing_factor * toleranceMs(q) * 1.2);
-  return ms / mpq;
+  return (config_.criteria.timing ? ms : kUntimedWindowFactor * ms) / mpq;
+}
+
+double PerformanceEvaluator::timingCostWeight() const noexcept {
+  // Without Pitch too (duration only), distance is the only evidence left.
+  return !config_.criteria.timing && config_.criteria.pitch ? kUntimedCostWeight : 1.0;
 }
 
 int PerformanceEvaluator::measureAt(double q) const {
@@ -520,6 +543,8 @@ double PerformanceEvaluator::pitchCost(int i, const Detected& d) const {
   double c;
   if (e.midi < 0 || !e.evaluable) {
     c = 0.3;
+  } else if (!config_.criteria.pitch) {
+    c = d.note.midi == e.midi ? 0.0 : kPitchHintCost;
   } else {
     const int diff = std::abs(d.note.midi - e.midi);
     c = diff == 0 ? 0.0 : diff % 12 == 0 ? 0.35 : 0.85;
@@ -554,7 +579,7 @@ void PerformanceEvaluator::evaluate(int i, int di, bool final, double now_ms) {
   const double end_ms = d.open ? now_ms : d.offset_ms;
   const auto note_frames = framesBetween(d.onset_ms, end_ms);
   int midi = d.note.midi;
-  if (config_.score_aware && e.evaluable) midi = resolveWithContext(midi, e.midi, note_frames);
+  if (config_.criteria.pitch && config_.score_aware && e.evaluable) midi = resolveWithContext(midi, e.midi, note_frames);
   r.detected_midi = midi;
   r.context_corrected = midi != d.note.midi;
   r.detected_hz = d.note.average_frequency_hz * (r.context_corrected ? std::exp2((midi - d.note.midi) / 12.0) : 1.0);
@@ -567,6 +592,8 @@ void PerformanceEvaluator::evaluate(int i, int di, bool final, double now_ms) {
   } else if (d.note.average_confidence < config_.min_confidence) {
     r.pitch = PitchVerdict::kUncertain;
     r.reason = "low detection confidence";
+  } else if (!config_.criteria.pitch) {
+    r.pitch = PitchVerdict::kPlayed;
   } else if (midi == e.midi) {
     r.pitch = PitchVerdict::kCorrect;
   } else if ((midi - e.midi) % 12 == 0) {
@@ -575,8 +602,8 @@ void PerformanceEvaluator::evaluate(int i, int di, bool final, double now_ms) {
     r.pitch = PitchVerdict::kWrongNote;
   }
 
-  // Timing (Guided only).
-  if (!guided || r.pitch == PitchVerdict::kNotEvaluated) {
+  // Timing (Guided only, when enabled).
+  if (!guided || !config_.criteria.timing || r.pitch == PitchVerdict::kNotEvaluated) {
     r.timing = TimingVerdict::kNotEvaluated;
   } else {
     r.timing_error_ms = (d.onset_q - e.onset_q) * msPerQuarter(e.onset_q);
@@ -622,9 +649,10 @@ void PerformanceEvaluator::evaluate(int i, int di, bool final, double now_ms) {
   }
 
   // Duration (Guided only, when enabled and the offset is meaningful).
-  r.detected_duration_ms = end_ms - d.onset_ms;
+  // Not measured when disabled: the result does not change with the release.
+  r.detected_duration_ms = config_.criteria.duration ? end_ms - d.onset_ms : 0.0;
   r.duration_error = 0.0;
-  if (!guided || !config_.evaluate_duration || r.pitch == PitchVerdict::kNotEvaluated ||
+  if (!guided || !config_.criteria.duration || r.pitch == PitchVerdict::kNotEvaluated ||
       r.pitch == PitchVerdict::kWrongNote) {
     r.duration = DurationVerdict::kNotEvaluated;
   } else if (r.pitch == PitchVerdict::kUncertain || e.duration_estimated) {
@@ -656,7 +684,7 @@ void PerformanceEvaluator::evaluate(int i, int di, bool final, double now_ms) {
   // Alignment confidence: timing closeness × pitch agreement × detector confidence.
   double closeness = 1.0;
   if (guided) closeness = std::max(0.0, 1.0 - std::fabs(d.onset_q - e.onset_q) / windowQ(i));
-  const double agreement = r.pitch == PitchVerdict::kCorrect     ? 1.0
+  const double agreement = r.pitch == PitchVerdict::kCorrect || r.pitch == PitchVerdict::kPlayed ? 1.0
                            : r.pitch == PitchVerdict::kOctaveError ? 0.7
                            : r.pitch == PitchVerdict::kWrongNote   ? 0.5
                                                                    : 0.6;
@@ -691,7 +719,7 @@ void PerformanceEvaluator::finaliseMissed(int i) {
     if (p.rest) break;
     if (p.tie_or_repeat_ambiguous && p.midi == e.midi) {
       const auto& pr = results_[static_cast<size_t>(k)];
-      if (pr.detected_id >= 0 && pr.pitch == PitchVerdict::kCorrect) {
+      if (pr.detected_id >= 0 && (pr.pitch == PitchVerdict::kCorrect || pr.pitch == PitchVerdict::kPlayed)) {
         r.pitch = PitchVerdict::kUncertain;
         r.reason = "tie or repeated note: not distinguishable";
       }
@@ -853,11 +881,12 @@ void PerformanceEvaluator::align(double now_q, double now_ms) {
           const double dq = std::fabs(d.onset_q - expected_[static_cast<size_t>(i)].onset_q);
           const double w = windowQ(i);
           if (dq <= w) {
-            double c = here + dq / w + pitchCost(i, d);
+            double c = here + timingCostWeight() * dq / w + pitchCost(i, d);
             // A different pitch far outside the timing limit is not this
-            // note played badly but a missed note and an extra one.
+            // note played badly but a missed note and an extra one (only
+            // when both are graded).
             const auto& e = expected_[static_cast<size_t>(i)];
-            if (e.midi >= 0 && e.evaluable && std::abs(d.note.midi - e.midi) % 12 != 0 &&
+            if (config_.criteria.pitch && config_.criteria.timing && e.midi >= 0 && e.evaluable && std::abs(d.note.midi - e.midi) % 12 != 0 &&
                 dq * msPerQuarter(e.onset_q) > config_.significant_timing_factor * toleranceMs(e.onset_q)) {
               c += 0.6;
             }
@@ -898,10 +927,10 @@ void PerformanceEvaluator::align(double now_q, double now_ms) {
     const auto& e = expected_[static_cast<size_t>(i)];
     const double end_q = e.onset_q + windowQ(i) + settleQ(e.onset_q);
     bool done = finalising && now_q >= end_q;
-    if (done && mt.detected >= 0) {
+    if (done && mt.detected >= 0 && config_.criteria.duration) {
       const auto& d = detected_[static_cast<size_t>(mt.detected)];
-      // Wait for the note's end (duration, intonation) unless it is already
-      // far too long.
+      // Wait for the note's end unless it is already far too long. Only
+      // when durations are graded: nothing else depends on the release.
       const double limit_q = e.onset_q + e.duration_q * (1.0 + config_.duration_tolerance) + windowQ(i);
       if (d.open && now_q < limit_q) done = false;
     }
@@ -1188,6 +1217,7 @@ void PerformanceEvaluator::finish(double now_ms) {
 
 PerformanceSummary PerformanceEvaluator::summary() const {
   PerformanceSummary s;
+  s.criteria = config_.criteria;
   std::vector<MeasureSummary> per;
   auto measureOf = [&](int number) -> MeasureSummary& {
     for (auto& m : per) {
@@ -1216,6 +1246,7 @@ PerformanceSummary PerformanceEvaluator::summary() const {
       case PitchVerdict::kMissed: ++s.missed; ++ms.missed; break;
       case PitchVerdict::kUncertain: ++s.uncertain; ++ms.uncertain; break;
       case PitchVerdict::kNotEvaluated: ++s.excluded; ++ms.excluded; break;
+      case PitchVerdict::kPlayed: ++s.played; ++ms.played; break;
       case PitchVerdict::kPending: ++s.pending; break;
     }
     if (r.context_corrected) ++s.context_corrections;
@@ -1242,28 +1273,39 @@ PerformanceSummary PerformanceEvaluator::summary() const {
   }
   s.ignored_clicks = 0;
   for (const auto& d : detected_) s.ignored_clicks += d.consumed && d.click;
-  for (auto& m : per) m.evaluated = m.correct + m.wrong + m.octave + m.missed;
+  for (auto& m : per) m.evaluated = m.correct + m.wrong + m.octave + m.missed + m.played;
   std::sort(per.begin(), per.end(), [](const auto& a, const auto& b) { return a.number < b.number; });
   per.erase(std::remove_if(per.begin(), per.end(), [](const auto& m) { return m.number <= 0 && m.expected == 0 && m.extras == 0; }),
             per.end());
   s.measures = std::move(per);
-  s.evaluated_notes = s.correct + s.wrong + s.octave_errors + s.missed;
+  s.evaluated_notes = s.correct + s.wrong + s.octave_errors + s.missed + s.played;
   s.coverage = s.expected_notes > 0 ? static_cast<double>(s.evaluated_notes) / s.expected_notes : 0.0;
 
   const int min_n = config_.min_metric_notes;
-  auto metric = [&](int good, int measured, double weight) {
+  const bool guided = config_.mode == PracticeMode::kGuided;
+  const auto& on = config_.criteria;
+  // A missed note counts once, against the first enabled criterion: normally
+  // Pitch; without it an attack that never came is not on time, and in a
+  // duration-only session the note was not held.
+  const bool timing_counts_missed = !on.pitch;
+  const bool duration_counts_missed = !on.pitch && !on.timing;
+  // Disabled criteria have no weight. A metric without weight (intonation by
+  // default) is reported but does not change the overall score.
+  auto metric = [&](int good, int measured, double weight, bool enabled) {
     Metric m;
+    m.enabled = enabled;
+    if (!enabled) return m;
     m.weight = weight;
     m.measured = measured;
     m.good = good;
-    m.available = measured >= min_n && weight > 0.0;
+    m.available = measured >= min_n;
     m.percent = measured > 0 ? 100.0 * good / measured : 0.0;
     return m;
   };
-  s.pitch = metric(s.correct, s.evaluated_notes, config_.weight_pitch);
+  s.pitch = metric(s.correct, s.evaluated_notes, config_.weight_pitch, on.pitch);
   {
     // Attacks that were played (any pitch) and timed.
-    int good = 0, measured = 0;
+    int good = 0, measured = timing_counts_missed ? s.missed : 0;
     for (int i : notes_) {
       const auto& r = results_[static_cast<size_t>(i)];
       if (!r.final) continue;
@@ -1272,7 +1314,7 @@ PerformanceSummary PerformanceEvaluator::summary() const {
         good += r.timing == TimingVerdict::kOnTime;
       }
     }
-    s.rhythm = metric(good, measured, config_.mode == PracticeMode::kGuided ? config_.weight_rhythm : 0.0);
+    s.rhythm = metric(good, measured, config_.weight_rhythm, guided && on.timing);
   }
   {
     int good = 0, measured = 0;
@@ -1284,10 +1326,10 @@ PerformanceSummary PerformanceEvaluator::summary() const {
         good += std::fabs(r.cents) <= config_.intonation_tolerance_cents;
       }
     }
-    s.intonation = metric(good, measured, config_.weight_intonation);
+    s.intonation = metric(good, measured, config_.weight_intonation, on.pitch);
   }
   {
-    int good = 0, measured = 0;
+    int good = 0, measured = duration_counts_missed ? s.missed : 0;
     for (int i : notes_) {
       const auto& r = results_[static_cast<size_t>(i)];
       if (!r.final) continue;
@@ -1296,14 +1338,14 @@ PerformanceSummary PerformanceEvaluator::summary() const {
         good += r.duration == DurationVerdict::kCorrect;
       }
     }
-    s.duration = metric(good, measured,
-                        config_.mode == PracticeMode::kGuided && config_.evaluate_duration ? config_.weight_duration : 0.0);
+    s.duration = metric(good, measured, config_.weight_duration, guided && on.duration);
   }
   s.mean_timing_error_ms = timing.empty() ? 0.0 : std::accumulate(timing.begin(), timing.end(), 0.0) / timing.size();
   s.mean_cents = cents.empty() ? 0.0 : std::accumulate(cents.begin(), cents.end(), 0.0) / cents.size();
 
   // Overall: weighted mean of the available metrics; the weights of the
-  // unavailable ones are redistributed proportionally (reported).
+  // unavailable ones are redistributed proportionally (reported). Disabled
+  // criteria have no weight, so this is the normalised mean of the enabled.
   double total = 0.0, available = 0.0;
   std::ostringstream note;
   for (Metric* m : {&s.pitch, &s.rhythm, &s.intonation, &s.duration}) {
@@ -1316,8 +1358,9 @@ PerformanceSummary PerformanceEvaluator::summary() const {
       m->effective_weight = m->available ? 100.0 * m->weight / available : 0.0;
       sum += m->effective_weight * m->percent / 100.0;
     }
-    const int played = s.correct + s.wrong + s.octave_errors;
-    s.extra_penalty = std::min(config_.extra_penalty_max,
+    const int played = s.correct + s.wrong + s.octave_errors + s.played;
+    // An extra note is an unexpected pitch or attack, not a duration error.
+    if (on.pitch || on.timing) s.extra_penalty = std::min(config_.extra_penalty_max,
                                config_.extra_penalty_scale * s.extra_notes / std::max(1, played + s.extra_notes));
     s.overall = std::clamp(sum - s.extra_penalty, 0.0, 100.0);
     if (available < total - 1e-9) {
@@ -1337,7 +1380,8 @@ PerformanceSummary PerformanceEvaluator::summary() const {
     }
   }
   s.weight_note = note.str();
-  s.insufficient_data = available <= 0.0 || !s.pitch.available || s.evaluated_notes < config_.min_evaluated_notes ||
+  const Metric& primary = on.pitch ? s.pitch : on.timing ? s.rhythm : s.duration;
+  s.insufficient_data = available <= 0.0 || !primary.available || s.evaluated_notes < config_.min_evaluated_notes ||
                         s.coverage < config_.min_coverage;
   if (s.insufficient_data) s.overall = 0.0;
   return s;

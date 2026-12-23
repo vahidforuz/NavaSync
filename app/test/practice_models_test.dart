@@ -70,6 +70,7 @@ void main() {
     expect(PitchVerdict.of(1), PitchVerdict.correct);
     expect(PitchVerdict.of(3), PitchVerdict.octaveError);
     expect(PitchVerdict.of(6), PitchVerdict.notEvaluated);
+    expect(PitchVerdict.of(7), PitchVerdict.played);
     expect(PitchVerdict.of(99), PitchVerdict.pending);
     expect(TimingVerdict.of(5).key, 'very_late');
     expect(IntonationVerdict.of(3).key, 'needs_improvement');
@@ -111,13 +112,63 @@ void main() {
         contains('range'));
   });
 
+  test('criteria: defaults, all combinations, none, and Free mode', () {
+    const d = PracticeSettings();
+    expect(d.criteria.toJson(), {'evaluatePitch': true, 'evaluateTiming': true, 'evaluateDuration': false});
+    for (var mask = 0; mask < 8; mask++) {
+      final c = EvaluationCriteria(evaluatePitch: mask & 1 != 0, evaluateTiming: mask & 2 != 0, evaluateDuration: mask & 4 != 0);
+      final s = d.copyWith(criteria: c);
+      expect(s.criteriaProblem(), mask == 0 ? contains('at least one') : isNull, reason: c.label);
+      expect(s.effectiveCriteria, c);
+      final back = PracticeSettings.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>);
+      expect(back.criteria, mask == 0 ? EvaluationCriteria.defaults : c);
+      // Free mode: pitch only, whatever is selected.
+      final free = s.copyWith(mode: PracticeMode.free);
+      expect(free.criteriaProblem(), mask & 1 != 0 ? isNull : isNotNull, reason: c.label);
+      expect(free.effectiveCriteria.evaluateTiming || free.effectiveCriteria.evaluateDuration, isFalse);
+      expect(free.criteria, c, reason: 'the selection is kept for Guided mode');
+    }
+    // Independent toggles.
+    final all = d.criteria.withCriterion(EvaluationCriterion.duration, true);
+    expect(EvaluationCriterion.values.every(all.has), isTrue);
+    expect(all.withCriterion(EvaluationCriterion.pitch, false).label, 'Timing + Duration');
+  });
+
+  test('settings saved before the criteria existed get the default criteria and keep the rest', () {
+    final old = PracticeSettings.fromJson({'evaluateDuration': true, 'preset': 'custom', 'latencyMs': 35});
+    expect(old.criteria, EvaluationCriteria.defaults);
+    expect(old.latencyMs, 35);
+    expect(PracticeSettings.fromJson({'criteria': 'nonsense'}).criteria, EvaluationCriteria.defaults);
+  });
+
+  test('legend and labels follow the criteria', () {
+    const pitchOnly = EvaluationCriteria(evaluateTiming: false);
+    const timingOnly = EvaluationCriteria(evaluatePitch: false);
+    expect(FeedbackKind.legend(pitchOnly), isNot(contains(FeedbackKind.timing)));
+    expect(FeedbackKind.legend(timingOnly), isNot(contains(FeedbackKind.incorrect)));
+    expect(FeedbackKind.legend(timingOnly), isNot(contains(FeedbackKind.intonation)));
+    expect(FeedbackKind.timing.labelFor(EvaluationCriteria.defaults), 'Early or late');
+    expect(FeedbackKind.correct.labelFor(EvaluationCriteria.defaults), 'Correct pitch + timing');
+    // Pitch off: a played note is judged by the other criteria.
+    expect(fb(0, pitch: PitchVerdict.played).kind, FeedbackKind.correct);
+    expect(fb(0, pitch: PitchVerdict.played, timing: TimingVerdict.late).kind, FeedbackKind.timing);
+  });
+
+  test('a disabled metric is "not evaluated", not zero', () {
+    final m = MetricSummary.fromJson({'enabled': false, 'available': false, 'percent': 0});
+    expect(m.enabled, isFalse);
+    expect(MetricSummary.fromJson({'available': true}).enabled, isTrue, reason: 'older summaries');
+  });
+
   test('feedback categories: the main problem colours the note, all are kept', () {
     expect(fb(0).kind, FeedbackKind.correct);
     expect(fb(0, pitch: PitchVerdict.wrongNote).kind, FeedbackKind.incorrect);
     expect(fb(0, pitch: PitchVerdict.missed, timing: TimingVerdict.notEvaluated).kind, FeedbackKind.missed);
     expect(fb(0, timing: TimingVerdict.late).kind, FeedbackKind.timing);
     expect(fb(0, duration: DurationVerdict.tooShort).kind, FeedbackKind.timing);
-    expect(fb(0, intonation: IntonationVerdict.poor).kind, FeedbackKind.intonation);
+    // Intonation is not a criterion: the note stays green, with a dot.
+    expect(fb(0, intonation: IntonationVerdict.poor).kind, FeedbackKind.correct);
+    expect(fb(0, intonation: IntonationVerdict.poor).problems, [FeedbackKind.intonation]);
     expect(fb(0, pitch: PitchVerdict.uncertain).kind, FeedbackKind.uncertain);
     expect(fb(0, pitch: PitchVerdict.notEvaluated).kind, FeedbackKind.notEvaluated);
     expect(fb(0, pitch: PitchVerdict.pending).kind, FeedbackKind.pending);

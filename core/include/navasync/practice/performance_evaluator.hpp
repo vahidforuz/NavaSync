@@ -143,6 +143,8 @@ class PerformanceEvaluator {
   double beatMs(double q) const;
   double toleranceMs(double q) const;
   double windowQ(int i) const;
+  /// Weight of the attack distance (relative to the window) in the matching.
+  double timingCostWeight() const noexcept;
   int measureAt(double q) const;
   bool isClick(const Detected& d) const;
   std::vector<audio::PitchFrame> framesBetween(double from_ms, double to_ms) const;

@@ -24,7 +24,12 @@ enum PitchVerdict {
   octaveError('octave'),
   missed('missed'),
   uncertain('uncertain'),
-  notEvaluated('not_evaluated');
+
+  /// Excluded: the score information is unreliable.
+  notEvaluated('not_evaluated'),
+
+  /// Played, but the pitch is not graded (Pitch criterion off).
+  played('played');
 
   const PitchVerdict(this.key);
   final String key;
@@ -115,8 +120,79 @@ enum PracticeScopeKind {
   final String label;
 }
 
+/// One selectable evaluation criterion (step 24.5).
+enum EvaluationCriterion {
+  pitch('Pitch', 'Is it the right note?'),
+  timing('Timing', 'Does the note start at the right time?'),
+  duration('Duration', 'Is the note held for its full value?');
+
+  const EvaluationCriterion(this.label, this.question);
+  final String label, question;
+}
+
+/// What a session grades: three independent flags, at least one of them set.
+/// The same configuration drives the native engine, the score colours, the
+/// panel, the report and the export.
+class EvaluationCriteria {
+  const EvaluationCriteria({
+    this.evaluatePitch = true,
+    this.evaluateTiming = true,
+    this.evaluateDuration = false,
+  });
+
+  /// Pitch and timing.
+  static const defaults = EvaluationCriteria();
+
+  final bool evaluatePitch, evaluateTiming, evaluateDuration;
+
+  bool get any => evaluatePitch || evaluateTiming || evaluateDuration;
+
+  bool has(EvaluationCriterion c) => switch (c) {
+    EvaluationCriterion.pitch => evaluatePitch,
+    EvaluationCriterion.timing => evaluateTiming,
+    EvaluationCriterion.duration => evaluateDuration,
+  };
+
+  EvaluationCriteria withCriterion(EvaluationCriterion c, bool on) => EvaluationCriteria(
+    evaluatePitch: c == EvaluationCriterion.pitch ? on : evaluatePitch,
+    evaluateTiming: c == EvaluationCriterion.timing ? on : evaluateTiming,
+    evaluateDuration: c == EvaluationCriterion.duration ? on : evaluateDuration,
+  );
+
+  /// "Pitch + Timing".
+  String get label => any ? EvaluationCriterion.values.where(has).map((c) => c.label).join(' + ') : 'Nothing';
+
+  Map<String, dynamic> toJson() => {
+    'evaluatePitch': evaluatePitch,
+    'evaluateTiming': evaluateTiming,
+    'evaluateDuration': evaluateDuration,
+  };
+
+  /// Saved criteria; anything missing, or nothing selected, gives the defaults.
+  static EvaluationCriteria fromJson(Object? j) {
+    if (j is! Map) return defaults;
+    bool flag(String k, bool fallback) => j[k] is bool ? j[k] as bool : fallback;
+    final c = EvaluationCriteria(
+      evaluatePitch: flag('evaluatePitch', defaults.evaluatePitch),
+      evaluateTiming: flag('evaluateTiming', defaults.evaluateTiming),
+      evaluateDuration: flag('evaluateDuration', defaults.evaluateDuration),
+    );
+    return c.any ? c : defaults;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is EvaluationCriteria &&
+      other.evaluatePitch == evaluatePitch &&
+      other.evaluateTiming == evaluateTiming &&
+      other.evaluateDuration == evaluateDuration;
+  @override
+  int get hashCode => Object.hash(evaluatePitch, evaluateTiming, evaluateDuration);
+}
+
 class PracticeSettings {
   const PracticeSettings({
+    this.criteria = EvaluationCriteria.defaults,
     this.mode = PracticeMode.guided,
     this.preset = PracticePreset.intermediate,
     this.timingToleranceBeats = 0.15,
@@ -126,7 +202,6 @@ class PracticeSettings {
     this.intonationGoodCents = 20,
     this.intonationFairCents = 35,
     this.durationTolerance = 0.20,
-    this.evaluateDuration = true,
     this.scoreAware = true,
     this.strict = false,
     this.referenceA4 = 440,
@@ -141,12 +216,14 @@ class PracticeSettings {
     this.advanced = false,
   });
 
+  /// The user's selection (see [effectiveCriteria]).
+  final EvaluationCriteria criteria;
   final PracticeMode mode;
   final PracticePreset preset;
   final double timingToleranceBeats, timingMinMs, timingMaxMs;
   final double intonationExcellentCents, intonationGoodCents, intonationFairCents;
   final double durationTolerance;
-  final bool evaluateDuration, scoreAware;
+  final bool scoreAware;
 
   /// Strict: only reliable passages (measures with recognised timing and
   /// reliable pitches) are evaluated. Flexible (default): unreliable events
@@ -208,7 +285,26 @@ class PracticeSettings {
         durationTolerance == t.duration;
   }
 
-  /// Validation message, or null when valid.
+  /// Whether [c] can be graded in the current mode: Free mode has no clock
+  /// to compare onsets and durations with.
+  bool supports(EvaluationCriterion c) => mode == PracticeMode.guided || c == EvaluationCriterion.pitch;
+
+  /// The criteria a session grades: the selection, as far as the mode
+  /// supports it.
+  EvaluationCriteria get effectiveCriteria => EvaluationCriteria(
+    evaluatePitch: criteria.evaluatePitch,
+    evaluateTiming: criteria.evaluateTiming && supports(EvaluationCriterion.timing),
+    evaluateDuration: criteria.evaluateDuration && supports(EvaluationCriterion.duration),
+  );
+
+  /// Why no session can start with the selected criteria, or null.
+  String? criteriaProblem() {
+    if (!criteria.any) return 'Select at least one criterion to evaluate: Pitch, Timing or Duration.';
+    if (!effectiveCriteria.any) return 'Free mode evaluates pitch only. Turn on Pitch, or use Guided mode.';
+    return null;
+  }
+
+  /// Validation message, or null when valid (criteria: [criteriaProblem]).
   String? validate() {
     if (timingToleranceBeats <= 0 || timingToleranceBeats > 1) return 'Timing tolerance must be between 0 and 1 beat.';
     if (timingMinMs < 0 || timingMaxMs < timingMinMs || timingMaxMs > 1000) {
@@ -230,6 +326,7 @@ class PracticeSettings {
   }
 
   PracticeSettings copyWith({
+    EvaluationCriteria? criteria,
     PracticeMode? mode,
     PracticePreset? preset,
     double? timingToleranceBeats,
@@ -239,7 +336,6 @@ class PracticeSettings {
     double? intonationGoodCents,
     double? intonationFairCents,
     double? durationTolerance,
-    bool? evaluateDuration,
     bool? scoreAware,
     bool? strict,
     double? referenceA4,
@@ -253,6 +349,7 @@ class PracticeSettings {
     int? voice,
     bool? advanced,
   }) => PracticeSettings(
+    criteria: criteria ?? this.criteria,
     mode: mode ?? this.mode,
     preset: preset ?? this.preset,
     timingToleranceBeats: timingToleranceBeats ?? this.timingToleranceBeats,
@@ -262,7 +359,6 @@ class PracticeSettings {
     intonationGoodCents: intonationGoodCents ?? this.intonationGoodCents,
     intonationFairCents: intonationFairCents ?? this.intonationFairCents,
     durationTolerance: durationTolerance ?? this.durationTolerance,
-    evaluateDuration: evaluateDuration ?? this.evaluateDuration,
     scoreAware: scoreAware ?? this.scoreAware,
     strict: strict ?? this.strict,
     referenceA4: referenceA4 ?? this.referenceA4,
@@ -287,7 +383,7 @@ class PracticeSettings {
     'intonationGoodCents': intonationGoodCents,
     'intonationFairCents': intonationFairCents,
     'durationTolerance': durationTolerance,
-    'evaluateDuration': evaluateDuration,
+    'criteria': criteria.toJson(),
     'scoreAware': scoreAware,
     'strict': strict,
     'referenceA4': referenceA4,
@@ -299,6 +395,9 @@ class PracticeSettings {
 
   /// Restores saved settings; anything missing or invalid keeps its default.
   /// The scope (measures, staff, voice) is per score and is not restored.
+  /// Settings saved before step 24.5 have no 'criteria' (their top-level
+  /// 'evaluateDuration' was always written, not chosen): they get the
+  /// default criteria.
   static PracticeSettings fromJson(Map<String, dynamic> j) {
     const d = PracticeSettings();
     T pick<T extends Enum>(List<T> values, Object? name, T fallback) =>
@@ -314,7 +413,7 @@ class PracticeSettings {
       intonationGoodCents: num_('intonationGoodCents', d.intonationGoodCents),
       intonationFairCents: num_('intonationFairCents', d.intonationFairCents),
       durationTolerance: num_('durationTolerance', d.durationTolerance),
-      evaluateDuration: j['evaluateDuration'] as bool? ?? d.evaluateDuration,
+      criteria: EvaluationCriteria.fromJson(j['criteria']),
       scoreAware: j['scoreAware'] as bool? ?? d.scoreAware,
       strict: j['strict'] as bool? ?? d.strict,
       referenceA4: num_('referenceA4', d.referenceA4),
@@ -389,13 +488,13 @@ class NoteFeedback {
     return out;
   }
 
-  /// The colour category shown on the score (the most important problem).
+  /// The colour category shown on the score: the most important problem of
+  /// a graded criterion. Intonation is not a criterion, so it never replaces
+  /// "correct"; the overlay adds it as a dot (see [problems]).
   FeedbackKind get kind {
     if (pitch == PitchVerdict.notEvaluated) return FeedbackKind.notEvaluated;
     if (pitch == PitchVerdict.pending) return FeedbackKind.pending;
-    final p = problems;
-    if (p.isNotEmpty) return p.first;
-    return FeedbackKind.correct;
+    return problems.where((p) => p != FeedbackKind.intonation).firstOrNull ?? FeedbackKind.correct;
   }
 
   Map<String, dynamic> toJson() => {
@@ -415,7 +514,7 @@ class NoteFeedback {
     'confidence': confidence,
     'timing_error_ms': timingErrorMs,
     'expected_duration_ms': expectedDurationMs,
-    'detected_duration_ms': detectedDurationMs,
+    if (duration != DurationVerdict.notEvaluated) 'detected_duration_ms': detectedDurationMs,
     'alignment_confidence': alignmentConfidence,
     if (reason.isNotEmpty) 'reason': reason,
   };
@@ -436,6 +535,33 @@ enum FeedbackKind {
 
   const FeedbackKind(this.label);
   final String label;
+
+  /// Meaning of the category when only [c] is graded.
+  String labelFor(EvaluationCriteria c) => switch (this) {
+    correct => 'Correct ${[
+      if (c.evaluatePitch) 'pitch',
+      if (c.evaluateTiming) 'timing',
+      if (c.evaluateDuration) 'duration',
+    ].join(' + ')}',
+    timing => c.evaluateTiming && c.evaluateDuration
+        ? label
+        : c.evaluateDuration
+        ? 'Too short or too long'
+        : 'Early or late',
+    intonation => 'Intonation (dot, not scored)',
+    _ => label,
+  };
+
+  /// The categories that can appear when only [c] is graded, in legend order.
+  static List<FeedbackKind> legend(EvaluationCriteria c) => [
+    for (final k in values)
+      if (switch (k) {
+        incorrect || intonation => c.evaluatePitch,
+        timing => c.evaluateTiming || c.evaluateDuration,
+        _ => true,
+      })
+        k,
+  ];
 }
 
 class ExtraNoteRecord {
@@ -456,6 +582,7 @@ class ExtraNoteRecord {
 
 class MetricSummary {
   const MetricSummary({
+    this.enabled = true,
     this.available = false,
     this.percent = 0,
     this.measured = 0,
@@ -463,6 +590,9 @@ class MetricSummary {
     this.weight = 0,
     this.effectiveWeight = 0,
   });
+
+  /// False: the criterion was not selected ("Not evaluated").
+  final bool enabled;
   final bool available;
   final double percent;
   final int measured, good;
@@ -471,6 +601,7 @@ class MetricSummary {
   factory MetricSummary.fromJson(Map<String, dynamic>? j) => j == null
       ? const MetricSummary()
       : MetricSummary(
+          enabled: j['enabled'] as bool? ?? true,
           available: j['available'] as bool? ?? false,
           percent: (j['percent'] as num?)?.toDouble() ?? 0,
           measured: (j['measured'] as num?)?.toInt() ?? 0,
@@ -488,6 +619,9 @@ class MeasureReport {
   int get expected => _i('expected');
   int get evaluated => _i('evaluated');
   int get correct => _i('correct');
+
+  /// Played notes whose pitch was not graded.
+  int get played => _i('played');
   int get wrong => _i('wrong');
   int get octave => _i('octave');
   int get missed => _i('missed');
@@ -540,6 +674,9 @@ class PerformanceSummary {
   int get evaluatedNotes => _i('evaluated_notes');
   int get pending => _i('pending');
   int get correct => _i('correct');
+
+  /// Played notes whose pitch was not graded (Pitch criterion off).
+  int get played => _i('played');
   int get wrong => _i('wrong');
   int get octaveErrors => _i('octave_errors');
   int get missed => _i('missed');
@@ -702,7 +839,7 @@ class PerformanceExport {
               r?.pitch.key, r == null || r.detectedMidi < 0 ? null : r.detectedMidi, r?.timing.key,
               r != null && r.timing.measured ? r.timingErrorMs : null, r?.intonation.key,
               r != null && r.pitch == PitchVerdict.correct ? r.cents : null, r?.duration.key,
-              r?.expectedDurationMs, r?.detectedDurationMs, r?.confidence,
+              r?.expectedDurationMs, settings.effectiveCriteria.evaluateDuration ? r?.detectedDurationMs : null, r?.confidence,
               (r?.reason.isNotEmpty ?? false) ? r!.reason : n['exclusion'],
             ];
           }(),

@@ -373,6 +373,68 @@ void main() {
     expect(again.settings.preset, PracticePreset.beginner);
   });
 
+  test('criteria: independent, persisted, restored to default, none never starts', () async {
+    final c = make();
+    addTearDown(c.dispose);
+    expect(c.settings.criteria, EvaluationCriteria.defaults);
+    c.setCriterion(EvaluationCriterion.duration, true);
+    c.setCriterion(EvaluationCriterion.pitch, false);
+    expect(c.settings.criteria.label, 'Timing + Duration');
+    await Future<void>.delayed(Duration.zero);
+    final again = make();
+    addTearDown(again.dispose);
+    await Future<void>.delayed(Duration.zero);
+    expect(again.settings.criteria.label, 'Timing + Duration', reason: 'restored when reopened');
+
+    c.setCriterion(EvaluationCriterion.timing, false);
+    c.setCriterion(EvaluationCriterion.duration, false);
+    expect(c.criteriaProblem, isNotNull);
+    await c.start();
+    expect(c.active, isFalse);
+    expect(c.error, contains('at least one'));
+    expect(backend.prepared, 0);
+    expect(clock.starts, 0);
+    c.restoreDefaultCriteria();
+    expect(c.error, isNull);
+    expect(c.settings.criteria, EvaluationCriteria.defaults);
+    await c.start();
+    expect(c.active, isTrue);
+  });
+
+  test('criteria are captured at the start and describe the results until the next session', () async {
+    final c = make();
+    addTearDown(c.dispose);
+    await c.start();
+    expect(backend.settings!.criteria, EvaluationCriteria.defaults);
+    c.setCriterion(EvaluationCriterion.pitch, false);
+    expect(c.settings.criteria, EvaluationCriteria.defaults, reason: 'fixed during a session');
+    c.stop();
+    c.setCriterion(EvaluationCriterion.pitch, false);
+    expect(c.settings.criteria.evaluatePitch, isFalse);
+    expect(c.sessionCriteria, EvaluationCriteria.defaults);
+    expect(c.export(title: 't').settings.criteria, EvaluationCriteria.defaults);
+    await c.start();
+    expect(c.sessionCriteria.evaluatePitch, isFalse);
+    expect(backend.settings!.criteria.evaluatePitch, isFalse);
+  });
+
+  test('the current note shows its verdict at once unless its duration is graded', () async {
+    for (final duration in [false, true]) {
+      final c = make();
+      addTearDown(c.dispose);
+      c.setCriterion(EvaluationCriterion.duration, duration);
+      await c.start();
+      clock.countingNow = false;
+      clock.pos = 0.1;
+      expect(c.overlayKind(0), FeedbackKind.current);
+      backend.verdict(0, PitchVerdict.correct, isFinal: false);
+      c.poll();
+      expect(c.currentIndex, 0);
+      expect(c.overlayKind(0), duration ? FeedbackKind.current : FeedbackKind.correct);
+      c.stop();
+    }
+  });
+
   test('invalid settings and dispose release everything', () async {
     final c = make();
     c.settings = const PracticeSettings(referenceA4: 100);

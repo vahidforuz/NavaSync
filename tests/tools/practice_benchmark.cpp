@@ -425,6 +425,7 @@ int main(int argc, char** argv) {
     }
     const auto s = ps::makeScore(bpm, seq);
     np::PracticeConfig cfg;
+    cfg.criteria.duration = true;  // as the other sections: everything is measured
     cfg.latency_compensation_ms = ps::detectorOnsetBiasMs(na::AlgorithmId::kYin);
     np::PerformanceEvaluator ev(s.notes, s.measures, cfg);
     na::PitchConfig pc;

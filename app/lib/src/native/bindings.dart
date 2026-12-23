@@ -9,7 +9,7 @@ import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
 const int kExpectedAbiVersion =
-    15; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
+    16; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
 // 6: pitch interpretation (stage 14, view 21, JSON 26-29, note pitch,
 //    pitch correction, recalculation)
 // 7: augmentation dots and durations (stage 15, views 22-23, JSON 30-35,
@@ -26,6 +26,7 @@ const int kExpectedAbiVersion =
 // 14: real-time performance evaluation (step 24: ns_practice_*; bound in
 //     lib/src/practice/native_practice.dart; additive)
 // 15: blank score creation and page management (ns_session_pages; additive)
+// 16: selectable evaluation criteria (step 24.5: ns_practice_config grew)
 
 /// ns_status values.
 abstract final class NsStatus {

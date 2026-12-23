@@ -73,6 +73,14 @@ Score score(double bpm, const std::vector<std::pair<int, double>>& seq, double s
   return s;
 }
 
+/// Every criterion graded: what the step 24 tests below were written for (the
+/// default leaves durations out, see the PracticeCriteria tests).
+np::PracticeConfig allCriteria() {
+  np::PracticeConfig c;
+  c.criteria = {true, true, true};
+  return c;
+}
+
 struct Pause {
   double at_ms;      // musical time at which the clock pauses
   double length_ms;  // wall time paused
@@ -88,8 +96,8 @@ struct Session {
 /// `latency_ms` delays everything the detector reports (stream times are
 /// physical; the delivery is late). Played times are musical (relative to
 /// the downbeat of `start_q`).
-np::PerformanceEvaluator run(const Score& s, const std::vector<Played>& played, np::PracticeConfig cfg = {},
-                             double start_q = 0.0, std::vector<Pause> pauses = {}, double count_in_ms = 1000.0,
+np::PerformanceEvaluator run(const Score& s, const std::vector<Played>& played,
+                             np::PracticeConfig cfg = allCriteria(), double start_q = 0.0, std::vector<Pause> pauses = {}, double count_in_ms = 1000.0,
                              double extra_ms = 1500.0, std::vector<std::pair<double, double>> loss = {}) {
   np::PerformanceEvaluator ev(s.notes, s.measures, cfg);
   double end_q = start_q;
@@ -448,7 +456,7 @@ TEST(PracticeEvaluation, ShortAndLongNotes) {
   EXPECT_EQ(result(ev, 2).duration, np::DurationVerdict::kTooLong);
   EXPECT_EQ(ev.summary().extra_notes, 0);
   np::PracticeConfig off;
-  off.evaluate_duration = false;
+  off.criteria.duration = false;
   const auto ev2 = run(s, p, off);
   EXPECT_EQ(result(ev2, 1).duration, np::DurationVerdict::kNotEvaluated);
   EXPECT_FALSE(ev2.summary().duration.available);
@@ -678,9 +686,17 @@ TEST(PracticeEvaluation, ScoringWeightsAndBounds) {
   EXPECT_NEAR(sum.pitch.percent, 87.5, 1e-9);
   EXPECT_NEAR(sum.rhythm.percent, 87.5, 1e-9);
   EXPECT_NEAR(sum.intonation.percent, 100.0 * 6 / 7, 1e-9);
-  const double expected = 0.4 * sum.pitch.percent + 0.3 * sum.rhythm.percent + 0.2 * sum.intonation.percent +
-                          0.1 * sum.duration.percent;
+  // Intonation is reported but has no weight by default.
+  const double expected = (40 * sum.pitch.percent + 30 * sum.rhythm.percent + 10 * sum.duration.percent) / 80;
   EXPECT_NEAR(sum.overall, expected, 1e-9);
+  EXPECT_TRUE(sum.intonation.available);
+  EXPECT_EQ(sum.intonation.effective_weight, 0.0);
+  EXPECT_EQ(sum.weight_note, "");
+  auto weighted = allCriteria();
+  weighted.weight_intonation = 20;
+  const auto sum3 = run(s, p, weighted).summary();
+  EXPECT_NEAR(sum3.overall, 0.4 * sum3.pitch.percent + 0.3 * sum3.rhythm.percent + 0.2 * sum3.intonation.percent +
+                                0.1 * sum3.duration.percent, 1e-9);
   EXPECT_GE(sum.overall, 0.0);
   EXPECT_LE(sum.overall, 100.0);
   // Many extra notes: the bounded penalty applies, the score stays ≥ 0.
@@ -903,10 +919,237 @@ TEST(PracticeEvaluation, ANoteStillSoundingAtTheEndIsJudgedNotMissed) {
   const auto s = scale();
   auto p = perfect(s);
   p.back().offset_ms += 5000.0;  // the last note is held past the end of the session
-  const auto ev = run(s, p, {}, 0.0, {}, 1000.0, 150.0);
+  const auto ev = run(s, p, allCriteria(), 0.0, {}, 1000.0, 150.0);
   EXPECT_EQ(result(ev, 7).pitch, np::PitchVerdict::kCorrect);
   EXPECT_EQ(result(ev, 7).timing, np::TimingVerdict::kOnTime);
   EXPECT_TRUE(result(ev, 7).final);
   EXPECT_NE(result(ev, 7).duration, np::DurationVerdict::kPending);
   EXPECT_TRUE(ev.extras().empty());
+}
+
+// --- Step 24.5: selectable criteria ---------------------------------------------------------
+
+namespace {
+
+np::PracticeConfig criteria(bool pitch, bool timing, bool duration) {
+  np::PracticeConfig c;
+  c.criteria = {pitch, timing, duration};
+  return c;
+}
+
+/// Overall score of the enabled metrics (weights 40 / 30 / 10, normalised).
+double weightedMean(const np::PerformanceSummary& s) {
+  double sum = 0.0, w = 0.0;
+  if (s.criteria.pitch) sum += 40 * s.pitch.percent, w += 40;
+  if (s.criteria.timing) sum += 30 * s.rhythm.percent, w += 30;
+  if (s.criteria.duration) sum += 10 * s.duration.percent, w += 10;
+  return sum / w;
+}
+
+/// Live session at 60 BPM (count-in 1 s) in which one note (MIDI 60) starts on
+/// the first beat and is never released; results after `until_ms`.
+np::PerformanceEvaluator holdFirstNote(const Score& s, np::PracticeConfig cfg, double until_ms) {
+  np::PerformanceEvaluator ev(s.notes, s.measures, cfg);
+  for (double now = 0; now <= until_ms; now += 10) {
+    ev.clock().add(now, std::max(0.0, (now - 1000) / s.mpq), now < 1000 ? np::ClockState::kCountIn : np::ClockState::kRunning);
+    if (now >= 1050) {
+      na::NoteEvent n;
+      n.id = 1;
+      n.midi = 60;
+      n.onset_ms = 1000;
+      n.offset_ms = now;
+      n.average_confidence = 0.95;
+      n.average_frequency_hz = 261.63;
+      n.open = true;
+      ev.setOpenNote(n);
+    }
+    ev.update(now);
+  }
+  return ev;
+}
+
+}  // namespace
+
+TEST(PracticeCriteria, DefaultsArePitchAndTimingAndNoneIsInvalid) {
+  const np::PracticeConfig c;
+  EXPECT_TRUE(c.criteria.pitch);
+  EXPECT_TRUE(c.criteria.timing);
+  EXPECT_FALSE(c.criteria.duration);
+  EXPECT_NE(criteria(false, false, false).validate().find("criterion"), std::string::npos);
+  auto free = criteria(false, true, true);
+  free.mode = np::PracticeMode::kFree;
+  EXPECT_NE(free.validate().find("Free mode"), std::string::npos);
+  auto weightless = criteria(false, true, false);
+  weightless.weight_rhythm = 0;
+  EXPECT_NE(weightless.validate().find("weight"), std::string::npos);
+  const auto s = scale();
+  EXPECT_THROW(np::PerformanceEvaluator(s.notes, s.measures, criteria(false, false, false)), std::invalid_argument);
+}
+
+TEST(PracticeCriteria, EveryCombinationJudgesOnlyWhatIsEnabled) {
+  const auto s = scale();
+  auto p = perfect(s);
+  p[0].midi = 61;                      // wrong pitch
+  p[1].onset_ms += 160;                // late (tolerance 140), length within tolerance
+  p[2].offset_ms = p[2].onset_ms + 400;  // too short
+  for (int mask = 1; mask < 8; ++mask) {
+    const bool pitch = mask & 1, timing = mask & 2, duration = mask & 4;
+    SCOPED_TRACE("pitch " + std::to_string(pitch) + " timing " + std::to_string(timing) + " duration " + std::to_string(duration));
+    const auto cfg = criteria(pitch, timing, duration);
+    ASSERT_EQ(cfg.validate(), "");
+    const auto ev = run(s, p, cfg);
+    for (size_t i = 0; i < 8; ++i) {
+      const auto& r = result(ev, i);
+      EXPECT_TRUE(r.final) << i;
+      EXPECT_GE(r.detected_id, 0) << i;
+      EXPECT_EQ(r.pitch, !pitch ? np::PitchVerdict::kPlayed : i == 0 ? np::PitchVerdict::kWrongNote : np::PitchVerdict::kCorrect) << i;
+      EXPECT_EQ(r.timing, !timing ? np::TimingVerdict::kNotEvaluated : i == 1 ? np::TimingVerdict::kLate : np::TimingVerdict::kOnTime) << i;
+      // A wrong note's length is not judged while pitch is graded.
+      EXPECT_EQ(r.duration, !duration || (pitch && i == 0) ? np::DurationVerdict::kNotEvaluated
+                            : i == 2                       ? np::DurationVerdict::kTooShort
+                                                           : np::DurationVerdict::kCorrect) << i;
+      if (!pitch) { EXPECT_EQ(r.intonation, np::IntonationVerdict::kNotEvaluated) << i; }
+      if (!timing) { EXPECT_EQ(r.timing_error_ms, 0.0) << i; }
+      if (!duration) { EXPECT_EQ(r.detected_duration_ms, 0.0) << i; }
+    }
+    const auto sum = ev.summary();
+    EXPECT_FALSE(sum.insufficient_data);
+    EXPECT_EQ(sum.extra_notes, 0);
+    EXPECT_EQ(sum.missed, 0);
+    EXPECT_EQ(sum.pitch.enabled, pitch);
+    EXPECT_EQ(sum.intonation.enabled, pitch);
+    EXPECT_EQ(sum.rhythm.enabled, timing);
+    EXPECT_EQ(sum.duration.enabled, duration);
+    EXPECT_EQ(sum.pitch.available, pitch);
+    EXPECT_EQ(sum.rhythm.available, timing);
+    EXPECT_EQ(sum.duration.available, duration);
+    if (pitch) { EXPECT_NEAR(sum.pitch.percent, 87.5, 1e-9); }
+    if (timing) { EXPECT_NEAR(sum.rhythm.percent, 87.5, 1e-9); }
+    if (duration) { EXPECT_NEAR(sum.duration.percent, pitch ? 100.0 * 6 / 7 : 87.5, 1e-9); }
+    EXPECT_NEAR(sum.overall, weightedMean(sum), 1e-9);
+    EXPECT_NEAR(sum.pitch.effective_weight + sum.rhythm.effective_weight + sum.duration.effective_weight, 100.0, 1e-9);
+    EXPECT_EQ(sum.weight_note, "") << "a disabled criterion is not an unavailable one";
+    EXPECT_EQ(sum.wrong, pitch ? 1 : 0);
+    EXPECT_EQ(sum.late, timing ? 1 : 0);
+    EXPECT_EQ(sum.measures[0].short_notes, duration ? 1 : 0);
+  }
+}
+
+TEST(PracticeCriteria, ShortAndLongNotesArePerfectWithoutDuration) {
+  const auto s = score(60, {{60, 2}, {62, 2}, {64, 2}, {65, 2}, {67, 2}, {-1, 2}});
+  std::vector<Played> p = {{60, 0, 300}, {62, 2000, 2200}, {64, 4000, 4250}, {65, 6000, 7950}, {67, 8000, 11800}};
+  const auto sum = run(s, p, {}).summary();
+  EXPECT_EQ(sum.correct, 5);
+  EXPECT_EQ(sum.on_time, 5);
+  EXPECT_EQ(sum.extra_notes, 0);
+  EXPECT_NEAR(sum.overall, 100.0, 1e-9);
+}
+
+TEST(PracticeCriteria, WithoutDurationAResultIsFinalBeforeTheRelease) {
+  // A whole note held on: judged at once, final when its window has closed.
+  const auto s = score(60, {{60, 4}, {62, 1}, {64, 1}, {65, 1}, {67, 1}});
+  const auto early = holdFirstNote(s, {}, 1100);
+  EXPECT_EQ(result(early, 0).pitch, np::PitchVerdict::kCorrect) << "feedback while the note starts";
+  EXPECT_EQ(result(early, 0).timing, np::TimingVerdict::kOnTime);
+  const auto off = holdFirstNote(s, {}, 2500);
+  EXPECT_TRUE(result(off, 0).final);
+  EXPECT_EQ(result(off, 0).pitch, np::PitchVerdict::kCorrect);
+  EXPECT_EQ(result(off, 0).duration, np::DurationVerdict::kNotEvaluated);
+  EXPECT_FALSE(result(holdFirstNote(s, allCriteria(), 2500), 0).final) << "graded durations need the release";
+}
+
+TEST(PracticeCriteria, ASustainedNoteNeitherBlocksNorCountsTwice) {
+  // C (half) held across the bar line through D and E, then F G A follow.
+  const auto s = score(60, {{67, 2}, {60, 2}, {62, 1}, {64, 1}, {65, 1}, {67, 1}, {69, 1}});
+  std::vector<Played> p = {{67, 0, 1950}, {60, 2000, 5950}, {65, 6000, 6950}, {67, 7000, 7950}, {69, 8000, 8950}};
+  const auto ev = run(s, p, {});
+  for (size_t i : {0u, 1u, 4u, 5u, 6u}) {
+    EXPECT_EQ(result(ev, i).pitch, np::PitchVerdict::kCorrect) << i;
+    EXPECT_EQ(result(ev, i).timing, np::TimingVerdict::kOnTime) << i;
+  }
+  for (size_t i : {2u, 3u}) EXPECT_EQ(result(ev, i).detected_id, -1) << i;  // never matched to the held C
+  EXPECT_TRUE(ev.extras().empty());
+  // The cursor and the finalisation go on while a note is never released.
+  const auto held = holdFirstNote(scale(), {}, 6500);
+  EXPECT_EQ(held.currentIndex(), 5);
+  for (size_t i = 0; i < 4; ++i) EXPECT_TRUE(result(held, i).final) << i;
+  EXPECT_TRUE(held.extras().empty());
+}
+
+TEST(PracticeCriteria, TiedAndRepeatedNotesWithoutDuration) {
+  const auto s = score(60, {{62, 3}, {60, 1}, {60, 2}, {64, 1}, {64, 1}, {65, 1}});
+  // C tied over the bar line (one attack), E E re-attacked.
+  std::vector<Played> p = {{62, 0, 2950}, {60, 3000, 5950}, {64, 6000, 6900}, {64, 7000, 7900, 0, 0.95, 0, true}, {65, 8000, 8900}};
+  for (bool pitch : {true, false}) {
+    const auto ev = run(s, p, criteria(pitch, true, false));
+    EXPECT_EQ(result(ev, 1).timing, np::TimingVerdict::kOnTime);
+    EXPECT_EQ(result(ev, 2).pitch, np::PitchVerdict::kUncertain) << "tie or repetition: never missed";
+    EXPECT_EQ(result(ev, 3).timing, np::TimingVerdict::kOnTime);
+    EXPECT_EQ(result(ev, 4).timing, np::TimingVerdict::kOnTime);
+    EXPECT_NE(result(ev, 3).detected_id, result(ev, 4).detected_id);
+    EXPECT_TRUE(ev.extras().empty());
+    EXPECT_NEAR(ev.summary().overall, 100.0, 1e-9);
+  }
+}
+
+TEST(PracticeCriteria, OffBeatNotesAreCorrectWithoutTiming) {
+  const auto s = scale();  // search window with Timing: 900 ms
+  auto p = perfect(s);
+  for (auto& n : p) n.onset_ms += 1200, n.offset_ms += 1200;
+  const auto sum = run(s, p, criteria(true, false, false)).summary();
+  EXPECT_EQ(sum.correct, 8);
+  EXPECT_EQ(sum.missed, 0);
+  EXPECT_EQ(sum.extra_notes, 0);
+  EXPECT_EQ(sum.early + sum.late + sum.very_early + sum.very_late, 0);
+  EXPECT_NEAR(sum.overall, 100.0, 1e-9);
+}
+
+TEST(PracticeCriteria, WrongPitchesAreOnTimeWithoutPitch) {
+  const auto s = scale();
+  auto p = perfect(s);
+  for (auto& n : p) n.midi = 50;
+  for (size_t k = 1; k < p.size(); ++k) p[k].reattack = true;
+  const auto ev = run(s, p, criteria(false, true, false));
+  const auto sum = ev.summary();
+  EXPECT_EQ(sum.played, 8);
+  EXPECT_EQ(sum.wrong + sum.octave_errors + sum.missed + sum.extra_notes, 0);
+  EXPECT_FALSE(result(ev, 0).context_corrected);
+  EXPECT_NEAR(sum.overall, 100.0, 1e-9);
+}
+
+TEST(PracticeCriteria, MissedAndExtraNotesInEveryCombination) {
+  const auto s = scale();
+  auto p = perfect(s);
+  p.erase(p.begin() + 3);                 // F missed
+  p.push_back({90, 3400 + 4000, 3700 + 4000});  // extra in the last beat ...
+  p[6].offset_ms = 7000 + 300;            // ... after a shortened C
+  for (int mask = 1; mask < 8; ++mask) {
+    SCOPED_TRACE(mask);
+    const auto sum = run(s, p, criteria(mask & 1, mask & 2, mask & 4)).summary();
+    EXPECT_EQ(sum.missed, 1);
+    EXPECT_EQ(sum.extra_notes, 1);
+    // The missed note counts once, against the first enabled criterion.
+    const auto& first = mask & 1 ? sum.pitch : mask & 2 ? sum.rhythm : sum.duration;
+    EXPECT_EQ(first.measured, 8);
+    EXPECT_EQ(sum.extra_penalty > 0.0, (mask & 3) != 0);
+    EXPECT_NEAR(sum.overall, weightedMean(sum) - sum.extra_penalty, 1e-9);
+  }
+  // Silence is zero for whatever is graded, never a perfect score.
+  for (int mask = 1; mask < 8; ++mask) {
+    const auto sum = run(s, {}, criteria(mask & 1, mask & 2, mask & 4)).summary();
+    EXPECT_FALSE(sum.insufficient_data) << mask;
+    EXPECT_NEAR(sum.overall, 0.0, 1e-9) << mask;
+  }
+}
+
+TEST(PracticeCriteria, ExcludedNotesStayExcluded) {
+  auto s = scale();
+  s.notes[2].evaluable = false;
+  s.notes[2].exclusion = "chord (polyphony is not evaluated)";
+  for (int mask = 1; mask < 8; ++mask) {
+    const auto ev = run(s, perfect(s), criteria(mask & 1, mask & 2, mask & 4));
+    EXPECT_EQ(result(ev, 2).pitch, np::PitchVerdict::kNotEvaluated) << mask;
+    EXPECT_EQ(ev.summary().excluded, 1) << mask;
+    EXPECT_NEAR(ev.summary().overall, 100.0, 1e-9) << mask;
+  }
 }

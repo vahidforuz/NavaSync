@@ -158,7 +158,9 @@ ns_practice_config toC(const np::PracticeConfig& c) {
   o.mode = static_cast<int32_t>(c.mode);
   o.score_aware = c.score_aware;
   o.reject_metronome_clicks = c.reject_metronome_clicks;
-  o.evaluate_duration = c.evaluate_duration;
+  o.evaluate_pitch = c.criteria.pitch;
+  o.evaluate_timing = c.criteria.timing;
+  o.evaluate_duration = c.criteria.duration;
   o.reference_a4 = c.reference_a4;
   o.timing_tolerance_beats = c.timing_tolerance_beats;
   o.timing_tolerance_min_ms = c.timing_tolerance_min_ms;
@@ -191,7 +193,9 @@ np::PracticeConfig toCore(const ns_practice_config& o) {
   c.mode = static_cast<np::PracticeMode>(o.mode);
   c.score_aware = o.score_aware != 0;
   c.reject_metronome_clicks = o.reject_metronome_clicks != 0;
-  c.evaluate_duration = o.evaluate_duration != 0;
+  c.criteria.pitch = o.evaluate_pitch != 0;
+  c.criteria.timing = o.evaluate_timing != 0;
+  c.criteria.duration = o.evaluate_duration != 0;
   c.reference_a4 = o.reference_a4;
   c.timing_tolerance_beats = o.timing_tolerance_beats;
   c.timing_tolerance_min_ms = o.timing_tolerance_min_ms;
@@ -642,10 +646,16 @@ NS_API char* ns_practice_summary_json(ns_practice* p) {
     }
     const auto s = p->evaluator->summary();
     w.field("available", true);
+    w.key("criteria").beginObject();
+    w.field("pitch", s.criteria.pitch);
+    w.field("timing", s.criteria.timing);
+    w.field("duration", s.criteria.duration);
+    w.endObject();
     w.field("expected_notes", s.expected_notes);
     w.field("evaluated_notes", s.evaluated_notes);
     w.field("pending", s.pending);
     w.field("correct", s.correct);
+    w.field("played", s.played);
     w.field("wrong", s.wrong);
     w.field("octave_errors", s.octave_errors);
     w.field("missed", s.missed);
@@ -668,6 +678,7 @@ NS_API char* ns_practice_summary_json(ns_practice* p) {
     w.field("weight_note", s.weight_note);
     auto metric = [&](const char* name, const np::Metric& m) {
       w.key(name).beginObject();
+      w.field("enabled", m.enabled);
       w.field("available", m.available);
       w.field("percent", m.percent, 2);
       w.field("measured", m.measured);
@@ -689,6 +700,7 @@ NS_API char* ns_practice_summary_json(ns_practice* p) {
       w.field("expected", m.expected);
       w.field("evaluated", m.evaluated);
       w.field("correct", m.correct);
+      w.field("played", m.played);
       w.field("wrong", m.wrong);
       w.field("octave", m.octave);
       w.field("missed", m.missed);
@@ -721,7 +733,7 @@ NS_API char* ns_practice_verdict_keys_json(void) {
       for (int i = 0; i < count; ++i) w.value(key(i));
       w.endArray();
     };
-    list("pitch", 7, [](int i) { return np::pitchVerdictKey(static_cast<np::PitchVerdict>(i)); });
+    list("pitch", 8, [](int i) { return np::pitchVerdictKey(static_cast<np::PitchVerdict>(i)); });
     list("timing", 8, [](int i) { return np::timingVerdictKey(static_cast<np::TimingVerdict>(i)); });
     list("intonation", 7, [](int i) { return np::intonationVerdictKey(static_cast<np::IntonationVerdict>(i)); });
     list("duration", 6, [](int i) { return np::durationVerdictKey(static_cast<np::DurationVerdict>(i)); });

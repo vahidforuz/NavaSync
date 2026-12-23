@@ -61,7 +61,7 @@ struct Detector {
 }  // namespace
 
 TEST(PitchCApi, AbiAndStructLayout) {
-  EXPECT_EQ(ns_abi_version(), 15);  // 15: blank score creation, ns_session_pages (additive)
+  EXPECT_EQ(ns_abi_version(), 16);  // 16: selectable evaluation criteria
   // Mirrored by app/lib/src/pitch/native_pitch.dart (checked there too).
   EXPECT_EQ(sizeof(ns_pitch_config), 120u);
   EXPECT_EQ(sizeof(ns_pitch_frame), 128u);

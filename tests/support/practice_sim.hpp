@@ -98,7 +98,12 @@ struct SimOptions {
   double latency_ms = 0.0;       ///< audio arrives this much late (uncompensated system latency)
   double tail_ms = 1500.0;
   size_t block = 480;            ///< capture block in samples
-  np::PracticeConfig config;
+  /// All three criteria graded unless a test chooses otherwise.
+  np::PracticeConfig config = [] {
+    np::PracticeConfig c;
+    c.criteria = {true, true, true};
+    return c;
+  }();
   /// Added to config.latency_compensation_ms: the detector's onset bias,
   /// as the app configures it (see detectorOnsetBiasMs).
   bool compensate_detector_bias = true;

@@ -176,6 +176,25 @@ TEST(PracticeAudio, DeliberateErrorsAreReported) {
   EXPECT_EQ(run.evaluator.extras()[0].midi, 79);
 }
 
+// The default criteria on real detector output: held or clipped notes are
+// judged by pitch and onset only, and one tone is one note.
+TEST(PracticeAudio, DefaultCriteriaIgnoreDurations) {
+  const auto s = ps::makeScore(80, {{60, 1}, {62, 1}, {64, 2}, {-1, 2}, {65, 2}, {67, 2}, {69, 1}, {71, 1}});
+  auto p = ps::exactPerformance(s);
+  p[0].duration_ms = 250;
+  p[2].duration_ms += 1200;  // held over the rest
+  p[3].duration_ms = 300;
+  ps::SimOptions o;
+  o.config = {};
+  const auto run = ps::simulate(s, p, o);
+  const auto sum = run.evaluator.summary();
+  EXPECT_EQ(sum.correct, 7);
+  EXPECT_EQ(sum.on_time, 7);
+  EXPECT_EQ(sum.extra_notes, 0);
+  EXPECT_NEAR(sum.overall, 100.0, 1e-9);
+  EXPECT_FALSE(sum.duration.enabled);
+}
+
 TEST(PracticeAudio, SystemLatencyNeedsCalibration) {
   const auto s = melody(100);
   ps::SimOptions o;

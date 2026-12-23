@@ -45,7 +45,10 @@ class PerformancePanel extends StatelessWidget {
               _controls(context, c, m),
               const SizedBox(height: 4),
               _live(context, c),
-              if (c.error != null || c.notice != null || c.stallReason != null || m.transportNotice != null)
+              // The meaning of the colours (Advanced view: complete legend).
+              if (c.feedbackVisible && (compact || !c.settings.advanced))
+                Padding(padding: const EdgeInsets.only(top: 4), child: FeedbackLegend(criteria: c.sessionCriteria, brief: true)),
+              if (c.criteriaProblem != null || c.error != null || c.notice != null || c.stallReason != null || m.transportNotice != null)
                 _message(context, c, m),
               if (c.settings.advanced && !compact && (c.active || c.phase.finished)) ...[
                 const Divider(height: 10),
@@ -82,7 +85,7 @@ class PerformancePanel extends StatelessWidget {
         if (!c.active)
           FilledButton.icon(
             key: const ValueKey('pe-start'),
-            onPressed: c.phase == PracticePhase.preparing ? null : c.start,
+            onPressed: c.phase == PracticePhase.preparing || c.criteriaProblem != null ? null : c.start,
             icon: const Icon(Icons.play_arrow_rounded),
             label: Text(c.phase.finished ? 'Restart' : 'Start'),
           ),
@@ -125,6 +128,7 @@ class PerformancePanel extends StatelessWidget {
             ],
             onChanged: (v) => v == null ? null : c.updateSettings(c.settings.copyWith(mode: v)),
           ),
+        CriteriaButtons(controller: c),
         // One tempo for everything: the metronome's. A change during a
         // session is followed by the metronome, the cursor and the evaluation.
         _BpmControl(metronome: m, enabled: true),
@@ -227,8 +231,10 @@ class PerformancePanel extends StatelessWidget {
 
   Widget _message(BuildContext context, PerformanceController c, MetronomeController m) {
     final theme = Theme.of(context);
-    final error = c.error != null;
-    final text = c.error ?? c.stallReason ?? (c.active ? m.transportNotice : null) ?? c.notice ?? m.transportNotice!;
+    final problem = c.active ? null : c.criteriaProblem;
+    final error = problem != null || c.error != null;
+    final text = problem ?? c.error ?? c.stallReason ?? (c.active ? m.transportNotice : null) ?? c.notice ?? m.transportNotice;
+    if (text == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Row(
@@ -260,6 +266,72 @@ class PerformancePanel extends StatelessWidget {
             child: AdvancedDetails(controller: c),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The three evaluation criteria as independent toggle buttons, and a reset
+/// when they differ from the default. Fixed while a session runs.
+class CriteriaButtons extends StatelessWidget {
+  const CriteriaButtons({super.key, required this.controller});
+  final PerformanceController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final s = c.active ? c.sessionSettings : c.settings;
+    return Semantics(
+      container: true,
+      label: 'Evaluation criteria',
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          for (final k in EvaluationCriterion.values) _button(context, c, s, k),
+          if (!c.active && s.criteria != EvaluationCriteria.defaults)
+            IconButton(
+              key: const ValueKey('pe-criteria-reset'),
+              tooltip: 'Restore the default criteria (Pitch and Timing)',
+              visualDensity: VisualDensity.compact,
+              onPressed: c.restoreDefaultCriteria,
+              icon: const Icon(Icons.settings_backup_restore_rounded, size: 20),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _button(BuildContext context, PerformanceController c, PracticeSettings s, EvaluationCriterion k) {
+    final scheme = Theme.of(context).colorScheme;
+    final supported = s.supports(k);
+    final on = supported && s.criteria.has(k);
+    final state = !supported
+        ? 'Not available in Free mode.'
+        : c.active
+        ? '${on ? 'Evaluated' : 'Not evaluated'} in this session. Stop it to change the criteria.'
+        : on
+        ? 'On. Click to turn off.'
+        : 'Off. Click to turn on.';
+    // Selected: filled, bold. Not selected: outline only, regular weight.
+    final color = on ? scheme.onPrimary : scheme.onSurfaceVariant;
+    return Opacity(
+      opacity: supported ? 1 : .45,
+      child: FilterChip(
+        key: ValueKey('pe-criterion-${k.name}'),
+        tooltip: '${k.label}: ${k.question}\n$state',
+        selected: on,
+        showCheckmark: false,
+        visualDensity: VisualDensity.compact,
+        avatar: Icon(criterionIcon(k), size: 18, color: color),
+        label: Text(k.label),
+        labelStyle: TextStyle(color: color, fontWeight: on ? FontWeight.w600 : FontWeight.w400),
+        selectedColor: scheme.primary,
+        // The colours stay readable while the criteria are fixed.
+        disabledColor: on ? scheme.primary : Colors.transparent,
+        side: BorderSide(color: on ? scheme.primary : scheme.outline),
+        onSelected: c.active || !supported ? null : (v) => c.setCriterion(k, v),
       ),
     );
   }
@@ -323,7 +395,7 @@ class _BpmControl extends StatelessWidget {
 }
 
 /// Advanced details: the selected (or current) note, live measurements,
-/// the four accuracies, counts, latency and diagnostics.
+/// the accuracies of the graded criteria, counts, latency and diagnostics.
 class AdvancedDetails extends StatelessWidget {
   const AdvancedDetails({super.key, required this.controller});
   final PerformanceController controller;
@@ -336,15 +408,16 @@ class AdvancedDetails extends StatelessWidget {
     final note = index != null && index >= 0 && index < c.timeline.notes.length ? c.timeline.notes[index] : null;
     final r = index == null ? null : c.results[index];
     final s = c.summary;
-    String pct(MetricSummary m) => m.available ? '${m.percent.toStringAsFixed(0)} %' : 'n/a';
+    final on = c.sessionCriteria;
+    String pct(MetricSummary m) => !m.enabled ? 'not evaluated' : m.available ? '${m.percent.toStringAsFixed(0)} %' : 'n/a';
     final rows = <(String, String)>[
       if (note != null) ('Note', '${note.name} (measure ${note.measure})'),
       if (r != null) ...[
-        ('Pitch', r.pitch.key.replaceAll('_', ' ')),
+        ('Pitch', r.pitch == PitchVerdict.played ? 'played (pitch not evaluated)' : r.pitch.key.replaceAll('_', ' ')),
         ('Expected / detected', '${r.expectedHz.toStringAsFixed(1)} Hz / ${r.detectedHz > 0 ? '${r.detectedHz.toStringAsFixed(1)} Hz (${midiName(r.detectedMidi)})' : '—'}'),
         if (r.pitch == PitchVerdict.correct) ('Intonation', '${r.cents >= 0 ? '+' : ''}${r.cents.toStringAsFixed(1)} cents (spread ${r.centsSpread.toStringAsFixed(1)}), ${r.intonation.key.replaceAll('_', ' ')}'),
         if (r.timing.measured) ('Timing error', '${r.timingErrorMs >= 0 ? '+' : ''}${r.timingErrorMs.toStringAsFixed(0)} ms (${r.timing.key.replaceAll('_', ' ')})'),
-        ('Duration', '${r.detectedDurationMs.toStringAsFixed(0)} of ${r.expectedDurationMs.toStringAsFixed(0)} ms (${r.duration.key.replaceAll('_', ' ')})'),
+        if (on.evaluateDuration) ('Duration', '${r.detectedDurationMs.toStringAsFixed(0)} of ${r.expectedDurationMs.toStringAsFixed(0)} ms (${r.duration.key.replaceAll('_', ' ')})'),
         ('Confidence', '${(r.confidence * 100).toStringAsFixed(0)} % detection, ${(r.alignmentConfidence * 100).toStringAsFixed(0)} % alignment'),
         if (r.contextCorrected) ('Score context', 'octave resolved with acoustic evidence (raw ${midiName(r.rawMidi)})'),
         if (r.reason.isNotEmpty) ('Reason', r.reason),
@@ -352,8 +425,8 @@ class AdvancedDetails extends StatelessWidget {
       ],
       if (note != null && !note.evaluable) ('Not evaluated', note.exclusion),
       ('Live', c.liveNote == null ? '—' : '${c.liveNote!.frequencyHz.toStringAsFixed(1)} Hz, ${c.liveNote!.cents.toStringAsFixed(0)} cents, ${(c.liveNote!.confidence * 100).toStringAsFixed(0)} %'),
-      ('Accuracy', 'pitch ${pct(s.pitch)} · rhythm ${pct(s.rhythm)} · intonation ${pct(s.intonation)} · duration ${pct(s.duration)}'),
-      ('Counts', '${s.correct} correct, ${s.wrong} wrong, ${s.octaveErrors} octave, ${s.missed} missed, ${s.extraNotes} extra, ${s.uncertain} uncertain'),
+      ('Accuracy', 'pitch ${pct(s.pitch)} · timing ${pct(s.rhythm)} · intonation ${pct(s.intonation)} · duration ${pct(s.duration)}'),
+      ('Counts', '${on.evaluatePitch ? '${s.correct} correct, ${s.wrong} wrong, ${s.octaveErrors} octave' : '${s.played} played'}, ${s.missed} missed, ${s.extraNotes} extra, ${s.uncertain} uncertain'),
       ('Coverage', '${(s.coverage * 100).toStringAsFixed(0)} % (${c.timeline.excludedCount} notes not evaluable)'),
       ('Latency', 'feedback p50 ${c.live.feedbackLatencyMsP50.toStringAsFixed(0)} ms / p95 ${c.live.feedbackLatencyMsP95.toStringAsFixed(0)} ms; evaluation p95 ${c.live.updateMsP95.toStringAsFixed(2)} ms; capture ${c.live.captureLatencyMs < 0 ? 'unknown' : '${c.live.captureLatencyMs.toStringAsFixed(0)} ms'}'),
       ('Diagnostics', '${c.settings.algorithm == 1 ? 'MPM' : 'YIN'}, ${c.live.frames} frames, ${c.live.notes} notes, ${c.live.ignoredDetections} clicks ignored, ${c.live.overruns} overruns, staff ${c.timeline.staff + 1} voice ${c.timeline.voice}'),
@@ -372,11 +445,7 @@ class AdvancedDetails extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 6),
-        Wrap(
-          spacing: 10,
-          runSpacing: 4,
-          children: [for (final k in FeedbackKind.values) _LegendItem(kind: k)],
-        ),
+        FeedbackLegend(criteria: on),
         Theme(
           data: theme.copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
@@ -406,9 +475,30 @@ class AdvancedDetails extends StatelessWidget {
   }
 }
 
+/// What the colours on the score mean with the graded criteria. [brief]:
+/// only the verdicts.
+class FeedbackLegend extends StatelessWidget {
+  const FeedbackLegend({super.key, required this.criteria, this.brief = false});
+  final EvaluationCriteria criteria;
+  final bool brief;
+
+  static const _verdicts = {FeedbackKind.correct, FeedbackKind.incorrect, FeedbackKind.timing, FeedbackKind.missed};
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 10,
+    runSpacing: 4,
+    children: [
+      for (final k in FeedbackKind.legend(criteria))
+        if (!brief || _verdicts.contains(k)) _LegendItem(kind: k, label: k.labelFor(criteria)),
+    ],
+  );
+}
+
 class _LegendItem extends StatelessWidget {
-  const _LegendItem({required this.kind});
+  const _LegendItem({required this.kind, required this.label});
   final FeedbackKind kind;
+  final String label;
   @override
   Widget build(BuildContext context) {
     final color = feedbackColor(kind, Theme.of(context).brightness);
@@ -417,7 +507,7 @@ class _LegendItem extends StatelessWidget {
       children: [
         Icon(feedbackIcon(kind), size: 14, color: color),
         const SizedBox(width: 3),
-        Text(kind.label, style: Theme.of(context).textTheme.labelSmall),
+        Text(label, style: Theme.of(context).textTheme.labelSmall),
       ],
     );
   }
@@ -503,11 +593,9 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                 (v) => s = s.copyWith(intonationFairCents: v, preset: PracticePreset.custom)),
             _slider('Duration tolerance', s.durationTolerance, .05, .6, (v) => '±${(v * 100).round()} %',
                 (v) => s = s.copyWith(durationTolerance: v, preset: PracticePreset.custom)),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Evaluate durations'),
-              value: s.evaluateDuration,
-              onChanged: (v) => setState(() => s = s.copyWith(evaluateDuration: v)),
+            Text(
+              'Each tolerance applies only while its criterion (Pitch, Timing, Duration) is on in the evaluation panel.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -706,6 +794,7 @@ class PerformanceReportView extends StatelessWidget {
     final c = state.performance;
     final s = c.summary;
     final theme = Theme.of(context);
+    final on = c.sessionCriteria;
     if (!s.available) return const Center(child: Text('No evaluation yet.'));
     Widget metric(String name, MetricSummary m) => Card.outlined(
       child: Padding(
@@ -714,11 +803,15 @@ class PerformanceReportView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(name, style: theme.textTheme.labelMedium),
-            Text(m.available ? '${m.percent.toStringAsFixed(0)} %' : 'Not available',
-                style: theme.textTheme.titleLarge),
             Text(
-              m.available
-                  ? '${m.good} of ${m.measured} · weight ${m.effectiveWeight.toStringAsFixed(0)} %'
+              !m.enabled ? 'Not evaluated' : m.available ? '${m.percent.toStringAsFixed(0)} %' : 'Not available',
+              style: m.enabled ? theme.textTheme.titleLarge : theme.textTheme.titleMedium?.copyWith(color: theme.disabledColor),
+            ),
+            Text(
+              !m.enabled
+                  ? 'not part of the score'
+                  : m.available
+                  ? '${m.good} of ${m.measured} · ${m.weight > 0 ? 'weight ${m.effectiveWeight.toStringAsFixed(0)} %' : 'information only'}'
                   : 'too few measurable notes',
               style: theme.textTheme.bodySmall,
             ),
@@ -742,10 +835,11 @@ class PerformanceReportView extends StatelessWidget {
             const SizedBox(width: 8),
             if (!s.insufficientData) Text('/ 100', style: theme.textTheme.titleMedium),
             const Spacer(),
-            Text('${c.bpmMin == c.bpmMax ? '${c.bpmUsed}' : '${c.bpmMin}–${c.bpmMax}'} BPM · ${c.settings.mode.label} · ${c.settings.preset.label}',
+            Text('${c.bpmMin == c.bpmMax ? '${c.bpmUsed}' : '${c.bpmMin}–${c.bpmMax}'} BPM · ${c.sessionSettings.mode.label} · ${c.sessionSettings.preset.label}',
                 style: theme.textTheme.bodySmall),
           ],
         ),
+        Text('Evaluated: ${on.label}', key: const ValueKey('pe-report-criteria'), style: theme.textTheme.bodySmall),
         Text(
           'Coverage ${(s.coverage * 100).toStringAsFixed(0)} %: ${s.evaluatedNotes} of ${s.expectedNotes} notes evaluated'
           '${s.excluded > 0 ? ', ${s.excluded} not evaluable (score information unreliable)' : ''}'
@@ -760,16 +854,16 @@ class PerformanceReportView extends StatelessWidget {
           runSpacing: 8,
           children: [
             SizedBox(width: 165, child: metric('Pitch', s.pitch)),
-            SizedBox(width: 165, child: metric('Rhythm', s.rhythm)),
-            SizedBox(width: 165, child: metric('Intonation', s.intonation)),
+            SizedBox(width: 165, child: metric('Timing', s.rhythm)),
             SizedBox(width: 165, child: metric('Duration', s.duration)),
+            if (on.evaluatePitch) SizedBox(width: 165, child: metric('Intonation', s.intonation)),
           ],
         ),
         const SizedBox(height: 10),
         Text(
-          '${s.correct} correct · ${s.wrong} wrong · ${s.octaveErrors} octave · ${s.missed} missed · '
-          '${s.uncertain} uncertain · ${s.excluded} not evaluated · ${s.extraNotes} extra · '
-          '${s.early} early · ${s.late} late',
+          '${on.evaluatePitch ? '${s.correct} correct · ${s.wrong} wrong · ${s.octaveErrors} octave' : '${s.played} played'} · ${s.missed} missed · '
+          '${s.uncertain} uncertain · ${s.excluded} not evaluated · ${s.extraNotes} extra'
+          '${on.evaluateTiming ? ' · ${s.early} early · ${s.late} late' : ''}',
           style: theme.textTheme.bodyMedium,
         ),
         const SizedBox(height: 12),
@@ -847,7 +941,7 @@ class PerformanceReportView extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             leading: CircleAvatar(radius: 14, child: Text('${m.number}', style: const TextStyle(fontSize: 11))),
             title: Text(m.problemLabels.join(', ')),
-            subtitle: Text('${m.correct} of ${m.evaluated} correct${m.excluded > 0 ? ', ${m.excluded} not evaluable' : ''}'),
+            subtitle: Text('${on.evaluatePitch ? '${m.correct} of ${m.evaluated} correct' : '${m.played} of ${m.evaluated} played'}${m.excluded > 0 ? ', ${m.excluded} not evaluable' : ''}'),
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () {
               _showMeasure(state, m.number);

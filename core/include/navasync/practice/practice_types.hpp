@@ -47,8 +47,20 @@ struct TimelineMeasure {
   double beat_q = 1.0;          ///< metronome pulse in quarter notes (local beat)
 };
 
+/// What is graded (step 24.5). The flags are independent; at least one must be
+/// set. A disabled criterion is never judged: it has no verdicts, no errors,
+/// no weight, and nothing waits for it. The score model is unaffected:
+/// expected pitches, onsets and durations still drive the clock and matching.
+struct EvaluationCriteria {
+  bool pitch = true;
+  bool timing = true;     ///< note onsets (Guided only)
+  bool duration = false;  ///< held length (Guided only)
+  bool any() const noexcept { return pitch || timing || duration; }
+};
+
 struct PracticeConfig {
   PracticeMode mode = PracticeMode::kGuided;
+  EvaluationCriteria criteria;
   double reference_a4 = 440.0;
   // Timing (Guided): tolerance = clamp(fraction × local beat, min, max).
   double timing_tolerance_beats = 0.15;
@@ -65,7 +77,6 @@ struct PracticeConfig {
   /// "In tune" for the intonation accuracy metric.
   double intonation_tolerance_cents = 20.0;
   // Duration: |detected − expected| ≤ max(fraction × expected, min_ms).
-  bool evaluate_duration = true;
   double duration_tolerance = 0.20;
   double duration_tolerance_min_ms = 70.0;
   /// Detected notes below this average confidence are uncertain.
@@ -78,8 +89,10 @@ struct PracticeConfig {
   bool score_aware = true;
   /// Short detections at metronome click positions are not extra notes.
   bool reject_metronome_clicks = true;
-  // Scoring.
-  double weight_pitch = 40.0, weight_rhythm = 30.0, weight_intonation = 20.0, weight_duration = 10.0;
+  // Scoring: relative weights, normalised over the enabled criteria.
+  // Intonation is not a criterion of its own: it is reported with Pitch and
+  // counts in the overall score only when given a weight.
+  double weight_pitch = 40.0, weight_rhythm = 30.0, weight_intonation = 0.0, weight_duration = 10.0;
   double extra_penalty_scale = 50.0;  ///< points per extra note relative to played notes (see scoring)
   double extra_penalty_max = 15.0;
   int min_evaluated_notes = 4;
@@ -99,6 +112,7 @@ enum class PitchVerdict : int {
   kMissed,
   kUncertain,     ///< sound present but no reliable pitch, signal lost, tie ambiguity
   kNotEvaluated,  ///< excluded from evaluation (score information unreliable)
+  kPlayed,        ///< played, pitch not graded (Pitch criterion disabled)
 };
 
 enum class TimingVerdict : int {
@@ -109,7 +123,7 @@ enum class TimingVerdict : int {
   kVeryEarly,
   kVeryLate,
   kUncertain,
-  kNotEvaluated,  ///< missed note, excluded note, or Free mode
+  kNotEvaluated,  ///< criterion disabled, missed note, excluded note, or Free mode
 };
 
 enum class IntonationVerdict : int {
@@ -119,7 +133,7 @@ enum class IntonationVerdict : int {
   kFair,          ///< "needs improvement"
   kPoor,
   kUncertain,     ///< too few stable frames
-  kNotEvaluated,  ///< wrong pitch, missed, excluded
+  kNotEvaluated,  ///< Pitch criterion disabled, wrong pitch, missed, excluded
 };
 
 enum class DurationVerdict : int {
@@ -178,6 +192,7 @@ struct ExtraNote {
 
 /// A scoring metric; unavailable metrics are never counted as zero.
 struct Metric {
+  bool enabled = true;     ///< its criterion is selected (and exists in this mode)
   bool available = false;
   double percent = 0.0;
   int measured = 0;   ///< notes in the denominator
@@ -189,14 +204,17 @@ struct Metric {
 struct MeasureSummary {
   int number = 0;
   int expected = 0, evaluated = 0, correct = 0, wrong = 0, octave = 0, missed = 0, uncertain = 0, excluded = 0;
+  int played = 0;  ///< played, pitch not graded
   int early = 0, late = 0, intonation_problems = 0, short_notes = 0, long_notes = 0, extras = 0;
 };
 
 struct PerformanceSummary {
+  EvaluationCriteria criteria;  ///< graded in this session
   int expected_notes = 0;   ///< notes (not rests) in the evaluated range
-  int evaluated_notes = 0;  ///< with a definitive pitch verdict
+  int evaluated_notes = 0;  ///< judged: played or missed (not uncertain, not excluded)
   int pending = 0;
   int correct = 0, wrong = 0, octave_errors = 0, missed = 0, uncertain = 0, excluded = 0;
+  int played = 0;           ///< played, pitch not graded (Pitch criterion disabled)
   int extra_notes = 0, ignored_clicks = 0;
   int early = 0, late = 0, very_early = 0, very_late = 0, on_time = 0;
   int context_corrections = 0;
