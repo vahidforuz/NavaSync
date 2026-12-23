@@ -56,6 +56,10 @@ struct MusicXmlPageInput {
   const PitchInterpretation* notes = nullptr;  // with durations (step 16)
   const DurationInterpretation* durations = nullptr;
   const SymbolGraph* graph = nullptr;
+  /// Blank score creation: the page's music starts a new page of the score
+  /// (<print new-page="yes"/> before its first measure). Set for pages
+  /// created in the application and for the page that follows one.
+  bool starts_page = false;
 };
 
 /// Step 16.7: presentation layout of the rendered score (never musical
@@ -106,6 +110,18 @@ struct MusicXmlOptions {
   /// Step 17: colour notes and rests by voice (editing aid; off for exports).
   /// Replaces the provisional colour when set.
   bool voice_colors = false;
+  /// Blank score creation: the staff positions form one instrument (piano
+  /// grand staff). "brace" joins the parts with a brace and shared barlines
+  /// (<part-group>); "" = no group.
+  std::string staff_group;
+  /// Writes every staff position as a staff of one part (<staves>N</staves>,
+  /// <staff> on each note, <backup> between the staves) instead of one part
+  /// per position: the MusicXML file of a piano score. The source map keeps
+  /// describing the per-position measures (P1, P2...), which the merged
+  /// file does not contain; use it for files, not for the editor's render.
+  bool merge_parts = false;
+  /// Name of the merged part ("" = "Staff 1").
+  std::string instrument_name;
 };
 
 /// Step 17: colour of a voice in the voice-colour mode (1, 2, ... cycling).
@@ -133,6 +149,9 @@ struct MusicXmlExport {
   int measures = 0;  // per part
   int notes = 0;
   int rests = 0;
+  /// Full-measure rests written for empty measures of inserted staff lines
+  /// (not counted in `rests`, which are recognised or entered rests).
+  int measure_rests = 0;
   std::vector<MusicXmlOmission> omitted;
   std::vector<std::string> provisional_measures;  // "page:staff:measure_id"
   std::vector<std::string> missing_context;

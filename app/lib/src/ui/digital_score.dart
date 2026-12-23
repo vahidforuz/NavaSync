@@ -119,6 +119,7 @@ class ScoreModeSelector extends StatelessWidget {
         for (final m in ScoreMode.shown(
             advanced: s.recognitionSettings.advancedTools,
             current: s.preview.mode,
+            created: s.isCreatedScore,
           ))
           ButtonSegment(value: m, tooltip: m.description, label: Text(m.label)),
       ],

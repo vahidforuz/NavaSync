@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/pipeline.dart';
+import '../state/app_state.dart';
 import 'app_scope.dart';
 import 'inspector.dart';
 import 'overlay_controls.dart';
@@ -111,13 +112,23 @@ class PropertiesPanel extends StatelessWidget {
     final info = s.documentInfo;
     if (info == null) return const Center(child: Text('No document'));
     final pages = (info['pages'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>();
-    final pm = s.currentPage < pages.length ? pages[s.currentPage] : const <String, dynamic>{};
+    // Blank score creation: score pages map to document pages (-1: a page
+    // created here, without a scan).
+    final source = s.scorePages.at(s.currentPage)?.source ?? s.currentPage;
+    final pm = source >= 0 && source < pages.length ? pages[source] : const <String, dynamic>{};
     final pr = s.current;
     final g = pr?.geometry;
     String n(Object? v, [int digits = 1]) => v is num ? v.toStringAsFixed(digits) : '—';
     return ListView(
       children: [
         PropertyTable(title: 'Document', [
+          if (s.isCreatedScore) ...[
+            ('Score', s.createdScore!.title),
+            if (s.createdScore!.composer.isNotEmpty) ('Composer', s.createdScore!.composer),
+            ('Source', 'Created in MaestroVision (no scan)'),
+            ('Pages', '${s.pageCount}'),
+            ('Project', s.projectPath == null ? '(not saved)' : p.basename(s.projectPath!)),
+          ] else ...[
           ('File', p.basename(s.documentPath ?? '')),
           ('Folder', p.dirname(s.documentPath ?? '')),
           ('Format', '${info['source_format'] ?? ''}'),
@@ -125,6 +136,9 @@ class PropertiesPanel extends StatelessWidget {
           ('Size', '${((info['file_size_bytes'] as num? ?? 0) / 1024).toStringAsFixed(0)} KiB'),
           if ((info['title'] as String? ?? '').isNotEmpty) ('Title', info['title'] as String),
           ('Project', s.projectPath == null ? '(not saved)' : p.basename(s.projectPath!)),
+          if (s.scorePages.hasBlankPages)
+            ('Added pages', '${s.scorePages.pages.where((pg) => pg.blank).length} blank'),
+          ],
         ]),
         PropertyTable(title: 'Page ${s.currentPage + 1}', [
           ('Pixels', '${pm['pixel_width'] ?? '—'} × ${pm['pixel_height'] ?? '—'}'),

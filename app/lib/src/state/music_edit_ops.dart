@@ -149,7 +149,7 @@ extension MusicEditOps on AppState {
             : '${result.label} — ${result.warnings.join('; ')}',
       );
       if (result.clipboard != null) scoreEditor.setClipboard(result.clipboard!);
-      scoreEditor.history.push(MusicHistoryEntry(result.label, page: page));
+      scoreEditor.history.push(MusicHistoryEntry(result.label, page: page, pageUid: pageUidAt(page)));
       _scheduleScoreRegeneration();
       return result;
     } on EngineException catch (ex) {
@@ -162,6 +162,11 @@ extension MusicEditOps on AppState {
 
   /// Undo / redo of the page's last correction, then regeneration.
   void undoMusicEdit() {
+    if (scoreEditor.history.nextUndo is PageHistoryEntry && !canManagePages) {
+      _feedback(pageOperationBlockedReason ?? 'Page changes cannot be undone now.', error: true);
+      notifyListeners();
+      return;
+    }
     final entry = scoreEditor.history.undo();
     if (entry is LayoutHistoryEntry) {
       _applyLayout(entry.before);
@@ -169,15 +174,50 @@ extension MusicEditOps on AppState {
       notifyListeners();
       return;
     }
-    if (entry is MusicHistoryEntry && entry.page != currentPage) {
-      goToPage(entry.page);
+    if (entry is PageHistoryEntry) {
+      _undoRedoPageOperation(entry, undo: true);
+      return;
+    }
+    if (entry is MusicHistoryEntry) {
+      final page = _historyPage(entry);
+      if (page != currentPage) goToPage(page);
     }
     undoCorrection();
     _musicEventsKey = null;
     _scheduleScoreRegeneration();
   }
 
+  /// Score Undo / Redo are possible: the page's edit history, or a page
+  /// operation or layout change next in the score history.
+  bool get canUndoScore {
+    final next = scoreEditor.history.nextUndo;
+    if (next is PageHistoryEntry) return canManagePages;
+    return next is LayoutHistoryEntry || corrections.canUndo;
+  }
+
+  /// The next score Undo / Redo is a page operation (offered in every
+  /// mode, also when the page in view cannot be edited).
+  bool get pageUndoNext => scoreEditor.history.nextUndo is PageHistoryEntry && canManagePages;
+  bool get pageRedoNext => scoreEditor.history.nextRedo is PageHistoryEntry && canManagePages;
+
+  bool get canRedoScore {
+    final next = scoreEditor.history.nextRedo;
+    if (next is PageHistoryEntry) return canManagePages;
+    return next is LayoutHistoryEntry || corrections.canRedo;
+  }
+
+  /// The page an edit was made on, wherever page operations moved it.
+  int _historyPage(MusicHistoryEntry entry) {
+    final uid = entry.pageUid;
+    return (uid == null ? null : pageIndexOfUid(uid)) ?? entry.page;
+  }
+
   void redoMusicEdit() {
+    if (scoreEditor.history.nextRedo is PageHistoryEntry && !canManagePages) {
+      _feedback(pageOperationBlockedReason ?? 'Page changes cannot be redone now.', error: true);
+      notifyListeners();
+      return;
+    }
     final entry = scoreEditor.history.redo();
     if (entry is LayoutHistoryEntry) {
       _applyLayout(entry.after);
@@ -185,8 +225,13 @@ extension MusicEditOps on AppState {
       notifyListeners();
       return;
     }
-    if (entry is MusicHistoryEntry && entry.page != currentPage) {
-      goToPage(entry.page);
+    if (entry is PageHistoryEntry) {
+      _undoRedoPageOperation(entry, undo: false);
+      return;
+    }
+    if (entry is MusicHistoryEntry) {
+      final page = _historyPage(entry);
+      if (page != currentPage) goToPage(page);
     }
     redoCorrection();
     _musicEventsKey = null;

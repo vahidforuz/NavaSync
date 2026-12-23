@@ -48,7 +48,17 @@ class CentralWorkspace extends StatelessWidget {
     // zoom and panning.
     final mode = s.preview.mode;
     final panes = <Widget>[
-      if (mode == ScoreMode.original)
+      // Blank score creation: a page added here has no scanned original.
+      if (mode == ScoreMode.original && s.isBlankPage(s.currentPage))
+        Expanded(
+          child: _Message(
+            icon: Icons.note_add_outlined,
+            title: 'Page ${s.currentPage + 1} was added in MaestroVision',
+            detail: 'It has no scanned original. Its staves and notes are in the digital score: '
+                'choose the Digital view to read and edit it.',
+          ),
+        )
+      else if (mode == ScoreMode.original)
         Expanded(
           child: ScorePane(
             view: ScoreView.original,

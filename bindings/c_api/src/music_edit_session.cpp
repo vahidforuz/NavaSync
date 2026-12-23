@@ -80,7 +80,7 @@ Result<std::string> Session::musicEdit(int page, const std::string& request) {
   }
   if (isStaffLineOp(op)) return staffLines(page, req);
   std::lock_guard lock(mutex_);
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   if (auto st = checkPage(page); !st) return st.error();
   PageData& d = pages_[static_cast<std::size_t>(page)];
   if (d.stages[NS_STAGE_DURATION].state != NS_STATE_COMPLETED) {

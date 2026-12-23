@@ -79,9 +79,20 @@ sealed class ScoreHistoryEntry {
 }
 
 class MusicHistoryEntry extends ScoreHistoryEntry {
-  const MusicHistoryEntry(this.label, {required this.page});
+  const MusicHistoryEntry(this.label, {required this.page, this.pageUid});
   final String label;
   final int page;
+
+  /// Stable id of the page (blank score creation: pages can be inserted,
+  /// moved and deleted; the edit follows its page). Null: use [page].
+  final int? pageUid;
+}
+
+/// Blank score creation: one page operation (add, duplicate, delete, move),
+/// undone and redone by the engine's page history.
+class PageHistoryEntry extends ScoreHistoryEntry {
+  const PageHistoryEntry(this.label);
+  final String label;
 }
 
 class LayoutHistoryEntry extends ScoreHistoryEntry {
@@ -108,6 +119,15 @@ class ScoreHistory {
     return entry;
   }
   void clear() { _undo.clear(); _redo.clear(); }
+
+  /// Rewrites every entry (page operations move page-keyed layouts).
+  void mapEntries(ScoreHistoryEntry Function(ScoreHistoryEntry e) f) {
+    for (final list in [_undo, _redo]) {
+      for (var i = 0; i < list.length; i++) {
+        list[i] = f(list[i]);
+      }
+    }
+  }
 }
 
 /// Interaction state of the editor.

@@ -7,17 +7,21 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:path/path.dart' as p;
 
+import '../models/annotations.dart';
 import '../models/music_edit.dart';
 import '../models/page_navigation.dart';
 import '../models/parameters.dart';
 import '../models/pipeline.dart';
 import '../models/preview.dart';
 import '../models/recognition.dart';
+import '../models/score_pages.dart';
 import '../models/signatures.dart';
 import '../models/staff_lines.dart';
 import '../geometry/geometry_guard.dart';
@@ -54,6 +58,7 @@ part 'preview_ops.dart';
 part 'music_edit_ops.dart';
 part 'recognition_ops.dart';
 part 'auto_recognition_ops.dart';
+part 'score_pages_ops.dart';
 
 const String kAppVersion = '0.1.0';
 
@@ -266,7 +271,24 @@ class AppState extends ChangeNotifier {
   bool opening = false;
   String? lastError; // shown in the workspace when opening fails
 
-  bool get hasDocument => documentPath != null && pageCount > 0;
+  bool get hasDocument => (documentPath != null || createdScore != null) && pageCount > 0;
+
+  // --- blank score creation and pages (see score_pages_ops.dart) -------------
+  /// The score created in the application with New Score (null for an
+  /// imported document): its title, composer and first page settings.
+  NewScoreSettings? createdScore;
+
+  /// The engine's page list (order, page ids, blank pages, page history).
+  ScorePages scorePages = ScorePages.empty;
+
+  /// Annotations and layout directives of removed pages, by page id (they
+  /// come back when the removal is undone).
+  final Map<int, List<ScoreAnnotation>> _detachedAnnotations = {};
+  final Map<int, DetachedLayout> _detachedLayout = {};
+  int _pageSerial = 0;
+
+  /// Rendered page to show after the next regeneration (page operations).
+  int? _pendingDigitalPage;
 
   // --- results --------------------------------------------------------------
   final Map<int, PageRecognition> _pages = {};
@@ -497,6 +519,8 @@ class AppState extends ChangeNotifier {
       documentInfo = e.json(0, JsonKind.document);
       pageCount = e.pageCount;
       currentPage = 0;
+      _refreshPageList();
+      _applyScoreRenderConfig();
       for (var i = 0; i < pageCount; i++) {
         _pages[i] = _readPage(i);
       }
@@ -548,6 +572,11 @@ class AppState extends ChangeNotifier {
     hovered = null;
     documentInfo = null;
     documentPath = null;
+    createdScore = null;
+    scorePages = ScorePages.empty;
+    _detachedAnnotations.clear();
+    _detachedLayout.clear();
+    _pendingDigitalPage = null;
     pageCount = 0;
     currentPage = 0;
     lastRunSummary = null;
@@ -563,7 +592,7 @@ class AppState extends ChangeNotifier {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     if (e != null && hasDocument) await e.close();
-    final name = documentPath == null ? null : p.basename(documentPath!);
+    final name = hasDocument ? scoreDisplayName : null;
     _resetDocumentState();
     projectPath = null;
     dirty = false;
@@ -1749,14 +1778,22 @@ class AppState extends ChangeNotifier {
         );
       }
     }
+    final created = createdScore;
+    final docPages = (info['pages'] as List<dynamic>?)?.length ?? pageCount;
     return ProjectFile(
-      document: documentRefFor(
-        documentPath!,
-        path,
-        contentHash: info['content_hash'] as String? ?? '',
-        pageCount: pageCount,
-        sourceFormat: info['source_format'] as String? ?? '',
-      ),
+      document: created != null || documentPath == null
+          ? ProjectDocumentRef(path: '')
+          : documentRefFor(
+              documentPath!,
+              path,
+              contentHash: info['content_hash'] as String? ?? '',
+              pageCount: docPages,
+              sourceFormat: info['source_format'] as String? ?? '',
+            ),
+      score: created?.toJson(),
+      pageLayout: created != null || scorePages.reordered
+          ? [for (final pg in scorePages.pages) pg.toLayoutJson()]
+          : null,
       parameters: nonDefaultParameters,
       pages: pages,
       workspace: workspaceToJson(),
@@ -1781,6 +1818,59 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A project of a score created in the application: no document; the
+  /// blank pages are rebuilt and their corrections (staff lines, notes,
+  /// rests) imported.
+  Future<List<String>> _openCreatedProject(String path, ProjectFile project) async {
+    final e = _engine;
+    if (e == null) throw ProjectException('The engine is not available.');
+    if (running || autoRecognition.active) await stopRecognition();
+    if (running) throw ProjectException('Stop the running recognition first.');
+    final warnings = <String>[];
+    final settings = NewScoreSettings.fromJson(project.score);
+    final layout = project.pageLayout ?? [{'blank': settings.page.toJson()}];
+    try {
+      if (hasDocument) await e.close();
+      final r = e.pages({'op': 'restore', 'pages': layout});
+      _resetDocumentState();
+      createdScore = settings;
+      _readPageList(r);
+    } on EngineException catch (ex) {
+      throw ProjectException('The score could not be rebuilt: ${ex.message}');
+    }
+    for (final pg in project.pages) {
+      if (pg.index < 0 || pg.index >= pageCount || pg.corrections == null) continue;
+      try {
+        e.importCorrections(pg.index, pg.corrections!);
+      } on EngineException catch (ex) {
+        warnings.add('Page ${pg.index + 1} could not be read: ${ex.message}');
+      }
+    }
+    for (var i = 0; i < pageCount; i++) {
+      _pages[i] = _readPage(i);
+      _loadCorrectionInfo(i);
+    }
+    applyWorkspace(project.workspace);
+    annotations.load(project.annotations);
+    _lastAnnotationRevision = annotations.contentRevision;
+    warnings.addAll(annotations.loadWarnings);
+    final cp = project.workspace['current_page'];
+    currentPage = cp is int ? cp.clamp(0, pageCount - 1) : 0;
+    projectPath = path;
+    dirty = false;
+    _applyScoreRenderConfig();
+    preview.setMode(ScoreMode.digital);
+    _autoRevealed = true;
+    for (final w in warnings) {
+      addLog(LogLevel.warning, 'app', w);
+    }
+    addLog(LogLevel.info, 'app', 'Project opened: $path');
+    _drainEngineLog();
+    notifyListeners();
+    await generatePreview();
+    return warnings;
+  }
+
   /// Opens a project. [locateDocument] is asked for the document when it
   /// was moved; returning null aborts. Returns warnings to show the user.
   Future<List<String>> openProject(
@@ -1788,6 +1878,7 @@ class AppState extends ChangeNotifier {
     Future<String?> Function(ProjectDocumentRef ref)? locateDocument,
   }) async {
     final project = await ProjectFile.load(path); // throws ProjectException
+    if (project.isCreatedScore) return _openCreatedProject(path, project);
     final warnings = <String>[];
     var docPath = project.document.resolve(path);
     if (docPath == null && locateDocument != null) {
@@ -1816,6 +1907,23 @@ class AppState extends ChangeNotifier {
       }
     }
     _loadParameters();
+    // Blank score creation: the saved page order (blank pages, moved,
+    // duplicated or deleted pages) before results and corrections, which are
+    // stored by position in that order.
+    final layout = project.pageLayout;
+    var layoutRestored = layout == null;
+    if (layout != null) {
+      try {
+        _readPageList(e.pages({'op': 'restore', 'pages': layout}));
+        _pages.clear();
+        for (var i = 0; i < pageCount; i++) {
+          _pages[i] = _readPage(i);
+        }
+        layoutRestored = true;
+      } on EngineException catch (ex) {
+        warnings.add('The saved page order could not be restored (${ex.message}); the document\'s pages are shown.');
+      }
+    }
     // Results: only when the document is the one they were computed from.
     final hash = documentInfo?['content_hash'] as String? ?? '';
     final sameDocument =
@@ -1826,7 +1934,9 @@ class AppState extends ChangeNotifier {
         'The score document changed since the project was saved; '
         'saved recognition results were not restored. Run recognition again.',
       );
-    } else if (project.document.pageCount != pageCount &&
+    } else if (!layoutRestored) {
+      warnings.add('Saved results were not restored because the page order could not be rebuilt.');
+    } else if (layout == null && project.document.pageCount != pageCount &&
         project.document.pageCount != 0) {
       warnings.add(
         'Page count differs (${project.document.pageCount} saved, $pageCount now); results not restored.',
@@ -1835,6 +1945,20 @@ class AppState extends ChangeNotifier {
       var restored = 0, corrected = 0;
       for (final pg in project.pages) {
         if (pg.index < 0 || pg.index >= pageCount) continue;
+        if (isBlankPage(pg.index)) {
+          // A blank page: its staff lines and notes are its corrections.
+          final corrections = pg.corrections;
+          if (corrections != null) {
+            try {
+              e.importCorrections(pg.index, corrections);
+              corrected++;
+            } on EngineException catch (ex) {
+              warnings.add('Page ${pg.index + 1} could not be read: ${ex.message}');
+            }
+          }
+          _pages[pg.index] = _readPage(pg.index);
+          continue;
+        }
         // Corrections wait in the engine until recognition runs on the page
         // again; the saved symbols already show them.
         final corrections = pg.corrections;

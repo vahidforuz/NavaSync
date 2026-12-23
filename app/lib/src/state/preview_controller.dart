@@ -35,8 +35,12 @@ enum ScoreMode {
   /// original and the digital score; the recognition views (overlays, side
   /// by side) belong to the advanced recognition tools. The [current] view
   /// stays listed (e.g. while correcting on the recognition view).
-  static List<ScoreMode> shown({required bool advanced, ScoreMode? current}) =>
-      advanced
+  /// The modes offered. A score created in the application ([created]) has
+  /// no original document and is never recognized: only the digital score.
+  static List<ScoreMode> shown({required bool advanced, ScoreMode? current, bool created = false}) =>
+      created
+      ? const [digital]
+      : advanced
       ? values
       : [
           for (final m in values)

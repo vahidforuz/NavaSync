@@ -20,7 +20,8 @@ extension AutoRecognitionOps on AppState {
         running &&
         runStagesPlanned > 0;
     return ScoreStatusModel(
-      hasDocument: hasDocument,
+      // A created score is never recognized: no recognition status.
+      hasDocument: hasDocument && !isCreatedScore,
       engineAvailable: engineAvailable,
       status: live
           ? st.copyWith(pageFraction: () => runStagesDone / runStagesPlanned)

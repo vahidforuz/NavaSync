@@ -6,12 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/pipeline.dart';
+import '../models/score_pages.dart';
 import '../project/project_file.dart';
 import '../state/app_state.dart';
 import '../state/recent_documents.dart';
 import 'app_scope.dart';
 import 'export_dialog.dart';
 import 'pdf_export_dialog.dart';
+import 'score_pages_dialogs.dart';
 
 class AppCommands {
   AppCommands(this.context);
@@ -39,8 +41,8 @@ class AppCommands {
       builder: (c) => AlertDialog(
         title: const Text('Unsaved changes'),
         content: Text(
-          'The recognition results and settings of '
-          '“${p.basename(s.documentPath ?? '')}” have not been saved.\n$action anyway?',
+          '${s.isCreatedScore ? 'The changes to' : 'The recognition results and settings of'} '
+          '“${s.scoreDisplayName}” have not been saved.\n$action anyway?',
         ),
         actions: [
           TextButton(
@@ -79,7 +81,7 @@ class AppCommands {
     }
     var path = saveAs ? null : s.projectPath;
     path ??= await dialogs.saveProject(
-      '${p.basenameWithoutExtension(s.documentPath!)}.$kProjectExtension',
+      '${s.scoreFileStem}.$kProjectExtension',
     );
     if (path == null) return false;
     try {
@@ -186,6 +188,64 @@ class AppCommands {
     if (path == null) return;
     final ok = await s.importScore(path);
     if (!ok) _snack(s.lastError ?? 'Cannot open the document', error: true);
+  }
+
+  // --- blank score creation and pages ---------------------------------------------
+
+  /// New Score: asks for the settings, then creates the score (digital
+  /// score, Edit mode; no recognition).
+  Future<void> newScore() async {
+    if (!s.canImport) {
+      return _snack('Stop the running recognition first.', error: true);
+    }
+    if (!s.engineAvailable) return _snack('The engine is not available.', error: true);
+    final settings = await showNewScoreDialog(context);
+    if (settings == null || !context.mounted) return;
+    if (!await confirmDiscard('Create a new score')) return;
+    final ok = await s.createBlankScore(settings);
+    if (!ok) _snack(s.lastError ?? 'Cannot create the score', error: true);
+  }
+
+  /// Add Blank Page (before or after the page in view, or at the end).
+  Future<void> addBlankPage({BlankPagePosition position = BlankPagePosition.after, int? page}) async {
+    final blocked = s.pageOperationBlockedReason;
+    if (blocked != null) return _snack(blocked, error: true);
+    final current = page ?? s.pageActionTarget;
+    final r = await showAddBlankPageDialog(
+      context,
+      defaults: s.blankPageDefaults(current),
+      currentPage: current,
+      pageCount: s.pageCount,
+      position: position,
+    );
+    if (r == null || !context.mounted) return;
+    final ok = await s.addBlankPage(r.position, settings: r.settings, current: current, inherit: !r.customized);
+    if (!ok) _snack(s.correctionMessage ?? 'The page could not be added.', error: true);
+  }
+
+  Future<void> duplicatePage([int? page]) async {
+    final ok = await s.duplicatePage(page);
+    if (!ok) _snack(s.correctionMessage ?? 'The page could not be duplicated.', error: true);
+  }
+
+  /// Delete Page: confirmation when it holds notes, rests or annotations.
+  Future<void> deletePage([int? page]) async {
+    final index = page ?? s.pageActionTarget;
+    if (!s.canDeletePage) {
+      return _snack(s.pageOperationBlockedReason ?? 'A score keeps at least one page.', error: true);
+    }
+    final c = s.pageContent(index);
+    if (c.events > 0 || c.annotations > 0) {
+      final ok = await confirmDeletePage(context, page: index, events: c.events, annotations: c.annotations);
+      if (!ok || !context.mounted) return;
+    }
+    final ok = await s.deletePage(index);
+    if (!ok) _snack(s.correctionMessage ?? 'The page could not be deleted.', error: true);
+  }
+
+  Future<void> movePage(int delta, [int? page]) async {
+    final ok = await s.movePage(delta, page);
+    if (!ok) _snack(s.correctionMessage ?? 'The page could not be moved.', error: true);
   }
 
   /// Home screen: import a PDF or an image of a score (same import as
@@ -338,7 +398,7 @@ class AppCommands {
     if (!s.hasDocument) return;
     final view = s.primaryView;
     final name =
-        '${p.basenameWithoutExtension(s.documentPath!)}-p${s.currentPage + 1}-${view.name}.png';
+        '${s.scoreFileStem}-p${s.currentPage + 1}-${view.name}.png';
     final path = await dialogs.savePng(name);
     if (path == null) return;
     final file = path.endsWith('.png') ? path : '$path.png';

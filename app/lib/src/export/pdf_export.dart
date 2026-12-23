@@ -107,8 +107,7 @@ class PdfExporter {
 
   /// A file name from the document ("scan.pdf" → "scan").
   String defaultFileName() {
-    final path = state.documentPath;
-    return path == null ? 'score' : p.basenameWithoutExtension(path);
+    return state.hasDocument ? state.scoreFileStem : 'score';
   }
 
   String defaultTitle() => (state.preview.config.title ?? '').trim();

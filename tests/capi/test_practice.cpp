@@ -107,7 +107,7 @@ struct Session {
 }  // namespace
 
 TEST(PracticeCApi, AbiAndValidation) {
-  EXPECT_EQ(ns_abi_version(), 14);
+  EXPECT_EQ(ns_abi_version(), 15);
   // Mirrored by app/lib/src/practice/native_practice.dart (layoutOk).
   EXPECT_EQ(sizeof(ns_practice_expected_note), 176u);
   EXPECT_EQ(sizeof(ns_practice_measure), 40u);

@@ -63,6 +63,20 @@ struct PageData {
   /// while the user has not changed anything since (so that a partial run
   /// does not lose what it could not place yet).
   std::optional<CorrectionSet> carried_source;
+
+  // --- Blank score creation and page insertion ----------------------------------
+  /// Page of the imported document shown here; -1: a blank page created in
+  /// the application (no source image, never recognised).
+  int source = -1;
+  /// Stable identity of the page while pages are inserted, moved, duplicated
+  /// and deleted (never reused within a session).
+  std::uint64_t uid = 0;
+  /// Blank pages: the settings they were created with (navasync.blank_page/1
+  /// JSON, normalised) and their paper size in millimetres.
+  std::string blank_spec;
+  double paper_width_mm = 0.0, paper_height_mm = 0.0;
+
+  [[nodiscard]] bool blank() const noexcept { return source < 0; }
 };
 
 /// The page's corrections now: the editor's (or the set it was reconciled
@@ -167,8 +181,38 @@ class Session {
   Status exportRenderedPreview(int page, const std::string& request, const std::string& directory);
   Status importCorrections(int page, const std::string& json);
   Status discardCorrections(int page);
+  /// Blank score creation and page management (see ns_session_pages):
+  /// new_score, restore, list, insert_blank, duplicate, delete, move, undo,
+  /// redo.
+  Result<std::string> pages(const std::string& request);
 
  private:
+  /// A document or a blank score is open. Caller holds mutex_.
+  [[nodiscard]] bool isOpen() const noexcept { return document_ != nullptr || blank_score_; }
+  /// Makes `d` a blank page: every stage completed without recognition,
+  /// empty results, a shared white placeholder of the paper size for the
+  /// image views. Caller holds mutex_.
+  void makeBlankLocked(PageData& d, int index, const std::string& spec, double width_mm, double height_mm);
+  /// Inserts the staff lines a blank page was created with (one engine
+  /// transaction, then made the page's baseline: not undoable).
+  Status populateBlankPage(int page, const JsonValue& spec);
+  /// Page indices stored in the per-page data follow the page's position.
+  void renumberLocked();
+  std::string pagesJsonLocked() const;
+
+  /// One page operation, undone / redone by the page history.
+  struct PageOp {
+    enum Kind { kInsert, kRemove, kMove } kind = kInsert;
+    int index = 0;  // inserted / removed position, or move source
+    int to = 0;     // move destination
+    std::optional<PageData> data;  // inserted page (redo of an insert, undo of a remove)
+    std::string label;
+  };
+  /// Applies `op` (insert / remove / move) and returns its inverse.
+  PageOp applyPageOpLocked(PageOp op);
+  std::vector<PageOp> page_undo_, page_redo_;
+  bool blank_score_ = false;
+  std::uint64_t next_uid_ = 1;
   Status checkPage(int page) const;
   void invalidateLocked(int page, int from_stage, bool reset);
   Status runStage(int page, int stage, const PipelineConfig& config);

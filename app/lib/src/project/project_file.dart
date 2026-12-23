@@ -10,8 +10,14 @@ import 'package:path/path.dart' as p;
 
 const String kProjectFormat = 'navasync.project';
 /// 1: engine results per page. 2: adds each page's manual corrections
-/// (navasync.correction_set/1); version 1 files load with none.
-const int kProjectFormatVersion = 2;
+/// (navasync.correction_set/1); version 1 files load with none. 3: blank
+/// score creation: the page order ("page_layout": pages of the document and
+/// blank pages) and, for a score created in the application, "score" (title,
+/// composer, settings) instead of a document. Version 3 is written only when
+/// needed (a created score, or a document whose pages were added, moved or
+/// deleted), so other projects stay readable by earlier versions.
+const int kProjectFormatVersion = 3;
+const int kProjectFormatVersionWithoutPages = 2;
 const String kProjectExtension = 'nvsproj';
 
 class ProjectException implements Exception {
@@ -143,8 +149,20 @@ class ProjectFile {
     this.annotations,
     this.engineVersion = '',
     this.appVersion = '',
+    this.score,
+    this.pageLayout,
     DateTime? savedAt,
   }) : savedAt = savedAt ?? DateTime.now().toUtc();
+
+  /// A score created in the application (navasync NewScoreSettings JSON);
+  /// null for an imported document.
+  final Map<String, dynamic>? score;
+
+  /// Page order: {"source": k} (page k of the document) or {"blank":
+  /// settings}; null = the document's pages in order.
+  final List<Map<String, dynamic>>? pageLayout;
+
+  bool get isCreatedScore => score != null;
 
   final ProjectDocumentRef document;
   final Map<String, String> parameters; // non-default values by name
@@ -158,7 +176,7 @@ class ProjectFile {
 
   Map<String, dynamic> toJson() => {
         'format': kProjectFormat,
-        'version': kProjectFormatVersion,
+        'version': score != null || pageLayout != null ? kProjectFormatVersion : kProjectFormatVersionWithoutPages,
         'saved_at': savedAt.toIso8601String(),
         'engine_version': engineVersion,
         'app_version': appVersion,
@@ -167,6 +185,8 @@ class ProjectFile {
         'pages': [for (final page in pages) page.toJson()],
         'workspace': workspace,
         if (annotations != null) 'annotations': annotations,
+        if (score != null) 'score': score,
+        if (pageLayout != null) 'page_layout': pageLayout,
       };
 
   /// Parses a project; throws [ProjectException] for anything that is not a
@@ -210,6 +230,10 @@ class ProjectFile {
         annotations: annotationData as Map<String, dynamic>?,
         engineVersion: root['engine_version'] as String? ?? '',
         appVersion: root['app_version'] as String? ?? '',
+        score: root['score'] as Map<String, dynamic>?,
+        pageLayout: root['page_layout'] is List
+            ? (root['page_layout'] as List<dynamic>).cast<Map<String, dynamic>>()
+            : null,
         savedAt: DateTime.tryParse(root['saved_at'] as String? ?? ''),
       );
     } on ProjectException {

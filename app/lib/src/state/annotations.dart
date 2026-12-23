@@ -85,6 +85,46 @@ class AnnotationController extends ChangeNotifier {
     contentRevision++;
   }
 
+  /// Page operations (insert, delete, move, duplicate): every annotation,
+  /// including those of the undo and redo snapshots, is rewritten by [map]
+  /// (null: its page was removed). The removed live annotations are taken
+  /// out and returned (to be restored if the operation is undone).
+  List<ScoreAnnotation> remapPages(ScoreAnnotation? Function(ScoreAnnotation a) map) {
+    final removed = <ScoreAnnotation>[];
+    final kept = <ScoreAnnotation>[];
+    for (final a in items) {
+      final m = map(a);
+      if (m == null) {
+        removed.add(a);
+      } else {
+        kept.add(m);
+      }
+    }
+    items
+      ..clear()
+      ..addAll(kept);
+    _AnnotationSnapshot remapSnapshot(_AnnotationSnapshot s) =>
+        _AnnotationSnapshot([for (final a in s.items) ?map(a)], s.layers, s.activeLayer);
+    for (final list in [_undo, _redo]) {
+      for (var i = 0; i < list.length; i++) {
+        list[i] = remapSnapshot(list[i]);
+      }
+    }
+    selectedIds.removeWhere((id) => !items.any((a) => a.id == id));
+    if (selectedId != null && !selectedIds.contains(selectedId)) selectedId = selectedIds.firstOrNull;
+    if (removed.isNotEmpty || kept.isNotEmpty) contentRevision++;
+    notifyListeners();
+    return removed;
+  }
+
+  /// Puts back annotations taken out by [remapPages] (undo of a removal).
+  void restoreRemoved(List<ScoreAnnotation> list) {
+    if (list.isEmpty) return;
+    items.addAll(list.where((a) => !items.any((b) => b.id == a.id)));
+    contentRevision++;
+    notifyListeners();
+  }
+
   void setMode(ScoreInteractionMode value) {
     mode = value;
     draft = null;

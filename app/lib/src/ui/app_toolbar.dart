@@ -138,6 +138,12 @@ class _IdentityAndFile extends StatelessWidget {
           onPressed: idle ? () => cmd.openDocument() : null,
         ),
         ToolbarIconButton(
+          key: const ValueKey('tb-new-score'),
+          icon: Icons.note_add_outlined,
+          tooltip: 'New score (Ctrl+N)',
+          onPressed: idle && s.engineAvailable ? () => cmd.newScore() : null,
+        ),
+        ToolbarIconButton(
           key: const ValueKey('tb-save'),
           icon: Icons.save_outlined,
           tooltip: s.dirty
@@ -302,6 +308,7 @@ class ViewSegmentedControl extends StatelessWidget {
         for (final m in ScoreMode.shown(
             advanced: s.recognitionSettings.advancedTools,
             current: s.preview.mode,
+            created: s.isCreatedScore,
           ))
           ButtonSegment(
             value: m,

@@ -460,7 +460,7 @@ class EditContext {
 
   AppMenuAction get undo => AppMenuAction(
     'Undo',
-    can && s.corrections.canUndo ? s.undoMusicEdit : null,
+    (can && s.canUndoScore) || s.pageUndoNext ? s.undoMusicEdit : null,
     icon: Icons.undo_rounded,
     shortcut: const SingleActivator(LogicalKeyboardKey.keyZ, control: true),
     closesMenu: false,
@@ -468,7 +468,7 @@ class EditContext {
   );
   AppMenuAction get redo => AppMenuAction(
     'Redo',
-    can && s.corrections.canRedo ? s.redoMusicEdit : null,
+    (can && s.canRedoScore) || s.pageRedoNext ? s.redoMusicEdit : null,
     icon: Icons.redo_rounded,
     shortcut: const SingleActivator(
       LogicalKeyboardKey.keyZ,

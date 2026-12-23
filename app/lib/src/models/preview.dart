@@ -240,10 +240,17 @@ class RenderConfig {
     this.colorProvisional = true,
     this.layout = ScoreLayoutConfig.automatic,
     this.colorVoices = false,
+    this.composer,
+    this.instrumentName,
   });
 
   final String policy; // draft | strict
   final String? title;
+
+  /// Blank score creation: the score's composer credit and instrument name
+  /// (a created score; null for imported documents).
+  final String? composer;
+  final String? instrumentName;
   final int pageWidth;
   final int pageHeight;
   final int scale;
@@ -283,6 +290,31 @@ class RenderConfig {
         colorProvisional: colorProvisional ?? this.colorProvisional,
         layout: layout ?? this.layout,
         colorVoices: colorVoices ?? this.colorVoices,
+        composer: composer,
+        instrumentName: instrumentName,
+      );
+
+  /// Blank score creation: the score's title, composer, instrument and paper
+  /// (page size in tenths of a millimetre); all null / A4 portrait for an
+  /// imported document.
+  RenderConfig withScore({String? title, String? composer, String? instrumentName, int pageWidth = 2100, int pageHeight = 2970}) =>
+      RenderConfig(
+        policy: policy,
+        title: title,
+        pageWidth: pageWidth,
+        pageHeight: pageHeight,
+        scale: scale,
+        margin: margin,
+        spacingStaff: spacingStaff,
+        spacingSystem: spacingSystem,
+        adjustPageHeight: adjustPageHeight,
+        font: font,
+        omissionMarks: omissionMarks,
+        colorProvisional: colorProvisional,
+        layout: layout,
+        colorVoices: colorVoices,
+        composer: composer,
+        instrumentName: instrumentName,
       );
 
   /// Null when valid, otherwise the reason (same bounds as the engine).
@@ -318,6 +350,8 @@ class RenderConfig {
     'color_provisional': colorProvisional,
     'layout': ?layout.toRequest(),
     if (colorVoices) 'color_voices': true,
+    if (composer != null && composer!.isNotEmpty) 'composer': composer,
+    if (instrumentName != null && instrumentName!.isNotEmpty) 'instrument_name': instrumentName,
   };
 }
 

@@ -179,6 +179,11 @@ extension PreviewOps on AppState {
     if (requestId != preview.requestId || documentId != _documentSerial) {
       return false;
     }
+    final pending = _pendingDigitalPage;
+    if (ok && pending != null && preview.result != null) {
+      _pendingDigitalPage = null;
+      preview.setPage(pending.clamp(1, math.max(1, preview.pageCount)));
+    }
     final d = preview.result?.diagnostics;
     if (ok && d != null) {
       addLog(
@@ -294,7 +299,7 @@ extension PreviewOps on AppState {
     final e = _engine;
     if (e == null) return 'No engine';
     try {
-      e.exportPreview(previewScope, directory, policy: preview.config.policy);
+      e.exportPreview(previewScope, directory, policy: preview.config.policy, options: musicXmlExportOptions);
       addLog(LogLevel.info, 'preview', 'MusicXML exported to $directory');
       return null;
     } on EngineException catch (ex) {

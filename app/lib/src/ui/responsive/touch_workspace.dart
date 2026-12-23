@@ -15,7 +15,6 @@
 // AnnotationController operations.
 
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
 
 import '../../state/app_state.dart';
 import '../actions.dart';
@@ -829,7 +828,7 @@ class _TopBar extends StatelessWidget implements PreferredSizeWidget {
     final doc = s.hasDocument;
     final idle = !s.running;
     final name = doc
-        ? p.basenameWithoutExtension(s.projectPath ?? s.documentPath!)
+        ? s.scoreFileStem
         : (s.opening ? 'Opening…' : 'MaestroVision');
     final (IconData statusIcon, String status, ModeAccent statusAccent) = !doc
         ? (Icons.hourglass_top_rounded, 'Opening the score…', ModeAccent.read)
@@ -1041,6 +1040,7 @@ class _ViewSelector extends StatelessWidget {
         for (final m in ScoreMode.shown(
             advanced: s.recognitionSettings.advancedTools,
             current: s.preview.mode,
+            created: s.isCreatedScore,
           ))
           ButtonSegment(
             value: m,
@@ -1075,6 +1075,7 @@ class _ViewMenuButton extends StatelessWidget {
         for (final m in ScoreMode.shown(
             advanced: s.recognitionSettings.advancedTools,
             current: s.preview.mode,
+            created: s.isCreatedScore,
           ))
           CheckedPopupMenuItem(
             value: m,

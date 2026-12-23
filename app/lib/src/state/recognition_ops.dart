@@ -31,7 +31,9 @@ extension RecognitionOps on AppState {
         for (var i = 0; i < (hasDocument ? pageCount : 0); i++)
           if (pageRecognized(i)) i,
       },
-      busyReason: autoRecognition.active
+      busyReason: isCreatedScore
+          ? 'This score was created in MaestroVision: there is nothing to recognize.'
+          : autoRecognition.active
           ? 'Automatic recognition is in progress.'
           : preview.busy
           ? 'Wait until the digital score has been generated.'

@@ -7,6 +7,7 @@ add_library(navasync_c SHARED
   src/music_edit_session.cpp
   src/music_clipboard_session.cpp
   src/staff_line_session.cpp
+  src/page_session.cpp
   src/parameters.cpp
   src/metronome.cpp
   src/pitch_detector.cpp

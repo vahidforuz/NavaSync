@@ -27,23 +27,25 @@ class RecentTracker {
 
   void _changed() {
     final s = state;
-    if (!s.hasDocument || s.documentPath == null) {
+    // A created score is listed once saved as a project (it has no document).
+    final document = s.documentPath ?? s.projectPath;
+    if (!s.hasDocument || document == null) {
       _recordedKey = null;
       return;
     }
-    final key = '${s.projectPath ?? ''}|${s.documentPath}|${s.pageCount}';
+    final key = '${s.projectPath ?? ''}|$document|${s.pageCount}';
     if (key != _recordedKey) {
       _recordedKey = key;
       _thumbnailFor = null;
       s.recents.record(
-        documentPath: s.documentPath!,
+        documentPath: document,
         projectPath: s.projectPath,
         pages: s.pageCount,
       );
       s.requestThumbnail(0);
     }
     final thumb = s.thumbnails[0];
-    final entryKey = s.projectPath ?? s.documentPath!;
+    final entryKey = s.projectPath ?? document;
     if (thumb != null && _thumbnailFor != entryKey) {
       _thumbnailFor = entryKey;
       _storeThumbnail(entryKey, thumb);

@@ -9,7 +9,7 @@ import 'package:ffi/ffi.dart';
 
 /// Version of the C ABI these bindings were written for (NS_ABI_VERSION).
 const int kExpectedAbiVersion =
-    14; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
+    15; // 5: ledger lines (stage 13, views 19-20, JSON 21-25, recalculation)
 // 6: pitch interpretation (stage 14, view 21, JSON 26-29, note pitch,
 //    pitch correction, recalculation)
 // 7: augmentation dots and durations (stage 15, views 22-23, JSON 30-35,
@@ -25,6 +25,7 @@ const int kExpectedAbiVersion =
 //     lib/src/pitch/native_pitch.dart; additive)
 // 14: real-time performance evaluation (step 24: ns_practice_*; bound in
 //     lib/src/practice/native_practice.dart; additive)
+// 15: blank score creation and page management (ns_session_pages; additive)
 
 /// ns_status values.
 abstract final class NsStatus {
@@ -128,6 +129,16 @@ typedef _EditC = Int32 Function(
 typedef _Edit = int Function(
   Pointer<NsSession>,
   int,
+  Pointer<Utf8>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _PagesC = Int32 Function(
+  Pointer<NsSession>,
+  Pointer<Utf8>,
+  Pointer<Pointer<Utf8>>,
+);
+typedef _Pages = int Function(
+  Pointer<NsSession>,
   Pointer<Utf8>,
   Pointer<Pointer<Utf8>>,
 );
@@ -350,6 +361,9 @@ class NavaSyncBindings {
       sessionMusicEdit = library.lookupFunction<_EditC, _Edit>(
         'ns_session_music_edit',
       ),
+      sessionPages = library.lookupFunction<_PagesC, _Pages>(
+        'ns_session_pages',
+      ),
       sessionRecalculateDurations = library.lookupFunction<_UndoC, _Undo>(
         'ns_session_recalculate_durations',
       ),
@@ -428,6 +442,8 @@ class NavaSyncBindings {
   final _NotePitch sessionEventDuration;
   final _Edit sessionDurationCorrection;
   final _Edit sessionMusicEdit;
+  /// Blank score creation and page management (ABI 15).
+  final _Pages sessionPages;
   final _Undo sessionRecalculateDurations;
   final _Edit sessionPreviewMusicXml;
   final _ExportPreview sessionExportPreview;

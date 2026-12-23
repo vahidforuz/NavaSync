@@ -29,7 +29,7 @@ Status RenderOptions::validate() const {
   if (spacing_system && (*spacing_system < 0 || *spacing_system > 48)) return bad("spacing_system must be 0..48");
   if (font.empty() || font.find_first_of("\"\\/") != std::string::npos) return bad("invalid font name");
   if (max_pages < 1) return bad("max_pages must be >= 1");
-  if (breaks != "auto" && breaks != "smart") return bad("breaks must be auto or smart");
+  if (breaks != "auto" && breaks != "smart" && breaks != "encoded") return bad("breaks must be auto, smart or encoded");
   for (const std::string& h : {header, footer}) {
     if (!h.empty() && h != "auto" && h != "none" && h != "encoded" && h != "always") {
       return bad("header and footer must be auto, none, encoded or always");
@@ -122,7 +122,10 @@ Result<PreviewRendering> renderPreview(const MusicXmlExport& preview, ScoreRende
   const auto& measures = (*map)["measures"].items();
   std::vector<std::string> errors;
 
-  if (preview.notes + preview.rests == 0 || events.empty()) {
+  // Empty measures of inserted staff lines (blank pages) are drawn with
+  // their full-measure rests even when no event exists yet.
+  const bool blankMeasures = preview.measure_rests > 0 && !measures.empty();
+  if ((preview.notes + preview.rests == 0 || events.empty()) && !blankMeasures) {
     // Nothing musical to draw (e.g. an empty strict export): no pages.
     out.status = "empty";
     out.output.renderer = renderer.name();

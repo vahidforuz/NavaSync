@@ -147,7 +147,7 @@ Map<String, dynamic> _bundle() => {
 
 void main() {
   test('stage, view, JSON kinds and ABI mirror navasync_c.h', () {
-    expect(kExpectedAbiVersion, 14);
+    expect(kExpectedAbiVersion, 15);
     expect(Stage.duration.id, 15);
     expect(Stage.duration.step, 16);
     expect(Stage.duration.isRecognition, isTrue);

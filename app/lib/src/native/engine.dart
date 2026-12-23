@@ -568,6 +568,22 @@ class NativeEngine {
     }
   }
 
+  /// Blank score creation and page management (ns_session_pages):
+  /// new_score | restore | list | insert_blank | duplicate | delete | move |
+  /// undo | redo. Returns navasync.pages/1 (see models/score_pages.dart).
+  /// Each operation takes a few milliseconds (no recognition runs).
+  Map<String, dynamic> pages(Map<String, dynamic> request) {
+    final q = jsonEncode(request).toNativeUtf8();
+    final out = calloc<Pointer<Utf8>>();
+    try {
+      _check(_b, _b.sessionPages(_s, q, out));
+      return jsonDecode(_b.takeString(out.value) ?? '{}') as Map<String, dynamic>;
+    } finally {
+      calloc.free(q);
+      calloc.free(out);
+    }
+  }
+
   /// Step 16.5 MusicXML preview of [page] (or of every page with durations
   /// when page is -1). [policy] is "draft" or "strict". Returns
   /// navasync.preview/1: {status, musicxml, source_map, report}.
@@ -593,8 +609,10 @@ class NativeEngine {
 
   /// Writes preview_score.musicxml, preview_source_map.json and
   /// preview_export_report.json into [directory].
-  void exportPreview(int page, String directory, {String policy = 'draft'}) {
-    final q = jsonEncode({'policy': policy}).toNativeUtf8();
+  /// [options] adds request keys (title, composer, staff_group,
+  /// merge_parts, instrument_name: see ns_session_export_preview).
+  void exportPreview(int page, String directory, {String policy = 'draft', Map<String, dynamic> options = const {}}) {
+    final q = jsonEncode({...options, 'policy': policy}).toNativeUtf8();
     final d = directory.toNativeUtf8();
     try {
       _check(_b, _b.sessionExportPreview(_s, page, q, d));

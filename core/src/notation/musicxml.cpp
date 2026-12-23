@@ -124,6 +124,8 @@ struct PlanMeasure {
   int staff = -1;
   int system = -1;
   bool new_system = false, new_page = false;
+  /// First measure of a page whose input asks for a new page (starts_page).
+  bool forced_page = false;
   std::string rhythm = "unknown";
   bool pickup = false;
   bool provisional = false;
@@ -162,6 +164,231 @@ std::string accidentalName(int alter) {
 }
 
 std::string pitchText(const InterpretedNote& n) { return n.name.empty() ? "unknown" : n.name; }
+
+}  // namespace
+
+namespace {
+
+// --- Blank score creation: one part with several staves -------------------------------
+
+std::string trimmed(const std::string& line) {
+  const auto b = line.find_first_not_of(' ');
+  return b == std::string::npos ? std::string() : line.substr(b);
+}
+std::string indentOf(const std::string& line) { return line.substr(0, line.find_first_not_of(' ')); }
+bool startsWith(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
+/// Integer text of <tag>n</tag> on a line, or nullopt.
+std::optional<long long> leafNumber(const std::string& t, const std::string& tag) {
+  const std::string open = "<" + tag + ">";
+  if (!startsWith(t, open.c_str())) return std::nullopt;
+  const auto end = t.find("</", open.size());
+  if (end == std::string::npos) return std::nullopt;
+  try {
+    return std::stoll(t.substr(open.size(), end - open.size()));
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+/// One staff's measure content, rewritten for staff `staff` (1-based) of a
+/// part with several staves. Collects the position reached (divisions).
+struct StaffBody {
+  std::vector<std::string> lines;   // print and barlines removed
+  std::vector<std::string> print;   // <print> block
+  std::vector<std::string> left, right;  // barline blocks
+  long long end = 0;                // position at the end (divisions)
+};
+
+StaffBody rewriteStaff(const std::vector<std::string>& in, int staff, int staves, bool firstMeasure) {
+  StaffBody out;
+  const int voiceOffset = (staff - 1) * 4;
+  std::size_t i = 0;
+  auto block = [&](const char* closeTag) {
+    std::vector<std::string> b;
+    const std::string t = trimmed(in[i]);
+    b.push_back(in[i]);
+    const bool selfClosed = t.size() >= 2 && t.compare(t.size() - 2, 2, "/>") == 0;
+    ++i;
+    if (selfClosed) return b;
+    while (i < in.size()) {
+      b.push_back(in[i]);
+      if (trimmed(in[i]) == closeTag) {
+        ++i;
+        break;
+      }
+      ++i;
+    }
+    return b;
+  };
+  auto renumberVoice = [&](std::string& line) {
+    if (auto v = leafNumber(trimmed(line), "voice"); v && voiceOffset > 0) {
+      line = indentOf(line) + "<voice>" + std::to_string(*v + voiceOffset) + "</voice>";
+    }
+  };
+  long long pos = 0;
+  while (i < in.size()) {
+    const std::string t = trimmed(in[i]);
+    if (startsWith(t, "<print")) {
+      out.print = block("</print>");
+    } else if (startsWith(t, "<barline location=\"left\"")) {
+      out.left = block("</barline>");
+    } else if (startsWith(t, "<barline")) {
+      out.right = block("</barline>");
+    } else if (startsWith(t, "<note")) {
+      auto b = block("</note>");
+      bool chord = false;
+      std::optional<long long> duration;
+      std::size_t staffAt = b.size() - 1;
+      for (std::size_t k = 1; k < b.size(); ++k) {
+        const std::string bt = trimmed(b[k]);
+        if (bt == "<chord/>") chord = true;
+        if (!duration) duration = leafNumber(bt, "duration");
+        renumberVoice(b[k]);
+        if (staffAt == b.size() - 1 && (startsWith(bt, "<beam") || startsWith(bt, "<notations"))) staffAt = k;
+      }
+      b.insert(b.begin() + static_cast<std::ptrdiff_t>(staffAt),
+               indentOf(b[staffAt]) + "<staff>" + std::to_string(staff) + "</staff>");
+      if (!chord && duration) pos += *duration;
+      out.lines.insert(out.lines.end(), b.begin(), b.end());
+    } else if (startsWith(t, "<backup>") || startsWith(t, "<forward>")) {
+      const bool forward = startsWith(t, "<forward>");
+      auto b = block(forward ? "</forward>" : "</backup>");
+      for (auto& l : b) {
+        if (auto d = leafNumber(trimmed(l), "duration")) pos += forward ? *d : -*d;
+        renumberVoice(l);
+      }
+      out.lines.insert(out.lines.end(), b.begin(), b.end());
+    } else if (startsWith(t, "<direction")) {
+      auto b = block("</direction>");
+      b.insert(b.end() - 1, indentOf(b.back()) + "  <staff>" + std::to_string(staff) + "</staff>");
+      out.lines.insert(out.lines.end(), b.begin(), b.end());
+    } else if (t == "<attributes>") {
+      auto b = block("</attributes>");
+      std::vector<std::string> kept;
+      bool stavesWritten = false;
+      for (std::size_t k = 0; k < b.size(); ++k) {
+        const std::string bt = trimmed(b[k]);
+        if (staff > 1 && (startsWith(bt, "<divisions>"))) continue;
+        if (staff > 1 && (startsWith(bt, "<key") || startsWith(bt, "<time"))) {
+          // Key and time apply to every staff: written once (staff 1).
+          const std::string close = startsWith(bt, "<key") ? "</key>" : "</time>";
+          while (k < b.size() && trimmed(b[k]) != close) ++k;
+          continue;
+        }
+        if (bt == "<clef>") {
+          if (staff == 1 && firstMeasure && !stavesWritten) {
+            kept.push_back(indentOf(b[k]) + "<staves>" + std::to_string(staves) + "</staves>");
+            kept.push_back(indentOf(b[k]) + "<part-symbol>brace</part-symbol>");
+            stavesWritten = true;
+          }
+          kept.push_back(indentOf(b[k]) + "<clef number=\"" + std::to_string(staff) + "\">");
+          continue;
+        }
+        if (bt == "</attributes>" && staff == 1 && firstMeasure && !stavesWritten) {
+          kept.push_back(indentOf(b[k]) + "  <staves>" + std::to_string(staves) + "</staves>");
+          kept.push_back(indentOf(b[k]) + "  <part-symbol>brace</part-symbol>");
+          stavesWritten = true;
+        }
+        kept.push_back(b[k]);
+      }
+      if (kept.size() > 2) out.lines.insert(out.lines.end(), kept.begin(), kept.end());
+    } else {
+      out.lines.push_back(in[i]);
+      ++i;
+    }
+  }
+  out.end = pos;
+  return out;
+}
+
+/// Rewrites a score of `parts` parts with aligned measures as one part whose
+/// staves are the former parts (see MusicXmlOptions::merge_parts).
+std::string mergePartsIntoStaves(const std::string& xml, int parts, const MusicXmlOptions& options) {
+  std::vector<std::string> lines;
+  {
+    std::istringstream in(xml);
+    for (std::string l; std::getline(in, l);) lines.push_back(l);
+  }
+  std::vector<std::string> head, tail;
+  std::vector<std::vector<std::string>> measureOpen(static_cast<std::size_t>(parts));
+  std::vector<std::vector<std::vector<std::string>>> bodies(static_cast<std::size_t>(parts));
+  int part = -1;
+  bool inPartList = false, done = false;
+  std::string partIndent;
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    const std::string t = trimmed(lines[i]);
+    if (t == "<part-list>") {
+      inPartList = true;
+      head.push_back(lines[i]);
+      const std::string in = indentOf(lines[i]) + "  ";
+      head.push_back(in + "<score-part id=\"P1\">");
+      const std::string name = options.instrument_name.empty() ? "Staff 1" : options.instrument_name;
+      head.push_back(in + "  <part-name" + std::string(options.part_names ? "" : " print-object=\"no\"") + ">" +
+                     escape(name) + "</part-name>");
+      head.push_back(in + "</score-part>");
+      continue;
+    }
+    if (inPartList) {
+      if (t == "</part-list>") {
+        inPartList = false;
+        head.push_back(lines[i]);
+      }
+      continue;
+    }
+    if (startsWith(t, "<part id=")) {
+      ++part;
+      partIndent = indentOf(lines[i]);
+      continue;
+    }
+    if (t == "</part>") {
+      if (part == parts - 1) done = true;
+      continue;
+    }
+    if (part < 0) {
+      head.push_back(lines[i]);
+      continue;
+    }
+    if (done) {
+      tail.push_back(lines[i]);
+      continue;
+    }
+    if (startsWith(t, "<measure")) {
+      measureOpen[static_cast<std::size_t>(part)].push_back(lines[i]);
+      bodies[static_cast<std::size_t>(part)].emplace_back();
+      continue;
+    }
+    if (t == "</measure>") continue;
+    if (!bodies[static_cast<std::size_t>(part)].empty()) bodies[static_cast<std::size_t>(part)].back().push_back(lines[i]);
+  }
+  std::ostringstream out;
+  for (const auto& l : head) out << l << '\n';
+  out << partIndent << "<part id=\"P1\">\n";
+  const std::size_t measures = bodies[0].size();
+  for (std::size_t m = 0; m < measures; ++m) {
+    out << measureOpen[0][m] << '\n';
+    const std::string inner = indentOf(measureOpen[0][m]) + "  ";
+    std::vector<std::string> right;
+    long long position = 0;
+    for (int k = 0; k < parts; ++k) {
+      if (m >= bodies[static_cast<std::size_t>(k)].size()) continue;
+      StaffBody b = rewriteStaff(bodies[static_cast<std::size_t>(k)][m], k + 1, parts, m == 0);
+      if (k == 0) {
+        for (const auto& l : b.print) out << l << '\n';
+        for (const auto& l : b.left) out << l << '\n';
+        right = b.right;
+      } else if (position > 0) {
+        out << inner << "<backup>\n" << inner << "  <duration>" << position << "</duration>\n" << inner << "</backup>\n";
+      }
+      for (const auto& l : b.lines) out << l << '\n';
+      position = b.end;
+    }
+    for (const auto& l : right) out << l << '\n';
+    out << indentOf(measureOpen[0][m]) << "</measure>\n";
+  }
+  out << partIndent << "</part>\n";
+  for (const auto& l : tail) out << l << '\n';
+  return out.str();
+}
 
 }  // namespace
 
@@ -227,6 +454,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
           pm.system = sys;
           pm.new_system = i == 0;
           pm.new_page = i == 0 && firstOfPage && pi > 0;
+          pm.forced_page = pm.new_page && page.starts_page;
           parts[static_cast<std::size_t>(sp.second)].push_back(std::move(pm));
         }
       }
@@ -525,12 +753,25 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
     x.close();
   }
   x.open("part-list");
-  for (int k = 0; k < partCount; ++k) {
-    x.open("score-part", {{"id", "P" + std::to_string(k + 1)}});
-    if (options.part_names) x.leaf("part-name", "Staff " + std::to_string(k + 1));
-    else x.leaf("part-name", "Staff " + std::to_string(k + 1), {{"print-object", "no"}});
+  const bool grouped = options.staff_group == "brace" && partCount > 1;
+  if (grouped) {
+    x.open("part-group", {{"type", "start"}, {"number", "1"}});
+    if (!options.instrument_name.empty() && options.part_names) x.leaf("group-name", options.instrument_name);
+    x.leaf("group-symbol", "brace");
+    x.leaf("group-barline", "yes");
     x.close();
   }
+  for (int k = 0; k < partCount; ++k) {
+    x.open("score-part", {{"id", "P" + std::to_string(k + 1)}});
+    // Grouped staves of one instrument carry no "Staff N" names.
+    // A single staff of a named instrument (blank score creation) is named after it.
+    const std::string name =
+        partCount == 1 && !options.instrument_name.empty() ? options.instrument_name : "Staff " + std::to_string(k + 1);
+    if (options.part_names && !grouped) x.leaf("part-name", name);
+    else x.leaf("part-name", name, {{"print-object", "no"}});
+    x.close();
+  }
+  if (grouped) x.empty("part-group", {{"type", "stop"}, {"number", "1"}});
   x.close();
 
   JsonWriter map(2);
@@ -640,7 +881,9 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
       if (options.layout) {
         // Layout directives only (the scanned systems are not reproduced).
         Attrs pa;
-        if (i > 0 && i < systemStarts.size() && systemStarts[i] && effectiveLayout.fixedBreaks()) {
+        if (i > 0 && pm.forced_page) {
+          pa.emplace_back("new-page", "yes");
+        } else if (i > 0 && i < systemStarts.size() && systemStarts[i] && effectiveLayout.fixedBreaks()) {
           pa.emplace_back("new-system", "yes");
         }
         if (i == 0 && !options.layout->measure_numbers) {
@@ -932,6 +1175,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
         x.open("note");
         x.empty("rest", {{"measure", "yes"}});
         x.leaf("duration", std::to_string(toDivisions(*pm.fill_rest, divisions).value_or(0)));
+        ++out.measure_rests;
         x.leaf("voice", "1");
         x.close();
       }
@@ -953,6 +1197,9 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   }
   x.close();
   out.musicxml = x.str();
+  if (options.merge_parts && partCount > 1) {
+    out.musicxml = mergePartsIntoStaves(out.musicxml, partCount, options);
+  }
 
   map.key("measures").beginArray();
   map.endArray();
@@ -974,7 +1221,9 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   splice("events", eventEntries);
   out.source_map_json = m;
 
-  if (out.notes + out.rests == 0) out.status = "empty";
+  // Empty measures of inserted staff lines (blank pages) are music too: a
+  // score made only of them is rendered (with its full-measure rests).
+  if (out.notes + out.rests + out.measure_rests == 0) out.status = "empty";
   else if (out.omitted.empty() && out.provisional_measures.empty() && out.missing_context.empty()) out.status = "complete";
   else out.status = "partial";
 
@@ -987,7 +1236,7 @@ Result<MusicXmlExport> exportMusicXml(const std::vector<MusicXmlPageInput>& page
   r.key("counts").beginObject();
   r.field("pages", static_cast<std::uint64_t>(pages.size()));
   r.field("parts", out.parts).field("staves", staffCount).field("measures_per_part", out.measures);
-  r.field("notes", out.notes).field("rests", out.rests);
+  r.field("notes", out.notes).field("rests", out.rests).field("measure_rests", out.measure_rests);
   r.field("omitted", static_cast<std::uint64_t>(out.omitted.size()));
   r.field("provisional_measures", static_cast<std::uint64_t>(out.provisional_measures.size()));
   r.endObject();

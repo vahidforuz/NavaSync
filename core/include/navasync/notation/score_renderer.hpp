@@ -38,7 +38,8 @@ struct RenderOptions {
   std::string font = "Leipzig";
   /// Step 16.7: system breaks: "auto" (the renderer fills systems; encoded
   /// breaks ignored) or "smart" (every encoded system break is honoured and
-  /// systems that overflow still wrap).
+  /// systems that overflow still wrap) or "encoded" (blank score creation:
+  /// exactly the encoded system and page breaks).
   std::string breaks = "auto";
   /// Page width the caller asked for when the layout fit enlarged the
   /// layout page (0 = not adjusted); reported, never used for rendering.

@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/pipeline.dart';
+import '../models/score_pages.dart';
 import '../state/app_state.dart';
 import '../state/correction.dart';
 import 'actions.dart';
@@ -172,13 +173,20 @@ class UndoRedoCommands {
       ),
       UndoTarget.music => UndoRedoCommands(
         target,
-        s.canEditMusic && s.corrections.canUndo ? s.undoMusicEdit : null,
-        s.canEditMusic && s.corrections.canRedo ? s.redoMusicEdit : null,
+        (s.canEditMusic && s.canUndoScore) || s.pageUndoNext ? s.undoMusicEdit : null,
+        (s.canEditMusic && s.canRedoScore) || s.pageRedoNext ? s.redoMusicEdit : null,
       ),
       UndoTarget.recognition => UndoRedoCommands(
         target,
         s.corrections.canUndo ? s.undoCorrection : null,
         s.corrections.canRedo ? s.redoCorrection : null,
+      ),
+      // Read mode: page operations (add, duplicate, delete, move) are
+      // undone from the score history there too.
+      UndoTarget.none when s.pageUndoNext || s.pageRedoNext => UndoRedoCommands(
+        UndoTarget.music,
+        s.pageUndoNext ? s.undoMusicEdit : null,
+        s.pageRedoNext ? s.redoMusicEdit : null,
       ),
       UndoTarget.none => const UndoRedoCommands(UndoTarget.none, null, null),
     };
@@ -187,7 +195,7 @@ class UndoRedoCommands {
   /// What is undone, for tooltips.
   String get subject => switch (target) {
     UndoTarget.annotations => 'annotation',
-    UndoTarget.music => 'musical edit',
+    UndoTarget.music => 'score edit',
     UndoTarget.recognition => 'correction',
     UndoTarget.none => '',
   };
@@ -219,6 +227,7 @@ const _ctrlShiftP = SingleActivator(
   shift: true,
 );
 const _ctrlW = SingleActivator(LogicalKeyboardKey.keyW, control: true);
+const _ctrlN = SingleActivator(LogicalKeyboardKey.keyN, control: true);
 
 IconData scoreModeIcon(ScoreMode m) => switch (m) {
   ScoreMode.original => Icons.image_outlined,
@@ -262,6 +271,14 @@ List<AppMenuCategory> appMenuCategories(
       icon: Icons.folder_open_outlined,
       shortcut: _ctrlO,
       key: const ValueKey('menu-open-document'),
+    ),
+    AppMenuAction(
+      'New score…',
+      s.canImport && s.engineAvailable ? () => cmd.newScore() : null,
+      icon: Icons.note_add_outlined,
+      shortcut: _ctrlN,
+      subtitle: 'Blank staff paper: piano, treble or bass',
+      key: const ValueKey('menu-new-score'),
     ),
     AppMenuAction(
       'Open project…',
@@ -417,6 +434,8 @@ List<AppMenuCategory> appMenuCategories(
       icon: Icons.keyboard_arrow_up_rounded,
       shortcut: const SingleActivator(LogicalKeyboardKey.f3, shift: true),
     ),
+    const AppMenuDivider(),
+    pageManagementGroup(s, cmd),
   ]);
 
   final view = AppMenuCategory(
@@ -432,6 +451,7 @@ List<AppMenuCategory> appMenuCategories(
           for (final m in ScoreMode.shown(
             advanced: s.recognitionSettings.advancedTools,
             current: s.preview.mode,
+            created: s.isCreatedScore,
           ))
             AppMenuOption(
               m.label,
@@ -1163,4 +1183,58 @@ List<Widget> _touchNode(
       ),
     ],
   };
+}
+
+
+/// Blank score creation: Add Blank Page, Duplicate, Delete, Move Up / Down
+/// for the page in view (menu bar, touch menu).
+AppMenuGroup pageManagementGroup(AppState s, AppCommands cmd) {
+  final can = s.canManagePages;
+  final target = s.hasDocument ? s.pageActionTarget : 0;
+  return AppMenuGroup('Pages', icon: Icons.auto_stories_outlined, [
+    AppMenuAction(
+      'Add blank page after page ${target + 1}…',
+      can ? () => cmd.addBlankPage(position: BlankPagePosition.after) : null,
+      icon: Icons.note_add_outlined,
+      key: const ValueKey('menu-add-blank-page'),
+    ),
+    AppMenuAction(
+      'Add blank page before page ${target + 1}…',
+      can ? () => cmd.addBlankPage(position: BlankPagePosition.before) : null,
+      icon: Icons.post_add_outlined,
+      key: const ValueKey('menu-add-blank-page-before'),
+    ),
+    AppMenuAction(
+      'Add blank page at the end…',
+      can ? () => cmd.addBlankPage(position: BlankPagePosition.end) : null,
+      icon: Icons.playlist_add_outlined,
+      key: const ValueKey('menu-add-blank-page-end'),
+    ),
+    const AppMenuDivider(),
+    AppMenuAction(
+      'Duplicate page ${target + 1}',
+      can ? () => cmd.duplicatePage(target) : null,
+      icon: Icons.content_copy_outlined,
+      key: const ValueKey('menu-duplicate-page'),
+    ),
+    AppMenuAction(
+      'Move page ${target + 1} up',
+      s.canMovePage(-1, target) ? () => cmd.movePage(-1, target) : null,
+      icon: Icons.arrow_upward_rounded,
+      key: const ValueKey('menu-move-page-up'),
+    ),
+    AppMenuAction(
+      'Move page ${target + 1} down',
+      s.canMovePage(1, target) ? () => cmd.movePage(1, target) : null,
+      icon: Icons.arrow_downward_rounded,
+      key: const ValueKey('menu-move-page-down'),
+    ),
+    AppMenuAction(
+      'Delete page ${target + 1}…',
+      s.canDeletePage ? () => cmd.deletePage(target) : null,
+      icon: Icons.delete_outline_rounded,
+      destructive: true,
+      key: const ValueKey('menu-delete-page'),
+    ),
+  ]);
 }

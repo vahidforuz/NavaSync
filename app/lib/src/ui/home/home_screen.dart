@@ -221,7 +221,11 @@ class _HomeTab extends StatelessWidget {
             accent: ModeAccent.danger,
             text: s.lastError!,
           ),
-        _ImportHero(enabled: idle, onImport: () => cmd.openDocument()),
+        _ImportHero(
+          enabled: idle,
+          onImport: () => cmd.openDocument(),
+          onNewScore: () => cmd.newScore(),
+        ),
         const SizedBox(height: NavaSpace.md),
         LayoutBuilder(
           builder: (context, box) {
@@ -375,9 +379,16 @@ class PitchLabCard extends StatelessWidget {
 }
 
 class _ImportHero extends StatelessWidget {
-  const _ImportHero({required this.enabled, required this.onImport});
+  const _ImportHero({
+    required this.enabled,
+    required this.onImport,
+    required this.onNewScore,
+  });
   final bool enabled;
   final VoidCallback onImport;
+
+  /// Blank score creation: a score written here, without a scan.
+  final VoidCallback onNewScore;
 
   @override
   Widget build(BuildContext context) {
@@ -406,8 +417,9 @@ class _ImportHero extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                'Import a PDF or a photo of sheet music. MaestroVision recognises the notes '
-                'on this device, so you can read, edit, annotate and practice.',
+                'Import a PDF or a photo of sheet music: MaestroVision recognises the notes '
+                'on this device. Or start a new score on blank staff paper. Then read, edit, '
+                'annotate and practice.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -427,12 +439,33 @@ class _ImportHero extends StatelessWidget {
             icon: const Icon(Icons.add_rounded),
             label: const Text('Import Score'),
           );
+          final newScore = OutlinedButton.icon(
+            key: const ValueKey('home-new-score'),
+            onPressed: enabled ? onNewScore : null,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 56),
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              textStyle: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            icon: const Icon(Icons.note_add_outlined),
+            label: const Text('New Score'),
+          );
           return wide
               ? Row(
                   children: [
                     Expanded(child: text),
                     const SizedBox(width: NavaSpace.xl),
-                    button,
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        button,
+                        const SizedBox(height: NavaSpace.sm),
+                        newScore,
+                      ],
+                    ),
                   ],
                 )
               : Column(
@@ -441,6 +474,8 @@ class _ImportHero extends StatelessWidget {
                     text,
                     const SizedBox(height: NavaSpace.lg),
                     button,
+                    const SizedBox(height: NavaSpace.sm),
+                    newScore,
                   ],
                 );
         },
@@ -923,6 +958,13 @@ class _LibraryTabState extends State<_LibraryTab> {
             Expanded(
               child: Text('Library', style: theme.textTheme.headlineMedium),
             ),
+            OutlinedButton.icon(
+              key: const ValueKey('library-new-score'),
+              onPressed: idle ? () => cmd.newScore() : null,
+              icon: const Icon(Icons.note_add_outlined),
+              label: const Text('New Score'),
+            ),
+            const SizedBox(width: NavaSpace.sm),
             FilledButton.icon(
               onPressed: idle ? () => cmd.openDocument() : null,
               icon: const Icon(Icons.add_rounded),

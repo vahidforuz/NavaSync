@@ -44,7 +44,7 @@ extern "C" {
 #endif
 
 /* Version of this ABI; incremented on incompatible changes. */
-#define NS_ABI_VERSION 14 /* 2: manual correction; 3: accidental recognition (stage 11);
+#define NS_ABI_VERSION 15 /* 2: manual correction; 3: accidental recognition (stage 11);
                              4: barlines and measures (stage 12);
                              5: ledger lines and extended staff geometry (stage 13);
                              6: pitch and octave interpretation (stage 14);
@@ -56,7 +56,9 @@ extern "C" {
                                  and score follow plan;
                              12: PDF export (step 21.5; additive);
                              13: microphone pitch detection (step 23; additive);
-                             14: real-time performance evaluation (step 24; additive) */
+                             14: real-time performance evaluation (step 24; additive);
+                             15: blank score creation and page management
+                                 (ns_session_pages; additive) */
 
 typedef int32_t ns_status;
 
@@ -561,6 +563,49 @@ NS_API ns_status ns_session_duration_correction(ns_session* session, int32_t pag
    The clipboard keeps voice and onset; paste restores them. */
 NS_API ns_status ns_session_music_edit(ns_session* session, int32_t page, const char* request_json,
                                        char** result_json);
+
+/* Blank score creation and page management (ABI 15). request_json is
+   {"op": ..., ...}; *result_json receives navasync.pages/1 {"op", "label",
+   "focus" (page to show), "blank_score", "page_count", "pages": [{"index",
+   "uid" (stable while pages move), "source" (page of the imported document,
+   -1 for a blank page), "blank", "events" (notes and rests), "settings" and
+   "width_mm"/"height_mm" (blank pages)}], "can_undo", "can_redo",
+   "undo_label", "redo_label"}; free it with ns_string_free.
+   A blank page has no image and is never recognised: every stage is
+   completed with empty results, and its staves are Step 16.9 inserted staff
+   lines (one engine transaction made its baseline, so not undoable). Notes
+   are entered with ns_session_music_edit as on any page.
+   Page settings ("page", navasync.blank_page/1; every field optional):
+     {"instrument": "Piano", "staff_type": "grand_staff" | "treble" | "bass" |
+      "custom", "clefs": ["treble", "bass"] (custom: any clefs, 1..8 staves),
+      "fifths": -7..7, "time": {"beats", "beat_type", "symbol": "numeric" |
+      "common" | "cut"}, "systems": 1..12 (staff lines per page),
+      "measures": 1..16 (per staff line), "paper": "a4" | "letter" | "a3" |
+      "a5" | "legal" | "tabloid", "orientation": "portrait" | "landscape",
+      "inherit": true (insert_blank default: the clefs, key and time follow
+      the previous page when they are the same)}.
+   Operations:
+     new_score {page, pages (1..64)} — closes the document and creates a
+         score of blank pages (no document; ns_session_open is not needed);
+     restore {pages: [{"source": k} | {"blank": settings}]} — rebuilds a
+         saved page order right after opening (or on an empty session);
+         blank pages start empty (import their corrections afterwards);
+     list;
+     insert_blank {index (0..page_count; default: at the end), page};
+     duplicate {index} — the copy follows the page (its corrections, not
+         its edit history);
+     delete {index, confirm (needed when the page holds notes or rests)};
+     move {from, to};
+     undo / redo — of the page operations above (one step each).
+   Each page keeps its corrections and edit history (ns_session_undo...)
+   wherever it moves. Page indices in other calls are positions in this
+   list. Preview requests (ns_session_preview_musicxml, render) gain
+   "staff_group": "brace" | "none" (default: brace for a score of blank
+   grand-staff pages), "merge_parts" (one part with several staves, for
+   MusicXML files) and "instrument_name"; a blank page starts a new page,
+   and a score of blank pages is rendered with its encoded system and page
+   breaks ("page_breaks": "encoded" | "auto"). */
+NS_API ns_status ns_session_pages(ns_session* session, const char* request_json, char** result_json);
 
 /* Step 16: recalculates the page's durations from the current corrected
    inputs. *result_json (may be NULL): {"notes": {"resolved", "ambiguous",

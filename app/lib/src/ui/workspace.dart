@@ -5,7 +5,6 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
 
 import '../models/pipeline.dart';
 import '../metronome/metronome_panel.dart';
@@ -100,7 +99,7 @@ class _WorkspaceState extends State<Workspace> {
     final cmd = AppCommands(context);
     final title = [
       'MaestroVision',
-      if (s.documentPath != null) p.basename(s.projectPath ?? s.documentPath!),
+      if (s.hasDocument) s.scoreDisplayName,
     ].join(' — ');
     return Title(
       title: '${s.dirty ? '• ' : ''}$title',
@@ -227,6 +226,7 @@ Map<ShortcutActivator, VoidCallback> buildShortcuts(
       cmd.openDocument,
   const SingleActivator(LogicalKeyboardKey.keyW, control: true):
       cmd.closeDocument,
+  const SingleActivator(LogicalKeyboardKey.keyN, control: true): cmd.newScore,
   const SingleActivator(LogicalKeyboardKey.keyO, control: true, shift: true):
       cmd.openProject,
   const SingleActivator(LogicalKeyboardKey.keyS, control: true):

@@ -4,6 +4,7 @@ import '../models/pipeline.dart';
 import '../preview/svg_scene.dart';
 import '../state/app_state.dart';
 import 'app_scope.dart';
+import 'page_actions.dart';
 import 'panel_header.dart';
 import 'pipeline_panel.dart';
 import 'theme.dart';
@@ -18,7 +19,8 @@ class LeftSidebar extends StatefulWidget {
   State<LeftSidebar> createState() => _LeftSidebarState();
 }
 
-class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin {
+class _LeftSidebarState extends State<LeftSidebar>
+    with TickerProviderStateMixin {
   TabController? _tabs;
 
   /// Feature 20: the Pipeline tab (individual stages) is one of the
@@ -28,7 +30,11 @@ class _LeftSidebarState extends State<LeftSidebar> with TickerProviderStateMixin
     if (current != null && current.length == length) return current;
     current?.dispose();
     // Reopens on the tab it was closed on.
-    final c = TabController(length: length, vsync: this, initialIndex: s.leftPanelTab.clamp(0, length - 1));
+    final c = TabController(
+      length: length,
+      vsync: this,
+      initialIndex: s.leftPanelTab.clamp(0, length - 1),
+    );
     c.addListener(() => s.leftPanelTab = c.index);
     return _tabs = c;
   }
@@ -76,11 +82,22 @@ class PagesPanel extends StatelessWidget {
     final s = AppScope.of(context);
     final theme = Theme.of(context);
     if (!s.hasDocument) {
-      return Center(child: Text('No document', style: theme.textTheme.bodySmall));
+      return Center(
+        child: Text('No document', style: theme.textTheme.bodySmall),
+      );
     }
     // Step 16.9: in Digital score mode, the pages of the digital score
     // (their number follows the music, not the imported document).
     if (s.pageNavigation.isDigital) return _DigitalPages(state: s);
+    return Column(
+      children: [
+        PageActionsHeader(state: s, page: s.currentPage),
+        Expanded(child: _scannedPages(context, s, theme)),
+      ],
+    );
+  }
+
+  Widget _scannedPages(BuildContext context, AppState s, ThemeData theme) {
     return ListView.builder(
       key: const ValueKey('pages-list'),
       padding: const EdgeInsets.all(8),
@@ -90,41 +107,74 @@ class PagesPanel extends StatelessWidget {
         final thumb = s.thumbnails[i];
         final selected = i == s.currentPage;
         final pr = s.page(i);
-        final done = pr == null ? 0 : Stage.values.where((st) => pr.state(st) == StageState.completed).length;
+        final done = pr == null
+            ? 0
+            : Stage.values
+                  .where((st) => pr.state(st) == StageState.completed)
+                  .length;
         final restored = pr?.restored ?? false;
         final failed = pr?.errors.isNotEmpty ?? false;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Material(
-            color: selected ? theme.colorScheme.primaryContainer : theme.colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(6),
-            child: InkWell(
-              key: ValueKey('page-thumb-$i'),
+        final blank = s.isBlankPage(i);
+        return PageContextMenu(
+          state: s,
+          page: i,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Material(
+              color: selected
+                  ? theme.colorScheme.primaryContainer
+                  : theme.colorScheme.surfaceContainerLow,
               borderRadius: BorderRadius.circular(6),
-              onTap: () => s.goToPage(i),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: 150,
-                      child: thumb == null
-                          ? const Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
-                          : RawImage(image: thumb, fit: BoxFit.contain),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Text('Page ${i + 1}', style: theme.textTheme.labelMedium),
-                        const Spacer(),
-                        if (failed) Icon(Icons.error, size: 14, color: theme.colorScheme.error),
-                        Text(
-                          restored ? 'restored' : '$done/${Stage.values.length} stages',
-                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
-                        ),
-                      ],
-                    ),
-                  ],
+              child: InkWell(
+                key: ValueKey('page-thumb-$i'),
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => s.goToPage(i),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: 150,
+                        child: thumb == null
+                            ? const Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : RawImage(image: thumb, fit: BoxFit.contain),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Text(
+                            'Page ${i + 1}',
+                            style: theme.textTheme.labelMedium,
+                          ),
+                          const Spacer(),
+                          if (failed)
+                            Icon(
+                              Icons.error,
+                              size: 14,
+                              color: theme.colorScheme.error,
+                            ),
+                          Text(
+                            blank
+                                ? 'blank page'
+                                : restored
+                                ? 'restored'
+                                : '$done/${Stage.values.length} stages',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: theme.colorScheme.outline,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -152,55 +202,87 @@ class _DigitalPages extends StatelessWidget {
       itemCount: pv.pageCount + 1,
       itemBuilder: (context, k) {
         if (k == 0) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              'Digital score: ${pv.pageCount} ${pv.pageCount == 1 ? 'page' : 'pages'} '
-              '(imported document: ${s.pageCount})',
-              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
-            ),
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PageActionsHeader(state: s, page: s.pageActionTarget),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8, left: 8),
+                child: Text(
+                  s.isCreatedScore
+                      ? 'Digital score: ${pv.pageCount} ${pv.pageCount == 1 ? 'page' : 'pages'}'
+                      : 'Digital score: ${pv.pageCount} ${pv.pageCount == 1 ? 'page' : 'pages'} '
+                            '(score pages: ${s.pageCount})',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+              ),
+            ],
           );
         }
         final page = k;
         final scene = r.scene(page);
         final selected = page == pv.page;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Material(
-            color: selected ? theme.colorScheme.primaryContainer : theme.colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(6),
-            child: InkWell(
-              key: ValueKey('digital-page-thumb-$page'),
+        return PageContextMenu(
+          state: s,
+          page: s.sourcePageOfRendered(page),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Material(
+              color: selected
+                  ? theme.colorScheme.primaryContainer
+                  : theme.colorScheme.surfaceContainerLow,
               borderRadius: BorderRadius.circular(6),
-              onTap: () => pv.setPage(page),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: 150,
-                      child: scene == null
-                          ? Center(child: Icon(Icons.broken_image_outlined, color: theme.colorScheme.outline))
-                          : FittedBox(
-                              fit: BoxFit.contain,
-                              child: SizedBox(
-                                width: scene.width,
-                                height: scene.height,
-                                child: RepaintBoundary(child: CustomPaint(painter: _ThumbnailPainter(scene))),
+              child: InkWell(
+                key: ValueKey('digital-page-thumb-$page'),
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => pv.setPage(page),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: 150,
+                        child: scene == null
+                            ? Center(
+                                child: Icon(
+                                  Icons.broken_image_outlined,
+                                  color: theme.colorScheme.outline,
+                                ),
+                              )
+                            : FittedBox(
+                                fit: BoxFit.contain,
+                                child: SizedBox(
+                                  width: scene.width,
+                                  height: scene.height,
+                                  child: RepaintBoundary(
+                                    child: CustomPaint(
+                                      painter: _ThumbnailPainter(scene),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Text(
+                            'Digital page $page',
+                            style: theme.textTheme.labelMedium,
+                          ),
+                          const Spacer(),
+                          if (pv.status == PreviewStatus.outdated)
+                            Text(
+                              'outdated',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.outline,
                               ),
                             ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Text('Digital page $page', style: theme.textTheme.labelMedium),
-                        const Spacer(),
-                        if (pv.status == PreviewStatus.outdated)
-                          Text('outdated',
-                              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
-                      ],
-                    ),
-                  ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

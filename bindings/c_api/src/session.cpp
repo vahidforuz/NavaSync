@@ -233,6 +233,13 @@ Status Session::open(const std::string& path) {
   path_ = path;
   pages_.clear();
   pages_.resize(document_->pageCount());
+  for (std::size_t i = 0; i < pages_.size(); ++i) {
+    pages_[i].source = static_cast<int>(i);
+    pages_[i].uid = next_uid_++;
+  }
+  blank_score_ = false;
+  page_undo_.clear();
+  page_redo_.clear();
   {
     std::lock_guard renderLock(render_mutex_);
     rendering_.reset();
@@ -253,6 +260,9 @@ void Session::close() {
   }
   path_.clear();
   pages_.clear();
+  blank_score_ = false;
+  page_undo_.clear();
+  page_redo_.clear();
   std::lock_guard renderLock(render_mutex_);
   rendering_.reset();
   rendered_export_.reset();
@@ -264,7 +274,7 @@ int Session::pageCount() const {
 }
 
 Status Session::checkPage(int page) const {
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   if (page < 0 || page >= static_cast<int>(pages_.size())) {
     return makeError(ErrorCode::kOutOfRange, "page " + std::to_string(page) + " does not exist");
   }
@@ -348,8 +358,18 @@ std::string Session::documentJson() const {
   JsonWriter w(2);
   w.beginObject();
   w.field("format", "navasync.document_info/1");
-  w.field("open", document_ != nullptr);
+  w.field("open", isOpen());
   w.field("pdf_supported", DocumentImporter::pdfSupported());
+  // Blank score creation: a score created in the application has no
+  // document; "score_pages" lists the pages in score order (source page of
+  // the document, or blank).
+  w.field("blank_score", blank_score_);
+  w.key("score_pages").beginArray();
+  for (std::size_t i = 0; i < pages_.size(); ++i) {
+    w.beginObject().field("index", static_cast<std::uint64_t>(i)).field("uid", pages_[i].uid);
+    w.field("source", pages_[i].source).field("blank", pages_[i].blank()).endObject();
+  }
+  w.endArray();
   if (document_) {
     const DocumentMetadata& m = document_->metadata();
     w.field("path", path_);
@@ -380,6 +400,9 @@ std::string Session::documentJson() const {
 
 void Session::invalidateLocked(int page, int from_stage, bool reset) {
   PageData& d = pages_[static_cast<std::size_t>(page)];
+  // A blank page has no image to recognise: its (empty) results are final
+  // and its musical content lives in its corrections.
+  if (d.blank()) return;
   ++d.generation;
   from_stage = std::max(from_stage, 1);
   for (int s = from_stage; s <= kStageCount; ++s) {
@@ -416,7 +439,7 @@ void Session::carryCorrectionsLocked(PageData& d) {
 Status Session::invalidate(int page, int from_stage, bool reset) {
   if (run_active_) return stateError("busy: a recognition run is in progress");
   std::lock_guard lock(mutex_);
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   if (from_stage < 1 || from_stage > kStageCount) return makeError(ErrorCode::kInvalidArgument, "invalid stage");
   if (page == -1) {
     for (int p = 0; p < static_cast<int>(pages_.size()); ++p) invalidateLocked(p, from_stage, reset);
@@ -429,7 +452,7 @@ Status Session::invalidate(int page, int from_stage, bool reset) {
 
 int Session::stageState(int page, int stage) const {
   std::lock_guard lock(mutex_);
-  if (!document_ || page < 0 || page >= static_cast<int>(pages_.size()) || stage < 1 || stage > kStageCount) {
+  if (!isOpen() || page < 0 || page >= static_cast<int>(pages_.size()) || stage < 1 || stage > kStageCount) {
     return NS_STATE_UNAVAILABLE;
   }
   return pages_[static_cast<std::size_t>(page)].stages[static_cast<std::size_t>(stage)].state;
@@ -467,6 +490,8 @@ Status Session::run(int page, int stage, int mode) {
     }
     config = config_;
     PageData& d = pages_[static_cast<std::size_t>(page)];
+    // A blank page is never recognised (all of its stages are completed).
+    if (d.blank()) return okStatus();
     auto completed = [&](int s) { return d.stages[static_cast<std::size_t>(s)].state == NS_STATE_COMPLETED; };
     if (mode == NS_RUN_SINGLE) {
       if (stage > 1 && !completed(stage - 1)) {
@@ -508,9 +533,12 @@ Status Session::runStage(int page, int stage, const PipelineConfig& config) {
   // their inputs) and mark later stages stale.
   std::uint64_t generation = 0;
   PageData in;
+  int sourcePage = page;
   {
     std::lock_guard lock(mutex_);
     PageData& d = pages_[static_cast<std::size_t>(page)];
+    if (d.blank()) return okStatus();
+    sourcePage = d.source;
     invalidateLocked(page, stage, false);
     generation = d.generation;
     d.stages[static_cast<std::size_t>(stage)].state = NS_STATE_RUNNING;
@@ -536,9 +564,12 @@ Status Session::runStage(int page, int stage, const PipelineConfig& config) {
           status = stateError("no document is open");
           break;
         }
-        auto p = document_->loadPage(static_cast<std::size_t>(page));
+        auto p = document_->loadPage(static_cast<std::size_t>(sourcePage));
         if (!p) status = prefixed("import", p.error());
-        else out.page = std::move(p).value();
+        else {
+          out.page = std::move(p).value();
+          out.page->metadata.index = static_cast<std::size_t>(page);  // position in the score
+        }
         break;
       }
       case NS_STAGE_PREPROCESSING: {
@@ -1409,16 +1440,25 @@ Result<cv::Mat> Session::image(int page, int view) const {
 }
 
 Result<cv::Mat> Session::thumbnail(int page) const {
+  int sourcePage = page;
   {
     std::lock_guard lock(mutex_);
     if (auto st = checkPage(page); !st) return st.error();
+    const PageData& d = pages_[static_cast<std::size_t>(page)];
+    if (d.blank()) {
+      // A blank page: plain paper of its proportions (36 dpi, as PDF thumbnails).
+      const int w = std::max(1, static_cast<int>(std::lround(d.paper_width_mm / 25.4 * 36.0)));
+      const int h = std::max(1, static_cast<int>(std::lround(d.paper_height_mm / 25.4 * 36.0)));
+      return toRgba(cv::Mat(h, w, CV_8UC1, cv::Scalar(255)));
+    }
+    sourcePage = d.source;
   }
   std::lock_guard docLock(documentMutex());
   const Document* source = thumbnails_ ? thumbnails_.get() : document_.get();
   if (!source) return stateError("no document is open");
   NAVASYNC_LOG(kDebug, "thumbnail", "page " << page << " from the "
                                             << (thumbnails_ ? "low-resolution copy" : "full document"));
-  auto p = source->loadPage(static_cast<std::size_t>(page));
+  auto p = source->loadPage(static_cast<std::size_t>(sourcePage));
   if (!p) return p.error();
   NAVASYNC_LOG(kDebug, "thumbnail", "page " << page << " decoded: " << p->image.cols << "x" << p->image.rows
                                             << ", " << p->image.channels() << " channel(s)");
@@ -1574,7 +1614,7 @@ Result<CorrectionEditor*> Session::editorLocked(int page) {
 Result<std::string> Session::recalculateLedgerLines(int page, bool redetect) {
   if (run_active_) return stateError("busy: corrections are not possible while a recognition run is in progress");
   std::lock_guard lock(mutex_);
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   if (auto st = checkPage(page); !st) return st.error();
   PageData& d = pages_[static_cast<std::size_t>(page)];
   if (d.stages[NS_STAGE_LEDGER_LINES].state != NS_STATE_COMPLETED) {
@@ -1647,7 +1687,7 @@ Status Session::importCorrections(int page, const std::string& json) {
   auto set = parseCorrectionSet(json);
   if (!set) return set.error();
   std::lock_guard lock(mutex_);
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   if (auto st = checkPage(page); !st) return st;
   PageData& d = pages_[static_cast<std::size_t>(page)];
   d.editor.reset();
@@ -1663,7 +1703,7 @@ Status Session::importCorrections(int page, const std::string& json) {
 Status Session::discardCorrections(int page) {
   if (run_active_) return stateError("busy: a recognition run is in progress");
   std::lock_guard lock(mutex_);
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   if (auto st = checkPage(page); !st) return st;
   PageData& d = pages_[static_cast<std::size_t>(page)];
   d.editor.reset();
@@ -1676,7 +1716,7 @@ Status Session::discardCorrections(int page) {
 Result<std::string> Session::edit(int page, const std::string& request) {
   if (run_active_) return stateError("busy: corrections are not possible while a recognition run is in progress");
   std::lock_guard lock(mutex_);
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   auto e = editorLocked(page);
   if (!e) return e.error();
   auto r = applyEditRequest(**e, request);
@@ -1688,7 +1728,7 @@ Result<std::string> Session::edit(int page, const std::string& request) {
 Result<std::string> Session::undo(int page) {
   if (run_active_) return stateError("busy: a recognition run is in progress");
   std::lock_guard lock(mutex_);
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   auto e = editorLocked(page);
   if (!e) return e.error();
   auto r = (*e)->undo();
@@ -1699,7 +1739,7 @@ Result<std::string> Session::undo(int page) {
 Result<std::string> Session::redo(int page) {
   if (run_active_) return stateError("busy: a recognition run is in progress");
   std::lock_guard lock(mutex_);
-  if (!document_) return stateError("no document is open");
+  if (!isOpen()) return stateError("no document is open");
   auto e = editorLocked(page);
   if (!e) return e.error();
   auto r = (*e)->redo();
@@ -1719,7 +1759,7 @@ Result<std::string> Session::assist(int page, const std::string& request) const 
   SymbolGraph rejected;  // automatic detections the user deleted
   {
     std::lock_guard lock(mutex_);
-    if (!document_) return stateError("no document is open");
+    if (!isOpen()) return stateError("no document is open");
     if (auto st = checkPage(page); !st) return st.error();
     const PageData& d = pages_[static_cast<std::size_t>(page)];
     if (d.stages[NS_STAGE_STAFF_REMOVAL].state != NS_STATE_COMPLETED) {
@@ -1974,6 +2014,23 @@ Result<std::pair<std::vector<int>, MusicXmlOptions>> Session::previewRequest(int
     options.omission_marks = (*parsed)["omission_marks"].asBool(true);
     if (!(*parsed)["color_provisional"].asBool(true)) options.provisional_color.clear();
     options.voice_colors = (*parsed)["color_voices"].asBool(false);  // step 17 editing aid
+    // Blank score creation: one instrument over several staves (piano).
+    if (parsed->has("staff_group")) {
+      options.staff_group = (*parsed)["staff_group"].asString();
+      if (options.staff_group == "none") options.staff_group.clear();
+      if (!options.staff_group.empty() && options.staff_group != "brace") {
+        return makeError(ErrorCode::kInvalidArgument, "preview: staff_group must be brace or none");
+      }
+    } else {
+      // A score made only of blank grand-staff pages is a piano score.
+      bool piano = !pages_.empty();
+      for (const auto& d : pages_) {
+        if (!d.blank() || d.blank_spec.find("\"staff_type\":\"grand_staff\"") == std::string::npos) piano = false;
+      }
+      if (piano) options.staff_group = "brace";
+    }
+    options.merge_parts = (*parsed)["merge_parts"].asBool(false);
+    if (parsed->has("instrument_name")) options.instrument_name = (*parsed)["instrument_name"].asString();
     // Step 16.7: score layout (presentation only).
     if (const JsonValue& l = (*parsed)["layout"]; l.isObject()) {
       ScoreLayout layout;
@@ -2032,6 +2089,9 @@ Result<MusicXmlExport> Session::previewLocked(const std::vector<int>& pages, con
     staves.push_back(effectiveStaves(d));
     inputs.push_back({static_cast<std::size_t>(p), &staves.back(), &measures.back(), &contexts.back(),
                       &durations.back().first, &durations.back().second, &recognitions.back().graph});
+    // A page created in the application starts a new page, and so does the
+    // page after it: blank pages keep their own page in the rendered score.
+    inputs.back().starts_page = d.blank() || (p > 0 && pages_[static_cast<std::size_t>(p - 1)].blank());
   }
   auto out = exportMusicXml(inputs, options);
   if (!out) return out.error();
@@ -2148,6 +2208,28 @@ Result<std::pair<PreviewRendering, MusicXmlExport>> Session::renderScore(int pag
     preview = std::move(out).value();
     // Step 16.9: inserted staff lines are encoded as system breaks.
     if (!preview.inserted_system_starts.empty()) options->breaks = "smart";
+    // A score made only of blank pages is laid out as created: each staff
+    // line is a system and each page a page ("encoded" honours both).
+    // A page whose staff lines cannot fit the paper (estimated height of a
+    // system: 230 units per staff + 30, as measured with the renderer's
+    // default spacing) falls back to the automatic page layout.
+    {
+      bool allBlank = !req->first.empty();
+      bool fits = true;
+      for (int p : req->first) {
+        const PageData& d = pages_[static_cast<std::size_t>(p)];
+        allBlank = allBlank && d.blank();
+        if (!allBlank) break;
+        const InsertedLayout layout = insertedLayout(d);
+        int height = 0;
+        for (const auto& sys : layout.systems) height += sys.staves * 230 + 30;
+        if (height > options->page_height + 150) fits = false;
+      }
+      if (allBlank && fits &&
+          (*parseJson(request.empty() ? "{}" : request))["page_breaks"].asString("encoded") == "encoded") {
+        options->breaks = "encoded";
+      }
+    }
   }
   std::lock_guard renderLock(render_mutex_);
   if (!renderer_ || !resources.empty()) {
