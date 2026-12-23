@@ -69,7 +69,7 @@ Future<void> showPageActionsMenu(BuildContext context, AppState s, int page, Off
     position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
     items: _items(s, page),
   );
-  if (a != null) _run(cmd, a, page);
+  if (a != null && context.mounted) _run(cmd, a, page);
 }
 
 /// Wraps a page tile: right click (desktop) or long press (touch) opens the

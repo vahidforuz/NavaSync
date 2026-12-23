@@ -267,11 +267,13 @@ class _DigitalPages extends StatelessWidget {
                       const SizedBox(height: 4),
                       Row(
                         children: [
-                          Text(
-                            'Digital page $page',
-                            style: theme.textTheme.labelMedium,
+                          Expanded(
+                            child: Text(
+                              'Digital page $page',
+                              style: theme.textTheme.labelMedium,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          const Spacer(),
                           if (pv.status == PreviewStatus.outdated)
                             Text(
                               'outdated',

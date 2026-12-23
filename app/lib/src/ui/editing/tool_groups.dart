@@ -19,6 +19,7 @@ import '../app_menu.dart';
 import '../design/tokens.dart';
 import '../responsive/panel_sheets.dart' show showMusicPropertiesSheet;
 import '../score_editor_ui.dart' show showScoreLayoutPanel;
+import '../dialog_controllers.dart';
 import '../staff_line_ui.dart';
 
 /// A group of tools: one toolbar button (desktop), one bottom-bar category
@@ -1068,32 +1069,12 @@ Future<String?> askAnnotationText(
   BuildContext context,
   String title,
   String value,
-) async {
-  final input = TextEditingController(text: value);
-  final result = await showDialog<String>(
-    context: context,
-    builder: (d) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        controller: input,
-        autofocus: true,
-        maxLines: title == 'Edit comment' ? 6 : 1,
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(d),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(d, input.text),
-          child: const Text('Save'),
-        ),
-      ],
-    ),
-  );
-  input.dispose();
-  return result;
-}
+) => showTextFieldDialog(
+  context,
+  title: title,
+  initial: value,
+  maxLines: title == 'Edit comment' ? 6 : 1,
+);
 
 Future<void> pickCustomInk(BuildContext context, AnnotateContext a) async {
   final raw = await askAnnotationText(

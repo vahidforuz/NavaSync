@@ -6,11 +6,11 @@ import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
 import '../models/score_layout.dart';
+import 'dialog_controllers.dart';
 
 /// Edits score presentation without changing musical events.
 Future<void> showScoreLayoutPanel(BuildContext context, AppState state) async {
   var draft = state.scoreLayout;
-  final count = TextEditingController(text: '${draft.measuresPerSystem}');
   final measures = <String>{
     for (final measure in state.preview.result?.export?.measures ?? const [])
       if (measure.pageIndex != null && measure.measureId != null)
@@ -21,121 +21,126 @@ Future<void> showScoreLayoutPanel(BuildContext context, AppState state) async {
       : (measures.isEmpty ? null : measures.first);
   await showDialog<void>(
     context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setLocal) => AlertDialog(
-        title: const Text('Score Layout'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Layout changes presentation only. Musical notes remain unchanged.',
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  key: const ValueKey('layout-mps'),
-                  controller: count,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Measures per system',
-                    helperText: '0 = automatic; 1 to 64 = fixed count',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (measures.isNotEmpty)
-                  DropdownButtonFormField<String>(
-                    key: const ValueKey('layout-measure'),
-                    initialValue: selected,
-                    decoration: const InputDecoration(
-                      labelText: 'Measure for manual break',
+    builder: (_) => DialogTextControllers(
+      initial: ['${draft.measuresPerSystem}'],
+      builder: (_, controllers, pop) => StatefulBuilder(
+        builder: (dialogContext, setLocal) {
+          final count = controllers.single;
+          return AlertDialog(
+            title: const Text('Score Layout'),
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Layout changes presentation only. Musical notes remain unchanged.',
                     ),
-                    items: [
-                      for (final key in measures)
-                        DropdownMenuItem(value: key, child: Text(key)),
-                    ],
-                    onChanged: (value) => setLocal(() => selected = value),
-                  ),
-                if (selected != null) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      OutlinedButton(
-                        onPressed: () =>
-                            setLocal(() => draft = draft.withBreak(selected!)),
-                        child: const Text('Start new system here'),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const ValueKey('layout-mps'),
+                      controller: count,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Measures per system',
+                        helperText: '0 = automatic; 1 to 64 = fixed count',
                       ),
-                      OutlinedButton(
-                        onPressed: () => setLocal(
-                          () => draft = draft.withoutBreak(selected!),
+                    ),
+                    const SizedBox(height: 12),
+                    if (measures.isNotEmpty)
+                      DropdownButtonFormField<String>(
+                        key: const ValueKey('layout-measure'),
+                        initialValue: selected,
+                        decoration: const InputDecoration(
+                          labelText: 'Measure for manual break',
                         ),
-                        child: const Text('Remove break'),
+                        items: [
+                          for (final key in measures)
+                            DropdownMenuItem(value: key, child: Text(key)),
+                        ],
+                        onChanged: (value) => setLocal(() => selected = value),
                       ),
-                      OutlinedButton(
-                        onPressed: () => setLocal(
-                          () => draft = draft.moveToNextSystem(
-                            selected!,
-                            state.renderedSystemKeys,
+                    if (selected != null) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          OutlinedButton(
+                            onPressed: () => setLocal(
+                              () => draft = draft.withBreak(selected!),
+                            ),
+                            child: const Text('Start new system here'),
                           ),
-                        ),
-                        child: const Text('Move measure to next system'),
-                      ),
-                      OutlinedButton(
-                        onPressed: () => setLocal(
-                          () => draft = draft.moveToPreviousSystem(
-                            selected!,
-                            state.renderedSystemKeys,
+                          OutlinedButton(
+                            onPressed: () => setLocal(
+                              () => draft = draft.withoutBreak(selected!),
+                            ),
+                            child: const Text('Remove break'),
                           ),
-                        ),
-                        child: const Text('Move measure to previous system'),
+                          OutlinedButton(
+                            onPressed: () => setLocal(
+                              () => draft = draft.moveToNextSystem(
+                                selected!,
+                                state.renderedSystemKeys,
+                              ),
+                            ),
+                            child: const Text('Move measure to next system'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => setLocal(
+                              () => draft = draft.moveToPreviousSystem(
+                                selected!,
+                                state.renderedSystemKeys,
+                              ),
+                            ),
+                            child: const Text(
+                              'Move measure to previous system',
+                            ),
+                          ),
+                        ],
                       ),
                     ],
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Text(
-                  'Manual breaks: ${draft.breaks.isEmpty ? 'none' : draft.breaks.join(', ')}',
+                    const SizedBox(height: 8),
+                    Text(
+                      'Manual breaks: ${draft.breaks.isEmpty ? 'none' : draft.breaks.join(', ')}',
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            key: const ValueKey('layout-apply'),
-            onPressed: () {
-              final parsed = int.tryParse(count.text.trim());
-              if (parsed == null ||
-                  parsed < 0 ||
-                  parsed > kMaxMeasuresPerSystem) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Enter 0 for automatic layout or a whole number from 1 to 64.',
-                    ),
-                  ),
-                );
-                return;
-              }
-              final next = draft.copyWith(measuresPerSystem: parsed);
-              if (state.setScoreLayout(next, 'Score layout changed')) {
-                Navigator.pop(dialogContext);
-              }
-            },
-            child: const Text('Apply'),
-          ),
-        ],
+            actions: [
+              TextButton(onPressed: pop, child: const Text('Cancel')),
+              FilledButton(
+                key: const ValueKey('layout-apply'),
+                onPressed: () {
+                  final parsed = int.tryParse(count.text.trim());
+                  if (parsed == null ||
+                      parsed < 0 ||
+                      parsed > kMaxMeasuresPerSystem) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Enter 0 for automatic layout or a whole number from 1 to 64.',
+                        ),
+                      ),
+                    );
+                    return;
+                  }
+                  final next = draft.copyWith(measuresPerSystem: parsed);
+                  if (state.setScoreLayout(next, 'Score layout changed')) {
+                    pop();
+                  }
+                },
+                child: const Text('Apply'),
+              ),
+            ],
+          );
+        },
       ),
     ),
   );
-  count.dispose();
 }
 
 /// Musical properties of the selected notes and rests ("Mixed" when the

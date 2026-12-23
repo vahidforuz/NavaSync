@@ -19,10 +19,15 @@ class AppCommands {
   AppCommands(this.context);
   final BuildContext context;
 
-  AppState get s => AppScope.read(context);
-  FileDialogs get dialogs => AppScope.dialogsOf(context);
+  /// Resolved on first use (before any await), so commands that continue
+  /// after their widget left the tree do not look up a defunct context.
+  late final AppState s = AppScope.read(context);
+  late final FileDialogs dialogs = AppScope.dialogsOf(context);
 
   void _snack(String text, {bool error = false}) {
+    // Called after awaits: the widget that started the command may have
+    // left the tree (e.g. the home screen once a score is open).
+    if (!context.mounted) return;
     final m = ScaffoldMessenger.maybeOf(context);
     m?.showSnackBar(
       SnackBar(

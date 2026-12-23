@@ -9,6 +9,7 @@ import '../geometry/geometry_guard.dart';
 import '../models/music_edit.dart';
 import '../models/preview.dart';
 import '../state/annotations.dart';
+import 'dialog_controllers.dart';
 
 // The Edit and Annotate toolbars are in editing/ (adaptive_toolbars.dart):
 // one set of tools (tool_groups.dart) in three presentations.
@@ -496,25 +497,12 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
       );
       return;
     }
-    final input = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('Add comment'),
-        content: TextField(controller: input, autofocus: true, maxLines: 6),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(d),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(d, input.text),
-            child: const Text('Add'),
-          ),
-        ],
-      ),
+    final result = await showTextFieldDialog(
+      context,
+      title: 'Add comment',
+      action: 'Add',
+      maxLines: 6,
     );
-    input.dispose();
     if (!mounted || widget.controller.mode != ScoreInteractionMode.annotate ||
         widget.document != document || widget.page != page ||
         result == null || result.isEmpty) {
@@ -545,25 +533,12 @@ class _AnnotationSurfaceState extends State<AnnotationSurface> {
   Future<void> _editText(ScoreAnnotation item) async {
     final document = widget.document;
     final page = widget.page;
-    final input = TextEditingController(text: item.text);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('Edit comment'),
-        content: TextField(controller: input, autofocus: true, maxLines: 6),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(d),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(d, input.text),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    final result = await showTextFieldDialog(
+      context,
+      title: 'Edit comment',
+      initial: item.text,
+      maxLines: 6,
     );
-    input.dispose();
     if (mounted && widget.controller.mode == ScoreInteractionMode.annotate &&
         widget.document == document && widget.page == page && result != null) {
       widget.controller.update(item.copyWith(text: result));

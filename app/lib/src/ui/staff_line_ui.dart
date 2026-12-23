@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/app_state.dart';
+import 'dialog_controllers.dart';
 
 /// The Insert Staff Line dialog. [position] preselects where the lines go;
 /// without one: below the selected staff line, else at the end.
@@ -21,13 +22,17 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
   }
 
   var settings = defaultsFor(where);
-  final count = TextEditingController(text: '${settings.count}');
-  final measures = TextEditingController(text: '${settings.measures}');
   String? problem;
+  // The text controllers belong to the dialog content (disposed after the
+  // route's exit transition, see DialogTextControllers), and Insert closes
+  // the dialog once: the lines are inserted exactly once, after it closed.
   final result = await showDialog<(StaffLinePosition, StaffLineSettings)>(
     context: context,
-    builder: (c) => StatefulBuilder(
+    builder: (_) => DialogTextControllers(
+      initial: ['${settings.count}', '${settings.measures}'],
+      builder: (_, controllers, pop) => StatefulBuilder(
       builder: (c, set) {
+        final [count, measures] = controllers;
         final theme = Theme.of(c);
         final inherited = settings.inherited;
         String note(bool same) => same ? ' (as before)' : '';
@@ -37,7 +42,11 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 12,
                 runSpacing: 4,
-                children: [SizedBox(width: 150, child: Text(label)), child],
+                children: [
+                  SizedBox(width: 150, child: Text(label)),
+                  // Long choices (key names) are ellipsized, not overflowed.
+                  ConstrainedBox(constraints: const BoxConstraints(maxWidth: 300), child: child),
+                ],
               ),
             );
         int? parse(TextEditingController t) => int.tryParse(t.text.trim());
@@ -60,6 +69,7 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
                 'Position',
                 DropdownButton<StaffLinePosition>(
                   key: const ValueKey('staff-line-position'),
+                  isExpanded: true,
                   value: where,
                   isDense: true,
                   items: [
@@ -117,6 +127,7 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
                 'Staves per line',
                 DropdownButton<int>(
                   key: const ValueKey('staff-line-staves'),
+                  isExpanded: true,
                   value: settings.staves,
                   isDense: true,
                   items: [
@@ -131,6 +142,7 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
                   settings.staves == 1 ? 'Clef' : 'Clef, staff ${k + 1}',
                   DropdownButton<String>(
                     key: ValueKey('staff-line-clef-$k'),
+                    isExpanded: true,
                     value: settings.clefs[k],
                     isDense: true,
                     items: [
@@ -147,6 +159,7 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
                 'Key signature',
                 DropdownButton<int>(
                   key: const ValueKey('staff-line-key'),
+                  isExpanded: true,
                   value: settings.fifths,
                   isDense: true,
                   items: [
@@ -160,6 +173,7 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
                 'Time signature',
                 DropdownButton<StaffLineTime>(
                   key: const ValueKey('staff-line-time'),
+                  isExpanded: true,
                   value: settings.time,
                   isDense: true,
                   items: [
@@ -185,7 +199,7 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
             ]),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+            TextButton(key: const ValueKey('staff-line-cancel'), onPressed: pop, child: const Text('Cancel')),
             FilledButton(
               key: const ValueKey('staff-line-insert'),
               onPressed: () {
@@ -194,7 +208,7 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
                   set(() {});
                   return;
                 }
-                Navigator.pop(c, (where, settings));
+                pop((where, settings));
               },
               child: const Text('Insert'),
             ),
@@ -202,9 +216,8 @@ Future<void> showInsertStaffLineDialog(BuildContext context, AppState s, {StaffL
         );
       },
     ),
+    ),
   );
-  count.dispose();
-  measures.dispose();
   if (result == null) return;
   s.insertStaffLines(result.$1, result.$2);
 }
@@ -265,31 +278,32 @@ Future<void> setStaffLineMeasuresCommand(
 
 /// Asks for a number of measures for an inserted line.
 Future<void> _measuresDialog(BuildContext context, AppState s, int page, StaffLineSystem line) async {
-  final text = TextEditingController(text: '${line.measures.length}');
   final n = await showDialog<int>(
     context: context,
-    builder: (c) => AlertDialog(
-      title: const Text('Measures in Staff Line'),
-      content: TextField(
-        key: const ValueKey('staff-line-measure-count'),
-        controller: text,
-        autofocus: true,
-        keyboardType: TextInputType.number,
-        decoration: const InputDecoration(labelText: 'Number of measures (1–$kMaxStaffLineMeasures)'),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            final v = int.tryParse(text.text.trim());
-            if (v != null && v >= 1 && v <= kMaxStaffLineMeasures) Navigator.pop(c, v);
-          },
-          child: const Text('Apply'),
+    builder: (_) => DialogTextControllers(
+      initial: ['${line.measures.length}'],
+      builder: (c, controllers, pop) => AlertDialog(
+        title: const Text('Measures in Staff Line'),
+        content: TextField(
+          key: const ValueKey('staff-line-measure-count'),
+          controller: controllers.single,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'Number of measures (1–$kMaxStaffLineMeasures)'),
         ),
-      ],
+        actions: [
+          TextButton(onPressed: pop, child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              final v = int.tryParse(controllers.single.text.trim());
+              if (v != null && v >= 1 && v <= kMaxStaffLineMeasures) pop(v);
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
     ),
   );
-  text.dispose();
   if (n != null && context.mounted) await setStaffLineMeasuresCommand(context, s, page, line, n);
 }
 
